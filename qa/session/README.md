@@ -22,7 +22,7 @@ The default Mac rehearsal simulates the helper’s Accessibility reading changin
 | Shell command | **Real**. The host prints fixed test markers using printf on macOS or Console.Write on Windows. |
 | Command approval | **Real**. Playwright checks the helper name, literal command text and default focus on **Don’t run**. It approves only the fixed marker. Unexpected native dialogs fail the run. |
 
-By default the rehearsal does not list or drive desktop windows. The Windows CI job enables an extra desktop test on a disposable GitHub-hosted runner. You can opt in locally on a Mac. It lists windows and selects only its own Electron fixture by PID and random title. It uses MCP to read the fixture controls, set a value and invoke a button. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
+By default the rehearsal does not list or drive desktop windows. The Windows CI job enables an extra desktop test on a disposable GitHub-hosted runner. You can opt in locally on a Mac. It lists windows and selects only its own Electron fixture by PID and random title. It uses MCP to read the fixture controls, set a value and invoke a button. On macOS the test minimizes both temporary workspaces, checks that the separate live bar remains visible and restores the workspaces after the actions. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
 Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devtools:` or loopback, and the run fails if one was attempted.
 
 ## Prerequisites

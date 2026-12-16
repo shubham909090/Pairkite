@@ -278,6 +278,26 @@ async function pairedDesktop(host, helper) {
   await host.page.check('#a-interact');
   await eventually('interact grant', async () => assert.equal((await cli(helper, 'session')).grants.interact, true));
   const nonce = randomBytes(8).toString('hex');
+  // The two QA apps can retain focus on macOS. Minimize only their main
+  // windows so the fixture can establish its foreground baseline first.
+  async function setWorkspacesMinimized(minimize) {
+    if (process.platform !== 'darwin') return;
+    for (const instance of [helper, host]) {
+      await withTimeout(instance.app.evaluate(async ({ BrowserWindow }, minimize) => {
+        const window = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/index.html'));
+        if (window.isMinimized() === minimize) return;
+        await new Promise(resolve => {
+          window.once(minimize ? 'minimize' : 'restore', () => resolve());
+          if (minimize) window.minimize();
+          else window.restore();
+        });
+      }, minimize), 5000, 'test window transition');
+    }
+    assert.equal(await host.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some(w => w.webContents.getURL().endsWith('/banner.html') && w.isVisible() && !w.isMinimized())
+    ), true, 'sharing strip must stay visible');
+  }
+  await setWorkspacesMinimized(true);
   const fixture = spawn(exe, [path.join(REPO, 'qa/native/fixture/main.cjs'), '--qa-nonce=' + nonce,
     '--user-data-dir=' + path.join(root, 'fixture')], { env: childEnv, stdio: ['pipe', 'pipe', 'inherit'] });
   children.add(fixture);
@@ -329,6 +349,7 @@ async function pairedDesktop(host, helper) {
     await call('remote_set_value', { ref: field.ref, text: nonce });
     await call('remote_click', { ref: button.ref });
     await eventually('background action', async () => assert.equal((await checkState()).focused, 'decoy'));
+    await setWorkspacesMinimized(false);
     await host.page.uncheck('#a-interact');
     await eventually('interact revoke', async () => assert.equal((await cli(helper, 'session')).grants.interact, false));
     await call('remote_click', { ref: button.ref }, true);
