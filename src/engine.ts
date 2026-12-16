@@ -592,6 +592,9 @@ export function createEngine(options: EngineOptions): Engine {
   // Remember only which reader worked, never content. Chromium may spend
   // the full eight seconds waiting on every read of a small, complete UI.
   const thinOwners = new Map<string, Json>();
+  // Shell panels can be tool windows absent from list-windows. Remember at most
+  // one native observation per allowlisted panel, never its contents.
+  const panels = new Map<string, { surface: string; app: string; pid: number }>();
   const snapshotRefs = new Map<string, { windowId: string; refs: Set<string> }>();
   let closed = false;
   // Each window has its own native refmap. Never use an untrusted window ID as a path.
@@ -749,7 +752,17 @@ export function createEngine(options: EngineOptions): Engine {
         return schedule("", true, async () => {
           if (!isWindows && req.surface !== "notification-center") refuse("UNAVAILABLE", "This surface is available on Windows.");
           const env = await desktop(["open-system-surface", "--surface", req.surface, "--headed"], DESKTOP_DEADLINE_MS.action);
-          return actionResult(env, {surface:req.surface, next:"List windows again to find the new surface."});
+          const result = actionResult(env, { surface: req.surface });
+          if (!result.ok) return result;
+          for (const [id, panel] of panels) if (panel.surface === req.surface) panels.delete(id);
+          const win = (env.data as { window?: Record<string, unknown> } | undefined)?.window;
+          if (!win) return { ...result, next: "This panel did not expose a window. List windows to check what is available." };
+          const { id, app_name: app, pid } = win;
+          if (typeof id !== "string" || !WINDOW_ID_RE.test(id) || typeof app !== "string" || !app ||
+              typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0 || protectedPids.has(pid))
+            refuse("WINDOW_NOT_AVAILABLE", "The system panel did not expose a usable owner.");
+          panels.set(id, { surface: req.surface, app, pid });
+          return { ...result, windowId: id, next: "Snapshot this windowId directly. The panel may not appear in the ordinary window list." };
         });
       case "press":
         if (!WINDOW_ID_RE.test(req.windowId)) refuse("INVALID_WINDOW_ID", "Use an id from windows.");
@@ -791,12 +804,21 @@ export function createEngine(options: EngineOptions): Engine {
         const windowId = req.windowId;
         if (!WINDOW_ID_RE.test(windowId)) refuse("INVALID_WINDOW_ID", "Use a windowId from the windows op.");
         return schedule(windowId, false, async (home) => {
-          // Re-list now: the window must exist and belong to an unprotected process.
-          const listed = await listWindows(home);
-          if ("ok" in listed) return listed;
-          const win = listed.visible.find((w) => w.windowId === windowId);
-          if (!win) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
-          const snapshotArgs = ["snapshot", `--window-id=${windowId}`, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"];
+          // A panel is resolved by its native shell kind, never by passing
+          // an unlisted handle as a generic window. Verify its owner below.
+          const panel = panels.get(windowId);
+          let win: { pid: Json; app: Json };
+          if (panel) {
+            win = panel;
+          } else {
+            const listed = await listWindows(home);
+            if ("ok" in listed) return listed;
+            const found = listed.visible.find(w => w.windowId === windowId);
+            if (!found) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
+            win = { pid: found.pid, app: found.app };
+          }
+          const selector = panel ? `--surface=${panel.surface}` : `--window-id=${windowId}`;
+          const snapshotArgs = ["snapshot", selector, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"];
           const readPublished = async () => {
             const forced = await desktop([...snapshotArgs, "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot, undefined, home);
             return forced.ok === true && hasRenderedContent((forced.data as Record<string, unknown> | undefined)?.tree) ? forced : undefined;
@@ -804,11 +826,11 @@ export function createEngine(options: EngineOptions): Engine {
           // On the first observation allow the native activation pass. After
           // a proven false positive, try a fresh published tree first. A
           // recycled window or a reload must still get normal activation.
-          const known = thinOwners.has(windowId) && thinOwners.get(windowId) === win.pid;
+          const known = !panel && thinOwners.has(windowId) && thinOwners.get(windowId) === win.pid;
           thinOwners.delete(windowId);
           let published = known ? await readPublished() : undefined;
           let env = published ?? await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
-          if (env.ok !== true && isStillThinAfterSettle(env)) {
+          if (!panel && env.ok !== true && isStillThinAfterSettle(env)) {
             published = await readPublished();
             if (published) env = published;
           }
@@ -817,6 +839,8 @@ export function createEngine(options: EngineOptions): Engine {
           const snapshotId = typeof d.snapshot_id === "string" ? d.snapshot_id : "";
           const window = (d.window ?? {}) as Record<string, unknown>;
           if (!/^[A-Za-z0-9_-]{3,64}$/.test(snapshotId) || window.id !== windowId) refuse("DESKTOP_BAD_OUTPUT", "Snapshot did not match the requested window.");
+          if (panel && (panels.get(windowId) !== panel || d.app !== panel.app || d.identity_unproven === true))
+            refuse("WINDOW_NOT_AVAILABLE", "The system panel changed. Open it again before acting.");
           const refs = new Set<string>();
           const { controls, omitted } = flattenTree(d.tree, refs);
           for (const r of refs) if (!r.startsWith(`@${snapshotId}:`)) refs.delete(r);

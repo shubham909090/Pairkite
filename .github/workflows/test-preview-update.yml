@@ -1,5 +1,11 @@
 name: Verify published Windows update
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      session_only:
+        type: boolean
+        description: Only verify the attended desktop session
+        default: false
 permissions:
   contents: read
 jobs:
@@ -20,6 +26,7 @@ jobs:
       - run: npm ci
       - run: npm run build -- --production
       - name: Fetch the first published updater client
+        if: ${{ !inputs.session_only }}
         shell: bash
         run: |
           mkdir -p release
@@ -27,6 +34,7 @@ jobs:
           curl --location --fail --max-time 90 -O https://github.com/shubham909090/Pairkite/releases/download/v0.4.0/Pairkite-Setup-0.4.0-x64.exe
           echo '1e01d0cc6142835914e805294f41146c69aa7b43056cd3a5ff50fc4faa39a518  Pairkite-Setup-0.4.0-x64.exe' | sha256sum -c -
       - name: Update from the public release through the installed UI
+        if: ${{ !inputs.session_only }}
         shell: powershell
         run: ./qa/packaged/windows-update.ps1
       - name: Install fixture dependencies

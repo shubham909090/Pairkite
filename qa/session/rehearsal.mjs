@@ -424,12 +424,11 @@ async function pairedDesktop(host, helper) {
         // This changes focus. Only exercise the real Start menu on the disposable Windows desktop.
         const panel = await call('remote_surface', { surface: 'start-menu' });
         assert.equal(panel.surface, 'start-menu');
-        await eventually('visible Windows Start menu', async () => {
-          const { windows } = await call('remote_windows');
-          assert.ok(windows.some(w => /StartMenuExperienceHost/i.test(w.app) || w.title === 'Start'),
-            'No Start menu window after opening the surface');
-        });
-        pass('opened Start through MCP and found its window');
+        assert.ok(panel.windowId, 'Start did not expose a panel window');
+        const menu = await call('remote_snapshot', { windowId: panel.windowId });
+        assert.equal(menu.windowId, panel.windowId);
+        assert.ok(menu.controls.some(c => c.ref), 'No accessible Start menu controls');
+        pass('opened Start through MCP and read its controls by panel ID');
       }
     }
     await host.page.uncheck('#a-interact');
