@@ -14,17 +14,19 @@ The walkthrough combines app captures from two temporary profiles on one Mac wit
 
 1. **Get help** — Create a private invite and send it to your helper. It expires in 15 minutes.
 2. **Give help** — Paste the invite and press **Join**. Compare the six digits on a trusted call.
-3. **Allow** — Choose the permissions you want. **Run commands** starts off. Turn it on to approve commands for the session. Turn off **For this session** to review each command instead.
+3. **Allow** — Choose the permissions you want. **Run commands** starts off for new helpers. Turn it on to approve commands for the session. Turn off **For this session** to review each command instead.
 
-Leave **Remember this helper** on to pair. **Next time**, select each other under **Saved**, starting with the person receiving help. Press **Allow** to confirm the remembered permissions. No new invite is needed. If your helper tried first, they can choose **Try again**. Either person can forget the pairing.
+Leave **Remember this helper** on to pair. **Next time**, select each other under **Saved**, starting with the person receiving help. Review the saved permissions. If session commands are enabled, press **Allow session commands** to grant them again. Otherwise press **Allow**. No new invite is needed. If your helper tried first, they can choose **Try again**. Either person can forget the pairing.
 
-Drag the live bar anywhere on screen. Shrink it to keep only the live indicator, expand control and **End**.
+Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access. **End** disconnects.
+
+For a custom interface, [share a window](docs/guide.md#share-one-window-for-pictures-and-clicks) for photos or short clips. Visible clicks and typing require a separate choice. The window selection only scopes the visual tools.
 
 ## Downloads
 
-**Pairkite 0.4.2** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.4.2/Pairkite-Setup-0.4.2-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.4.2/Pairkite-0.4.2-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.2)
+**Pairkite 0.5.0** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.5.0/Pairkite-Setup-0.5.0-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.5.0/Pairkite-0.5.0-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.0)
 
-Install the same version on both computers. From 0.3.1, install this upgrade once by hand. Future previews [download inside Pairkite](docs/preview-updates.md). Quit any older Pairkite or WindowHarbor app first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
+Install the same version on both computers. Already on 0.4.0 or later? End the session, choose **Check for updates**, then **Restart to update**. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
 This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
@@ -51,6 +53,33 @@ For individual command review, turn off **For this session**.
 Open **Agent setup → Copy for agent**. Paste it into a local coding agent. The same button appears after you connect. The agent starts by checking the session and permissions. It can use the app's command line immediately if MCP is unavailable.
 
 An agent can open an installed app by name, send shortcuts, scroll, and [find windows by app or title, compare up to five views and check a control after a change](docs/guide.md#work-across-apps). The bundled [agent guide](skills/pairkite/SKILL.md) covers the desktop and terminal tools and what to do if pairing stalls.
+
+### For developers
+
+Install the desktop app on both machines. On the helper computer, use Node 22 or later. The optional [Node client](cli/README.md) connects directly to the running helper app. It includes a command line, a JavaScript API and an MCP server. No global configuration is needed for CLI use.
+
+```sh
+npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.5.0/pairkite-cli-0.5.0.tgz
+pairkite open
+pairkite doctor
+```
+
+Once both people have connected, try these read-only commands. Replace Calculator with an app open on the other computer.
+
+```sh
+pairkite session
+pairkite windows --group
+pairkite snapshot --app Calculator --interactive
+```
+
+For a project dependency, omit `-g` from the install command. Run the following from the project directory to verify the JavaScript client without touching a remote app.
+
+```js
+const { run } = require('@pairkite/cli')
+run('session').then(console.log).catch(console.error)
+```
+
+Run `pairkite guide` for agent instructions, or `pairkite mcp` for stdio. The desktop app handles pairing and local approval. Build the client from source with `npm run build:cli`, then run `node release/cli/pairkite.cjs help`.
 
 ## Before you share
 

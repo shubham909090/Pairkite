@@ -1,5 +1,19 @@
 # Pairkite verification
 
+## Pairkite 0.5.0 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.0) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49912616789) · [Build source](https://github.com/shubham909090/Pairkite/commit/1924c1e1553f4fe89748a9c96452dcebd2053855)
+
+Install on both computers. The person sharing can take control from the live bar, work privately, then give access back. Taking control closes the interactive terminal, stops capture and clears pending requests. The helper needs fresh window references. The [guide](docs/guide.md#taking-control) explains the controls.
+
+The [Windows rehearsal](https://github.com/shubham909090/Pairkite/actions/runs/49912454573) exercised a real desktop fixture, visual input, a window switch, video retrieval, shell continuity and handoff. On Apple silicon, local fixture checks covered background controls and the native click helper, including Unicode typing and refusal after a focus change. Full Mac window recording and transfer still need an attended test with Screen Recording permission.
+
+The [Windows update test](https://github.com/shubham909090/Pairkite/actions/runs/49914468348) installed the public 0.4.0 release in a clean VM. It checked for updates in the app, selected **Restart to update v0.5.0**, verified the new process and version, and checked the CLI while disconnected.
+
+The Mac replacement routine installed 0.5.0 over 0.4.2. The installed application archive matched the build, and the bridge responded after launch. The Node client installed from its public release tarball in a clean project. Its JavaScript API and CLI read the same session, and its offline guide included the new tools. Both desktop apps remain responsible for the connection and approval.
+
+The updater verifies a signed preview manifest. The packages lack trusted OS publisher signatures and Apple notarization. No hosted relay is bundled.
+
 ## Pairkite 0.4.2 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.2) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49898887902) · [Build source](https://github.com/shubham909090/Pairkite/commit/6c02364279d2143bbc221d205e1e5670145b1792)

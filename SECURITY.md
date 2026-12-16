@@ -20,4 +20,8 @@ Pairkite (formerly WindowHarbor) is an early preview. Start with a spare account
 - Only accept commands you understand. They run with the host user's privileges and can access files and the network. Ending a session cannot reverse actions or recall information already sent.
 - The local bridge trusts the helper's OS user. A process running under that account can use an active session. Tool results may reach a third-party model provider.
 
+- Visual capture is opt-in per window and session. It can disclose personal information. Approve visible input only when you can leave that window in front. Separate app and command permissions remain computer-wide.
+- **Take control** stops further work and closes capture and the interactive shell. It cannot retract text, files or input already delivered. Do not put secrets in commands. The owner sees submitted lines in Activity, and masking is best effort.
+- A relay can see connection metadata. Load only trusted, short-lived relay files. Protect the file after import.
+
 If anything looks wrong, use **End** on the banner, close the app and check what changed. If credentials may have been shared, revoke them through the affected service. Report suspected bugs privately.

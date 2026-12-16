@@ -25,6 +25,8 @@ The default Mac rehearsal simulates the helper’s Accessibility reading changin
 By default the rehearsal does not list or drive desktop windows. The Windows CI job enables an extra desktop test on a disposable GitHub-hosted runner. You can opt in locally on a Mac. It selects two test apps by PID and randomized titles. The second app uses AppKit on macOS and Windows Forms on Windows. The test reads both apps in one MCP call, edits a field, checks the new snapshot, switches to the CLI to press a button in the second app, then uses a ref from the first app again. The native button reports its click count independently. On macOS the test minimizes both temporary workspaces, checks that the separate live bar remains visible and restores the workspaces after the actions. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
 Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devtools:` or loopback, and the run fails if one was attempted.
 
+The normal session opens an interactive shell, checks state across requests, then tests taking control on the bar and giving it back in the window. The Windows hosted fixture also shares its disposable window for a photo, one visible mouse and keyboard action, a stale-frame refusal and a silent WebM clip. It deletes the clip after checking it. Personal windows and full-screen recording are outside the test.
+
 ## Prerequisites
 
 - macOS or Windows (the native `status` step needs one), Node 22 or later.

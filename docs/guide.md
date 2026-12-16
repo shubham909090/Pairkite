@@ -6,14 +6,14 @@ Pairkite is the new name for WindowHarbor. Install the [same preview](../README.
 
 1. The person receiving help chooses **Create invite**. Send the private invite directly to the helper. It expires after 15 minutes.
 2. The helper pastes it under **Give help** and presses **Join** or Enter. Compare the six digits on a trusted call. Decline if they differ.
-3. The host chooses access and presses **Allow**. To run several commands with one approval, enable **Run commands** and leave **For this session** on. To review each request separately, switch **For this session** off.
-4. Leave **Remember this helper** on to reuse the pairing. The helper can turn off **Remember computers I help** under **Edit names**.
+3. The host chooses access. To run several commands with one approval, enable **Run commands** and leave **For this session** on. To review each request separately, switch **For this session** off. Press **Allow session commands** or **Allow** to start.
+4. Leave **Remember this helper** on to reuse the pairing. The helper can turn off **Remember computers I help** under **Settings**.
 
 The 26-character invite lets the computers find each other and prove they have the same private key. The six digits let you double-check the connection with the other person. Treat the invite like a temporary password.
 
 ## Return to a saved computer
 
-The host chooses **Get help** next to the helper in **Saved**. The helper chooses **Help** next to the host. If the helper tried first, wait for the host to be ready and use **Try again**. The saved device key replaces the invitation. Review the preselected permissions and press **Allow** to start. Opening the app alone grants no access.
+The host chooses **Get help** next to the helper in **Saved**. The helper chooses **Help** next to the host. If the helper tried first, wait for the host to be ready and use **Try again**. The saved device key replaces the invitation. Review the preselected permissions. **Allow session commands** grants shell access for this session without further prompts. To avoid this, turn off **Run commands** before pressing **Allow**. Opening the app alone grants no access.
 
 Drag the floating bar by its grip. Collapse it to a small live indicator that keeps **End** in reach. Expand it to see the permissions again. End access before leaving the computer. Use **Forget** on a saved entry to remove its local pairing key and preferences. Pair again using a new invite if either person forgot the device.
 
@@ -41,20 +41,34 @@ Drag the floating bar by its grip. Collapse it to a small live indicator that ke
 
 The [native test](../qa/native/README.md) passed on Windows x64 and Apple silicon. It keeps one window in front while the agent fills a field and presses a button in another. The [paired test](../qa/session/README.md) repeats that through MCP and checks that revoking access blocks another click.
 
-The engine targets a window and controls exposed by macOS Accessibility or Windows UI Automation. Ordinary control actions use background mode. Opening an app or system panel may take focus. Only an explicit system panel request enables foreground mode for that operation. Some apps lack accessible controls, change focus, display dialogs, or reject background actions. The agent gets an error when an action is unsupported. There is no video feed or coordinate-click fallback.
+The engine targets a window and controls exposed by macOS Accessibility or Windows UI Automation. Ordinary control actions use background mode. Opening an app or system panel may take focus. System panels and optional visual input use the foreground. Some apps lack accessible controls, change focus, display dialogs, or reject background actions. The agent gets an error when an action is unsupported. Use the optional window capture below for custom controls.
 
 Both people see changes to the **same window and data**. For independent work, use a separate test window or profile with a separate test database. A second window attached to live data can still change live records. A locked desktop, Windows UAC consent screen and elevated windows are outside the supported workflow. The person at the computer handles OS permissions locally.
 
+### Taking control
+
+On the computer receiving help, use **Take control** on the floating bar or the main window. This pauses all new requests, including reads. It cancels queued work, closes command reviews and the interactive terminal, and ends window capture. It cannot undo work already delivered. The helper stays connected, but can't resume work. Choose **Give back** when ready. The helper should check the session again and take fresh snapshots.
+
+### Share one window for pictures and clicks
+
+1. Enable **See your windows** and choose **Window capture** in the active session. On Mac, allow Screen Recording locally if asked.
+2. Choose a window. To allow physical input, also enable **Use your apps** and **Allow visible clicks and typing**. Select **Share window**.
+3. The agent can request an image or a silent WebM clip of 1–15 seconds. The image must be under 600 KB and the recording under 4 MiB. MCP returns photos inline. CLI photos and all clips go to the helper’s Downloads folder. The recipient and their agent can retain them.
+4. For a click, bring that window to the front. The agent uses a single-use photo token and pixel coordinates from that image. Tokens expire after 30 seconds. If focus, visible content or geometry changes, take a new photo before acting. Input may affect the owner's pointer or keyboard. Never send credentials, private messages or app approvals as tests.
+5. Select **Stop capture** or use the capture indicator on the bar. This stops visual tools only. **Take control** pauses all access. **End** disconnects.
+
+Window selection applies only to the visual tools. View, app control and terminal grants remain broader. A terminal can start programs outside Pairkite. Close sensitive apps first.
+
 ## Saved devices on Mac
 
-In the development build, select **Show saved devices** to unlock the list. This keeps Pairkite from asking Keychain to read saved connections on every launch. If access was denied, choose **Unlock saved devices** to try again. Respond only in an expected macOS dialog. Never share a password with a helper.
+Select **Show saved devices** to unlock the list. This keeps Pairkite from asking Keychain to read saved connections on every launch. If access was denied, choose **Unlock saved devices** to try again. Respond only in an expected macOS dialog. Never share a password with a helper.
 
 ## Mac Accessibility
 
 If you’re helping someone on Windows from your Mac, you can skip this step. A Mac needs Accessibility when sharing its windows with a helper. Terminal requests use a separate permission.
 
 1. Put Pairkite in **Applications** and open that copy. Check the version at the bottom of the home screen.
-2. Under **Get help**, choose **Permissions for sharing this Mac** in the development build. Click **Open Settings** and allow Pairkite in [Privacy & Security → Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
+2. Under **Get help**, choose **Permissions for sharing this Mac**. Click **Open Settings** and allow Pairkite in [Privacy & Security → Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
 3. Look for **Accessibility is on**. The home screen checks again while visible. If the switch is on but the app still says off, click **Relaunch**.
 
 An older preview can have the same name with a different signature. If relaunching doesn’t help, remove the old Pairkite entry in Accessibility, use **+** to select the copy in **Applications**, then enable it and reopen the app. Leave other apps’ permissions alone.
@@ -66,8 +80,8 @@ An older preview can have the same name with a different signature. If relaunchi
 | Join stays disabled | Copy the whole invite, including the `WH2-` prefix and original letter case. Check for a network settings warning. Create a fresh code if the previous one expired. |
 | The agent has no Pairkite tools | Keep the helper app open, check **Agent setup**, then restart the agent. If you moved the app, remove the stale entry using the command shown there before adding it again. |
 | An app closes as soon as the command finishes | The terminal cleans up background processes. Use `remote_launch` with the installed app name, then `remote_windows` to find its window. On Windows use the name shown in Start. |
-| Opening Start reports `POLICY_DENIED` | Update both computers to 0.4.2 or later. With **Use your apps** allowed, request `remote_surface` with `start-menu`. This opens the menu visibly. Leave Pairkite running as a normal user. |
-| A snapshot contains text but no picture | A snapshot lists controls. Pairkite has no built-in screenshot or recording transfer. |
+| Opening Start reports `POLICY_DENIED` | Update both computers to 0.5.0 or later. With **Use your apps** allowed, request `remote_surface` with `start-menu`. This opens the menu visibly. Leave Pairkite running as a normal user. |
+| A snapshot contains text but no picture | A snapshot lists controls. For a photo, the owner must first share a window under **Window capture**. |
 | Several Mac windows share the same app name | Use the window ID and inspect the accessible document title before acting. Stop if you cannot confirm the intended window. |
 | A window has no controls | On a Mac, check Accessibility on the host. On Windows, use a normal, unlocked session. Some Chromium apps need a few seconds to publish their controls. A custom canvas or an elevated app may expose none. |
 | A field changed but the app did not react | Read another snapshot and confirm the effect with the host. Some apps depend on keyboard events. Avoid repeating an action that might have already submitted data. |
@@ -106,6 +120,8 @@ The executable supports a stdio MCP server with `--mcp` and a JSON CLI with `--c
 | `remote_press` | `press <windowId> ctrl+f` | App shortcut |
 | `remote_right_click` | `right-click <ref>` | Open a context menu |
 | `remote_terminal` | `terminal <command>` | stdout, stderr, exit code, timeout and truncation flags |
+| `remote_visual` | `photo`, `point <frame> <x> <y> [text]`, `clip 5` | The host chooses one window. Visible clicks and typing need a second opt-in. |
+| `remote_shell` | `shell open`, `shell line <id> <text>`, `shell read <id>`, `shell interrupt <id>`, `shell close <id>` | One interactive terminal per approved session |
 
 ### Work across apps
 
@@ -119,13 +135,17 @@ Use **Copy for agent** on the helper computer. You can ask “Compare the total 
 | Change a field and read it back | `remote_set_value` with `{"ref":"@abc:e1","text":"Demo","verify":true}` | `set-value --verify @abc:e1 Demo` |
 | Press once and look for text | `remote_click` with `{"ref":"@xyz:e2","expect":"Saved"}` | `click --expect Saved @xyz:e2` |
 
-Use real window IDs and refs from the current session. App and title filters match parts of names without regard to case. If several windows match, the agent gets candidates to choose from. A multi-window read returns separate results in sequence. Use `role`, `query` and `interactive` to trim large views. A missing item in a partial view may still be present in the app.
+Use real window IDs and refs from the current session. App and title filters match parts of names without regard to case. If several windows match, the agent gets candidates to choose from. A multi-window read issues up to three requests at once and returns results in the requested order. Use `role`, `query` and `interactive` to trim large views. A missing item in a partial view may still be present in the app.
 
 Several agent clients can share one approved connection. Assign each a separate window ID. The host can run up to three desktop operations at once across distinct windows. Older hosts queue all requests. Pairkite processes one operation per window at a time. Actions that send input or change focus also wait for one another across windows. Terminal commands have their own queue. Clients share permissions, so this is not isolation between users.
 
 Each new snapshot replaces that window's previous refs. Verification reads the same window once after the action. Seeing expected text helps check the result, but the text might already have been there. If a dialog opens, list windows again. Never repeat a write on the assumption that a timeout means nothing happened.
 
-Each terminal request starts a **fresh noninteractive shell** in the user's home directory. Use one short command at a time. Working directory and environment changes do not persist. The default deadline is 60 seconds, with 64 KiB captured per stream. Session teardown cancels pending work and attempts to stop running processes. It cannot undo completed work or guarantee termination of processes that detach or hand work to another service.
+### Interactive shell
+
+Only **Run commands → For this session** permits `remote_shell`. The agent keeps the ID from `open` to send lines and read new output, including partial output. A read is not a completion signal. The shell keeps its working directory and variables. It starts PowerShell without a profile on Windows and zsh without startup files on Mac. Each read drains up to 64 KiB of text. After five idle minutes, takeover, a permission reduction or a network interruption, open a new shell. No credentials, password prompts or interactive sign-in.
+
+Each `remote_terminal` request starts a **fresh noninteractive shell** in the user's home directory. Use one short command at a time. Working directory and environment changes do not persist. The default deadline is 60 seconds, with 64 KiB captured per stream. Session teardown cancels pending work and attempts to stop running processes. It cannot undo completed work or guarantee termination of processes that detach or hand work to another service.
 
 ## Connection and trust model
 
@@ -143,7 +163,9 @@ If the same encrypted connection recovers, Pairkite checks the current permissio
 
 If the channel fails or stays silent through the 45-second recovery window, access ends. The agent sees `stage: lost`. With a saved device, the person sharing chooses **Reconnect** first. The helper chooses **Reconnect** and waits for approval. Without a saved device, use a fresh invite. The network must still support a direct or relayed connection.
 
-### Networking
+## Networking
+
+For a temporary TURN provider, choose **Settings → Add relay** before connecting. Select a trusted JSON file containing `{"iceServers":[{"urls":"turns:relay.example.org:443?transport=tcp","username":"temporary-user","credential":"temporary-secret"}]}`. Use real, short-lived credentials from the operator. Never paste them in chat or commit the file. Add the configuration on both computers for best coverage. It lasts until removed or the app quits. A configured private ICE list takes precedence. No managed relay is included.
 
 See [test without a VPS or configure a private Coturn relay](relay.md).
 
