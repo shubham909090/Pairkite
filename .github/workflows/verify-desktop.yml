@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
@@ -56,7 +57,12 @@ jobs:
       - name: Install (lockfile)
         run: npm ci
 
+      - name: Diagnose Electron input pipes
+        if: runner.os == 'Windows'
+        run: node qa/packaged/diagnose-stdio.mjs
+
       - name: Build
+        id: build
         run: npm run build -- --production
 
       - name: Typecheck
@@ -65,35 +71,43 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Install local rehearsal dependencies
-        run: npm ci --prefix qa/session --ignore-scripts
-
-      - name: Test local session, grants, CLI and MCP
-        timeout-minutes: 4
-        run: node qa/session/rehearsal.mjs
-
-      - name: Test unexpected host disconnect
-        timeout-minutes: 4
-        env:
-          TD_QA_STOP: lock-screen
-        run: node qa/session/rehearsal.mjs
-
       - name: Package (unsigned, never published)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: package
         shell: bash
         run: npx --no-install electron-builder ${{ matrix.builder }} --publish never
 
       - name: Verify packaged app and engine
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         id: packaged
         run: node qa/packaged/verify-packaged.mjs
 
       # Windows needs no OS permission grants, so the real native smoke test runs here
       # against the engine binary shipped inside the packaged app.
       - name: Native smoke test (packaged engine)
-        if: runner.os == 'Windows' && hashFiles('qa/native/smoke.mts') != ''
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.packaged.outcome == 'success' }}
         timeout-minutes: 10
         env:
           AGENT_DESKTOP_BIN: ${{ steps.packaged.outputs.engine_bin }}
         run: npx --no-install tsx qa/native/smoke.mts
+
+      - name: Install local rehearsal dependencies
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: rehearsal
+        run: npm ci --prefix qa/session --ignore-scripts
+
+      - name: Test local session, grants, CLI and MCP
+        if: ${{ !cancelled() && steps.rehearsal.outcome == 'success' }}
+        id: connection
+        timeout-minutes: 4
+        run: node qa/session/rehearsal.mjs
+
+      - name: Test unexpected host disconnect
+        if: ${{ !cancelled() && steps.connection.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          TD_QA_STOP: lock-screen
+        run: node qa/session/rehearsal.mjs
 
       - name: Upload unsigned build (workflow artifact only)
         if: success() && steps.packaged.outputs.out_dir != ''
