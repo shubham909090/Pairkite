@@ -77,9 +77,9 @@ Each terminal request starts a **fresh noninteractive shell** in the user's home
 
 ### Networking
 
-By default the apps use public PeerJS signaling, Google STUN and PeerJS TURN. These services can observe IP addresses and connection metadata. Relays carry encrypted traffic. Availability is best effort. Corporate firewalls and some NATs can prevent a connection.
+The default connection uses public PeerJS signaling and Google STUN. These services can see IP addresses and connection metadata. [PeerJS retired its free TURN service](https://github.com/orgs/peers/discussions/1172). WindowHarbor includes no hosted relay. If the computers can find each other but cannot connect, try the same Wi-Fi or a different network. Some networks require a TURN relay to forward the encrypted traffic.
 
-For a controlled network use a [PeerJS server](https://github.com/peers/peerjs-server) and [TURN](https://github.com/coturn/coturn). On **both** computers create `network.json` under `~/Library/Application Support/WindowHarbor/` or `%APPDATA%\WindowHarbor\`, then restart. Supply both sections. Replace these placeholders with your own service details.
+For a controlled network use a [PeerJS server](https://github.com/peers/peerjs-server) and [TURN](https://github.com/coturn/coturn). On **both** computers create `network.json` under `~/Library/Application Support/WindowHarbor/` or `%APPDATA%\WindowHarbor\`, then restart. Use both sections to replace all public defaults. Replace these placeholders with your own service details.
 
 ```json
 {
@@ -91,6 +91,14 @@ For a controlled network use a [PeerJS server](https://github.com/peers/peerjs-s
 }
 ```
 
-Each section is optional. With only `peerServer` the default STUN/TURN servers stay in use, and with only `iceServers` the public PeerJS signaling stays in use. Without the file the public defaults apply. If the file exists but is not valid JSON or has an unknown or malformed setting, the app shows the problem on the home screen and disables sharing and joining until the file is fixed or deleted and the app is restarted.
+Each section is optional. With only `peerServer` Google STUN stays in use, and with only `iceServers` the public PeerJS signaling stays in use. Without the file the public defaults apply. If the file exists but is not valid JSON or has an unknown or malformed setting, the app shows the problem on the home screen and disables sharing and joining until the file is fixed or deleted and the app is restarted.
 
 Treat this file as sensitive. Enforce egress restrictions separately if your environment requires private-only networking.
+
+### Updates in the 0.3.0 source
+
+The published 0.2.1 preview has no updater. In a packaged 0.3.0 preview, **Check for updates** appears beside the version. The app checks GitHub for newer releases about 30 seconds after startup and every six hours after that. GitHub receives an ordinary release-list request. No invite or session contents are included. The download button opens the project's release page for manual review. Unsigned previews never install updates themselves.
+
+A build explicitly configured for signed updates can download a stable release and offer **Restart to update**. Starting a session cancels an active update download. An ordinary quit will not trigger installation. This path is disabled in the current preview and still needs testing with real certificates.
+
+Development builds and CLI or MCP processes make no update checks. A custom or invalid network configuration disables checks. A pending invite or active session pauses new checks.

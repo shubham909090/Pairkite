@@ -89,3 +89,18 @@ Each step prints `[session] PASS …`. By default only page errors and warnings 
 - `rehearsal.mjs`: the runner.
 - `package.json`, `package-lock.json`: the dev-only dependencies `playwright-core@1.60.0`, `peer@1.0.2` and `node-turn@0.0.6`. `node-turn` is used only as a loopback relay. The test package pins patched versions of transitive dependencies.
 - `.npmrc`: exact versions, no install scripts.
+
+## Cross-machine read-only check
+
+This separate test opens the Mac helper in a temporary profile and starts the Windows host on a disposable GitHub Actions runner. It uses public PeerJS signaling and real networking. Use a trusted checkout on the Mac with the same commit as GitHub main, a recent GitHub CLI with workflow access, OpenSSL and unzip. From the repository root, run the following commands.
+
+```sh
+npm ci
+npm ci --prefix qa/session --ignore-scripts
+npm run build -- --production
+bash qa/session/cross-machine.sh
+```
+
+The script sends a fresh **public** key to the workflow. Only the Mac holds the private key and the script deletes it on exit. The workflow uploads the encrypted invite and a keyed digest of the comparison code as short-lived artifacts. The test automates approval **only** on the disposable Windows runner, only for the expected test helper and only with view enabled. It compares both codes, requests native platform status, withdraws view, confirms the next request is refused and disconnects. It never requests a window list, UI input or a remote shell.
+
+If a direct connection cannot be established, the test fails. You can set `WH_QA_ICE_FILE` to the absolute path of a private [network configuration](../../docs/guide.md#networking) with an `iceServers` list for an authorized TURN relay. The Mac copies only that list into its temporary profile. The workflow receives no relay credentials. This test does not change either installed application or any personal agent settings.

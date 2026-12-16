@@ -1,4 +1,18 @@
-# WindowHarbor 0.2.1 verification
+# WindowHarbor verification
+
+## Unreleased 0.3.0
+
+[Source 1642584](https://github.com/shubham909090/WindowHarbor/commit/1642584) adds preview update checks, session and consent safeguards, pinned native binaries and a separate [Mac-to-Windows test](qa/session/README.md#cross-machine-read-only-check). The [verification workflow](https://github.com/shubham909090/WindowHarbor/actions/runs/49826497248) builds unsigned test packages. No 0.3.0 release has been published.
+
+- A local Apple silicon run passed 141 app tests and 16 packaging tests. A paired MCP run used a loopback TURN relay and real Mac Accessibility. It filled a background field and invoked a button once, preserved foreground focus and rejected another click after revocation.
+- Local rehearsals ended access through the UI, CLI and MCP on simulated lock or suspend, loss or reload of the sharing banner and reload of the main window. One run stopped early when the command window closed during a Playwright click. The complete rerun passed.
+- On the [Windows x64 runner](https://github.com/shubham909090/WindowHarbor/actions/runs/49826497248/job/153522806268), 130 app tests passed and two were skipped. The 16 packaging tests, installer lifecycle, native controls, paired MCP interaction, command approvals and simulated lock passed.
+- The local Mac DMG and ZIP built successfully. The package verifier checked the app archive and both native binaries. A separate temporary package started its CLI and MCP bridge and refused three remote debugging switches. Screen Recording was off.
+- A separate [cross-network attempt](https://github.com/shubham909090/WindowHarbor/actions/runs/49825540589) on the earlier preview code exchanged offers and answers with a hosted Windows runner. The data channel timed out before approval. The source now avoids retired relay addresses and explains how to retry. A successful cross-network session remains unverified.
+- An Electron test using simulated preview versions and the real GitHub feed found 0.2.1 from an older version and no newer version from 0.3.0. The test intercepted the browser action. The signed installation path has only simulated tests.
+- See the [internal security review](docs/security-review.md) for scope and follow-up work.
+
+## Published 0.2.1 preview
 
 This is a preview for **Windows x64** and **Apple silicon Macs**. The builds lack trusted publisher signatures. Use disposable accounts with sample data. There is no automatic update service.
 

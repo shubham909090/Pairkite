@@ -59,6 +59,7 @@ After closing the desktop app, run the checks separately. The last command opens
 ```sh
 npm run typecheck
 npm test
+node --test qa/packaged/native-resources.test.cjs
 npm run build -- --production
 npm ci --prefix qa/session
 node qa/session/rehearsal.mjs
@@ -68,6 +69,8 @@ npx --no-install tsx qa/native/smoke.mts
 Use `npm run dist:mac` or `npm run dist:win` for packages under `release/`, then run `node qa/packaged/verify-packaged.mjs` on the target OS. The build scripts disable publishing. See the [two-instance rehearsal](qa/session/README.md) and [native test](qa/native/README.md) for prerequisites and simulation boundaries.
 
 The Electron [main process](src/main/main.ts) owns the local agent channel, lifecycle and [permission gate](src/main/hostSession.ts). The [renderer](src/renderer/renderer.ts) handles the two roles and WebRTC. [MCP and CLI](src/agent) share the [engine](src/engine.ts), which calls the bundled native automation tools or an approved shell.
+
+The [unreleased source](RELEASE.md#unreleased-030) includes [update checks](docs/guide.md#updates-in-the-030-source) and additional consent and packaging checks. The downloads above remain at 0.2.1.
 
 ## Contribute
 
