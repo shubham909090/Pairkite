@@ -105,6 +105,8 @@ Each terminal request starts a **fresh noninteractive shell** in the user's home
 
 ### Networking
 
+See [test without a VPS or configure a private Coturn relay](relay.md).
+
 Pairkite is peer-to-peer by default. The computers can be on separate internet connections. Public PeerJS signaling helps them find each other, and Google STUN helps them find a direct route. These services can see IP addresses and connection metadata. [PeerJS retired its free TURN service](https://github.com/orgs/peers/discussions/1172). Pairkite includes no hosted relay. If the computers can find each other but cannot connect, try a different internet connection, such as a phone hotspot. Some networks require a TURN relay to forward the encrypted traffic.
 
 For a controlled network use a [PeerJS server](https://github.com/peers/peerjs-server) and [TURN](https://github.com/coturn/coturn). On **both** computers create `network.json` under `~/Library/Application Support/Pairkite/` or `%APPDATA%\Pairkite\`, then restart. Upgrades may still use the existing `WindowHarbor` folder in the same location. Use both sections to replace all public defaults. Replace these placeholders with your own service details.

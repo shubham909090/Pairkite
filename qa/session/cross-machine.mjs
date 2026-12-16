@@ -1,5 +1,6 @@
 // Manual integration test. Only a disposable GitHub Windows runner can be the host.
 // Never put an invite, comparison code, or private key in logs or workflow inputs.
+import { observeRoute, verifyRoute } from './route.mjs';
 import { _electron } from 'playwright-core';
 import { createRequire } from 'node:module';
 import { createHmac, createPublicKey, privateDecrypt, publicEncrypt } from 'node:crypto';
@@ -93,6 +94,9 @@ async function run() {
     mark('PASS Windows received status, revoked view and observed disconnect');
     return;
   }
+  const forced = process.env.WH_QA_FORCE_RELAY === '1';
+  if (forced) assert.ok(process.env.WH_QA_ICE_FILE, 'Provide a relay config to force TURN');
+  await observeRoute(page, forced);
   const key = readFileSync(join(dir,'private.pem'));
   const invite = privateDecrypt({key,oaepHash:'sha256'},readFileSync(join(dir,'invitation.bin'))).toString();
   assert.ok(/^WH2-[A-Za-z0-9_-]{22}$/.test(invite));
@@ -103,22 +107,25 @@ async function run() {
   await page.click('#edit-names');
   await page.fill('#helper-invite',invite);
   await page.press('#helper-invite','Enter');
-  await Promise.race([
-    page.locator('#helper-end').waitFor({timeout:65000}),
-    page.locator('#notice-home').waitFor({timeout:66000}).then(async () => {
-      const reason = await page.textContent('#notice-text');
-      // Only emit fixed classifications, never the actual UI text, invite or signaling data.
-      const reasonClass = [
-        [/no longer active/i, 'signaling could not find the Windows invite'],
-        [/connection service/i, 'connection service unavailable'],
-        [/direct connection/i, 'direct connection failed before comparison'],
-        [/through your relay/i, 'configured relay path failed before comparison'],
-        [/secure check|could not be secured/i, 'secure check failed'],
-      ].find(([test]) => test.test(reason));
-      mark(reasonClass?.[1] ?? 'connection ended before approval');
-      throw Error('Could not join');
-    }),
+  // Classify only the first outcome. A later intentional disconnect also
+  // displays #notice-home and must not overwrite a successful test result.
+  const joined = await Promise.race([
+    page.locator('#helper-end').waitFor({timeout:65000}).then(() => true),
+    page.locator('#notice-home').waitFor({timeout:66000}).then(() => false),
   ]);
+  if (!joined) {
+    const reason = await page.textContent('#notice-text');
+    // Only emit fixed classifications, never the actual UI text, invite or signaling data.
+    const reasonClass = [
+      [/no longer active/i, 'signaling could not find the Windows invite'],
+      [/connection service/i, 'connection service unavailable'],
+      [/direct connection/i, 'direct connection failed before comparison'],
+      [/through your relay/i, 'configured relay path failed before comparison'],
+      [/secure check|could not be secured/i, 'secure check failed'],
+    ].find(([test]) => test.test(reason));
+    mark(reasonClass?.[1] ?? 'connection ended before approval');
+    throw Error('Could not join');
+  }
   const code=(await page.textContent('#helper-code')).trim();
   mark('checking both comparison codes');
   let match=false;
@@ -129,6 +136,7 @@ async function run() {
   assert.ok(match);
   assert.deepEqual((await cli('session')).grants,{view:true,interact:false,terminal:false});
   mark('PASS matched codes and view-only grants');
+  await verifyRoute(page, forced ? 'relay' : undefined);
   const status=await cli('status');
   assert.ok(/^win/i.test(status.platform));
   mark('PASS real Windows native status over WebRTC');

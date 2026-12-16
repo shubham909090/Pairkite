@@ -4,3 +4,9 @@ release/
 .DS_Store
 *.log
 .impeccable/
+
+# Private relay credentials and local configuration
+network.json
+turnserver.conf
+turn-credentials*.json
+turn.db*

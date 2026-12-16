@@ -14,6 +14,8 @@
 //
 // Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
 
+import { localRelay } from './coturn.mjs';
+import { observeRoute, verifyRoute } from './route.mjs';
 import { fixtureTarget, verifyFixtureTitle } from '../native/target.mjs';
 import { _electron } from 'playwright-core';
 import { PeerServer } from 'peer';
@@ -104,20 +106,27 @@ async function eventually(what, fn, ms = 6000) {
 }
 
 // ---------------------------------------------------------------- local network: PeerServer + loopback TURN
+const route = process.env.PAIRKITE_QA_COTURN;
 async function startNetwork() {
-  const turnPort = await freeUdpPort();
-  const credential = randomBytes(20).toString('hex');
-  const turn = new Turn({
-    listeningIps: ['127.0.0.1'],
-    relayIps: ['127.0.0.1'],
-    listeningPort: turnPort,
-    authMech: 'long-term',
-    credentials: { qa: credential },
-    debugLevel: VERBOSE ? 'INFO' : 'ERROR',
-  });
-  turn.start();
-  cleanup.push(() => turn.stop());
-
+  let turnPort;
+  do { turnPort = await freeUdpPort(); } while (turnPort >= 49160 && turnPort <= 49223);
+  let iceServers;
+  if (route) {
+    iceServers = await localRelay(root, turnPort, route, cleanup);
+  } else {
+    const credential = randomBytes(20).toString('hex');
+    const turn = new Turn({
+      listeningIps: ['127.0.0.1'],
+      relayIps: ['127.0.0.1'],
+      listeningPort: turnPort,
+      authMech: 'long-term',
+      credentials: { qa: credential },
+      debugLevel: VERBOSE ? 'INFO' : 'ERROR',
+    });
+    turn.start();
+    cleanup.push(() => turn.stop());
+    iceServers = [{ urls: `turn:127.0.0.1:${turnPort}?transport=udp`, username: 'qa', credential }];
+  }
   const peer = await withTimeout(
     new Promise((resolve) => PeerServer({ host: '127.0.0.1', port: 0, path: '/', allow_discovery: false, key: 'peerjs' }, resolve)),
     5000,
@@ -125,10 +134,10 @@ async function startNetwork() {
   );
   cleanup.push(() => withTimeout(new Promise((r) => peer.close(r)), 2000, 'PeerServer close').catch(() => {}));
   const peerPort = peer.address().port;
-  log(`local signaling 127.0.0.1:${peerPort}, loopback TURN udp 127.0.0.1:${turnPort}`);
+  log(`local signaling 127.0.0.1:${peerPort}, loopback TURN ${route || "auto"} 127.0.0.1:${turnPort}`);
   return {
     peerServer: { host: '127.0.0.1', port: peerPort, path: '/', secure: false, key: 'peerjs' },
-    iceServers: [{ urls: `turn:127.0.0.1:${turnPort}?transport=udp`, username: 'qa', credential }],
+    iceServers,
   };
 }
 
@@ -184,6 +193,7 @@ async function launch(role, network) {
   await page.locator('#choose-host').waitFor();
   const cfg = await page.evaluate(() => window.harbor.config());
   assert.equal(cfg.network.peerServer.port, network.peerServer.port, `${role} did not load the local network.json`);
+  if (route) await observeRoute(page, route !== 'direct');
   return { role, app, page, dir };
 }
 
@@ -480,6 +490,7 @@ async function reconnect(host, helper, network) {
   await cliFails(helper, /not connected/i, 'terminal', DENIED);
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor();
+  if (route) await verifyRoute(helper.page, route);
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
   assert.equal(session.grants.terminalSession, true);
@@ -634,6 +645,7 @@ async function rehearse() {
   }
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor({ timeout: 10_000 });
+  if (route) await verifyRoute(helper.page, route);
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
   assert.equal(session.helping, 'Studio Mac');

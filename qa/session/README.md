@@ -91,6 +91,19 @@ Each step prints `[session] PASS …`. By default only page errors and warnings 
 - `package.json`, `package-lock.json`: the dev-only dependencies `playwright-core@1.60.0`, `peer@1.0.2` and `node-turn@0.0.6`. `node-turn` is used only as a loopback relay. The test package pins patched versions of transitive dependencies.
 - `.npmrc`: exact versions, no install scripts.
 
+## Test Coturn locally
+
+With `turnserver` on PATH and the same build and test dependencies as above, run each separately.
+
+```sh
+node --test scripts/relay/*.test.mjs
+PAIRKITE_QA_COTURN=direct node qa/session/rehearsal.mjs
+PAIRKITE_QA_COTURN=udp node qa/session/rehearsal.mjs
+PAIRKITE_QA_COTURN=tcp node qa/session/rehearsal.mjs
+```
+
+Each starts a disposable, authenticated Coturn instance on loopback only. The direct case offers both relay transports but requires a non-relayed path. The other two restrict the test instances to relay candidates and check the transport of the selected candidate pair using Chromium stats. The checks run after both initial approval and reconnect. No address or credential is printed by the route check. The packaged app has no forced routing policy.
+
 ## Cross-machine read-only check
 
 This separate test opens the Mac helper in a temporary profile and starts the Windows host on a disposable GitHub Actions runner. It uses public PeerJS signaling and real networking. Use a trusted checkout on the Mac with the same commit as GitHub main, a recent GitHub CLI with workflow access, OpenSSL and unzip. From the repository root, run the following commands.
@@ -105,3 +118,5 @@ bash qa/session/cross-machine.sh
 The script sends a fresh **public** key to the workflow. Only the Mac holds the private key and the script deletes it on exit. The workflow uploads the encrypted invite and a keyed digest of the comparison code as short-lived artifacts. The test automates approval **only** on the disposable Windows runner, only for the expected test helper and only with view enabled. It compares both codes, requests native platform status, withdraws view, confirms the next request is refused and disconnects. It never requests a window list, UI input or a remote shell.
 
 If a direct connection cannot be established, the test fails. You can set `WH_QA_ICE_FILE` to the absolute path of a private [network configuration](../../docs/guide.md#networking) with an `iceServers` list for an authorized TURN relay. The Mac copies only that list into its temporary profile. The workflow receives no relay credentials. This test does not change either installed application or any personal agent settings.
+
+With an authorized relay configuration, set `WH_QA_FORCE_RELAY=1` alongside `WH_QA_ICE_FILE` to require an actual relayed connection. Omit the force flag to check automatic selection. Use a file with an `iceServers` array as described in the [network guide](../../docs/guide.md#networking). The helper reports only the selected candidate types and relay protocol.
