@@ -6,7 +6,7 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
   background: #a61f15; color: #fff; -webkit-app-region: drag;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.25), inset 0 0 0 1px rgb(255 255 255 / 0.12);
 }
-.dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; animation: pulse 1.6s ease-in-out infinite; flex: none; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; flex: none; }
 .text { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; }
 .text strong { overflow: hidden; text-overflow: ellipsis; min-width: 2ch; flex: 0 1 auto; }
 .grants { display: inline-flex; gap: 4px; flex: none; margin-left: 2px; }
@@ -17,5 +17,3 @@ button { -webkit-app-region: no-drag; font: inherit; border: 0; border-radius: 8
 .end { background: #fff; color: #a61f15; font-weight: 650; }
 .end:hover { background: #ffe9e7; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-@keyframes pulse { 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .dot { animation: none; } }

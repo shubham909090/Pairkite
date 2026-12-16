@@ -57,10 +57,6 @@ jobs:
       - name: Install (lockfile)
         run: npm ci
 
-      - name: Diagnose Electron input pipes
-        if: runner.os == 'Windows'
-        run: node qa/packaged/diagnose-stdio.mjs
-
       - name: Build
         id: build
         run: npm run build -- --production
@@ -69,6 +65,7 @@ jobs:
         run: npm run typecheck
 
       - name: Test
+        timeout-minutes: 5
         run: npm test
 
       - name: Package (unsigned, never published)
@@ -90,6 +87,12 @@ jobs:
         env:
           AGENT_DESKTOP_BIN: ${{ steps.packaged.outputs.engine_bin }}
         run: npx --no-install tsx qa/native/smoke.mts
+
+      - name: Install, launch, verify MCP and uninstall on Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.packaged.outcome == 'success' }}
+        timeout-minutes: 8
+        shell: pwsh
+        run: pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release
 
       - name: Install local rehearsal dependencies
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

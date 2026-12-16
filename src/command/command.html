@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Run a command?</title>
+    <link rel="stylesheet" href="command.css" />
+  </head>
+  <body>
+    <main role="alertdialog" aria-modal="true" aria-labelledby="command-title" aria-describedby="command-help">
+      <h1 id="command-title"><span id="command-helper">Your helper</span> wants to run this command on your computer</h1>
+      <p id="command-meta" class="meta"></p>
+      <pre id="command-text" tabindex="0" aria-label="Command to run" aria-describedby="command-meta"></pre>
+      <p id="command-help" class="help">It runs once, as you, if you click Run once. Only run it if you understand it and agree.</p>
+      <div class="actions">
+        <button id="command-stop" type="button" class="stop">Stop session</button>
+        <span class="spacer"></span>
+        <button id="command-decline" type="button" class="decline">Don't run</button>
+        <button id="command-run" type="button" class="run" disabled>Run once</button>
+      </div>
+    </main>
+    <script src="command.js"></script>
+  </body>
+</html>

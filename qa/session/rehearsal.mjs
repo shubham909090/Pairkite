@@ -6,8 +6,8 @@
 //            invite, verification codes, approval, grants, revoke and stop through the app's own UI;
 //            the helper's agent entry points (`--cli`, `--mcp`) over the app's private local IPC;
 //            the native engine's read-only `status`; one harmless shell command (prints a fixed marker) run by the host.
-// SIMULATED: only the host's native "Run a command?" dialog. The stub answers "Run" for exactly one
-//            command text and "Don't Run" for everything else, and records every prompt it sees.
+// The test drives the real command window, accepting only its fixed printable marker.
+// Optional stop variants simulate lifecycle events in the test instance.
 // NEVER:     windows/snapshot/click/set-value against the real desktop, any non-loopback network request,
 //            the user's real profile, home folder or keychain.
 //
@@ -31,7 +31,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const VERBOSE = process.env.TD_QA_VERBOSE === '1';
 const SHOTS = process.env.TD_QA_SHOTS ? path.resolve(process.env.TD_QA_SHOTS) : undefined;
 const TOTAL_MS = Number(process.env.TD_QA_TIMEOUT_MS) || 180_000;
-const APPROVED = process.platform === 'win32' ? "[Console]::Write('QA-approved')" : 'printf QA-approved'; // the ONLY command text the dialog stub will "Run"
+const APPROVED = process.platform === 'win32' ? "[Console]::Write('QA-approved')" : 'printf QA-approved';
 const DENIED = process.platform === 'win32' ? "[Console]::Write('QA-denied')" : 'printf QA-denied';
 const NATIVE_PLATFORM = { darwin: /^macos$/, win32: /^win/i }[process.platform]; // agent-desktop `status` platform field
 
@@ -150,9 +150,9 @@ async function launch(role, network) {
   app.process().stderr?.on('data', (d) => VERBOSE && process.stderr.write(`[${role}:stderr] ${clip(d, 300)}\n`));
 
   // Guard 1: any non-loopback request from this instance is cancelled and fails the run.
-  // Guard 2: the native message box is replaced. Host: exact-command stub. Helper: always "Don't Run".
+  // Guard 2: deny any unrelated OS dialog. The real command window is driven below.
   await app.evaluate(
-    ({ session, dialog }, { approved, isHost }) => {
+    ({ session, dialog }) => {
       globalThis.__qa = { blocked: [], prompts: [] };
       session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
         const u = new URL(details.url);
@@ -162,17 +162,13 @@ async function launch(role, network) {
         callback({ cancel: !ok });
       });
       const answer = (opts) => {
-        const detail = String(opts?.detail ?? '');
-        const command = detail.split('\n\nOnly click Run')[0];
-        const run = isHost && detail === `${approved}\n\nOnly click Run if you understand it and agree. You can end the session at any time.`;
-        globalThis.__qa.prompts.push({ command, run });
-        return run ? 1 : 0;
+        globalThis.__qa.prompts.push({ title: opts?.title });
+        return 0;
       };
       dialog.showMessageBox = async (...a) => ({ response: answer(a.at(-1)), checkboxChecked: false });
       dialog.showMessageBoxSync = (...a) => answer(a.at(-1));
       dialog.showErrorBox = (title, content) => globalThis.__qa.prompts.push({ command: `error: ${title} ${content}`, run: false });
     },
-    { approved: APPROVED, isHost: role === 'host' },
   );
 
   const page = await app.firstWindow();
@@ -232,7 +228,7 @@ async function mcp(inst, calls, timeoutMs = 10_000) {
       /* not JSON-RPC; ignore */
     }
   });
-  const exited = new Promise((_, rej) => child.on('exit', (c, s) => rej(new Error(`mcp exited early (${c ?? s})`))));
+  const exited = new Promise((_, rej) => child.on('close', (c, s) => rej(new Error(`mcp exited early (${c ?? s}) after ${replies.size} replies`))));
   exited.catch(() => {});
   try {
     const results = [];
@@ -295,15 +291,18 @@ async function rehearse() {
   await shot(helper.page, '01-setup');
   await helper.page.click('#back');
   pass('agent setup provides T3 and stdio instructions');
-  await host.page.click('#choose-host');
+  assert.equal(await helper.page.isDisabled('#helper-connect'), true);
+  await helper.page.fill('#helper-invite', 'WH1-incomplete');
+  assert.equal(await helper.page.isDisabled('#helper-connect'), true);
   await host.page.fill('#host-name', 'QA Host');
   await host.page.click('#host-start');
   await host.page.locator('#invite-code').filter({ hasText: /\S/ }).waitFor({ timeout: 10_000 });
   const invite = (await host.page.textContent('#invite-code')).trim();
-  await helper.page.click('#choose-helper');
+  await host.page.locator('#host-wait-text').filter({ hasText: /Waiting for your helper/ }).waitFor();
   await helper.page.fill('#helper-name', 'QA Helper');
   await helper.page.fill('#helper-invite', invite);
-  await helper.page.click('#helper-connect');
+  assert.equal(await helper.page.isEnabled('#helper-connect'), true);
+  await helper.page.press('#helper-invite', 'Enter');
   await host.page.locator('#approve-allow').waitFor({ timeout: 15_000 });
   await helper.page.locator('#helper-code').filter({ hasText: /\S/ }).waitFor();
   assert.equal((await host.page.textContent('#approve-code')).trim(), (await helper.page.textContent('#helper-code')).trim());
@@ -338,17 +337,46 @@ async function rehearse() {
   assert.equal((await qaState(host)).prompts.length, 0, 'host prompted although terminal was not granted');
   pass('terminal refused without grant, no prompt shown');
 
-  // Grant terminal live, then one approved (simulated "Run") and one denied (simulated "Don't Run") command.
+  // Approve a real command, then exercise decline, Escape, revocation and a long, literal command.
   await host.page.check('#a-terminal');
   await eventually('terminal grant reaches helper', async () => assert.equal((await cli(helper, 'session')).grants.terminal, true));
-  const ran = await cli(helper, 'terminal', APPROVED);
+  async function review(command, action) {
+    const prompt = host.app.waitForEvent('window', { timeout: 9000 });
+    const request = action === 'run' ? cli(helper, 'terminal', command) :
+      cliFails(helper, /did not approve|denied|changed permissions|stopped/i, 'terminal', command);
+    request.catch(() => {});
+    const page = await prompt;
+    page.setDefaultTimeout(8000);
+    await page.locator('#command-text').filter({ hasText: /QA-/ }).waitFor();
+    assert.equal(await page.textContent('#command-text'), command);
+    assert.equal(await page.textContent('#command-helper'), 'QA Helper');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'command-decline');
+    const closed = page.waitForEvent('close');
+    if (action === 'run') {
+      assert.equal(command, APPROVED);
+      await page.waitForSelector('#command-run:enabled');
+      await shot(page, '03-review');
+      await page.click('#command-run');
+    } else if (action === 'escape') {
+      assert.equal(await page.locator('#command-text img').count(), 0);
+      await page.keyboard.down('Escape').catch((e) => { if (!page.isClosed()) throw e; });
+    } else if (action === 'revoke') {
+      await host.page.uncheck('#a-terminal');
+    } else {
+      await page.click('#command-decline');
+    }
+    await closed;
+    return request;
+  }
+  const ran = await review(APPROVED, 'run');
   assert.equal(ran.stdout, 'QA-approved');
-  await cliFails(helper, /did not approve|denied/i, 'terminal', DENIED);
-  assert.deepEqual((await qaState(host)).prompts, [
-    { command: APPROVED, run: true },
-    { command: DENIED, run: false },
-  ]);
-  pass('SIMULATED prompt: exact command ran for real on the host; other command denied and did not run');
+  assert.equal(ran.exitCode, 0);
+  await review(DENIED, 'decline');
+  await review(DENIED + '\n' + '# <img src="no">\n'.repeat(40) + '# QA-end', 'escape');
+  await review(DENIED, 'revoke');
+  await eventually('terminal revoke', async () => assert.equal((await cli(helper, 'session')).grants.terminal, false));
+  await host.page.check('#a-terminal');
+  pass('real command window approved the exact command, refused via button and Escape, closed on revoke');
 
   // Live revoke of "view".
   await host.page.uncheck('#a-view');
@@ -390,7 +418,7 @@ async function rehearse() {
   for (const inst of [host, helper]) {
     const { blocked, prompts } = inst === host && ['lock-screen', 'suspend'].includes(stop) ? hostState : await qaState(inst);
     assert.deepEqual(blocked, [], `${inst.role} attempted non-loopback requests`);
-    if (inst === helper) assert.deepEqual(prompts, [], 'helper showed a native dialog');
+    assert.deepEqual(prompts, [], inst.role + ' showed an unexpected native dialog');
   }
   pass('no non-loopback requests; no unexpected dialogs');
 }

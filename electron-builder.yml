@@ -17,8 +17,10 @@ files:
   - "!node_modules/**"
 
 asar: true
-toolsets:
-  nsis: "1.2.1"
+# No toolsets.nsis pin: on Windows the native default (0.0.0) is required, because the
+# 1.2.1 bundle's makensis.cmd breaks cmd quoting ("unterminated string parsing line at
+# <command line>"). Cross-building the Windows installer on Apple silicon needs 1.2.1
+# instead; pass it explicitly there: electron-builder --win -c.toolsets.nsis=1.2.1
 electronLanguages: [en]
 
 # Electron fuses, flipped in the packaged binary right before signing.

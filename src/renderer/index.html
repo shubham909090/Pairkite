@@ -23,144 +23,166 @@
     </header>
 
     <main>
-      <!-- Home -->
-      <section data-view="home">
-        <h1>Two computers, one person in charge</h1>
-        <p class="lead">Help someone, or get help, with an AI agent doing the hands-on work. The person being helped approves everything, and closing this window ends the session.</p>
-        <div class="choices">
-          <button class="choice" id="choose-host">
-            <svg class="choice-art" viewBox="0 0 48 48" aria-hidden="true">
-              <rect class="fill-t-soft stroke-t" x="21" y="5" width="22" height="17" rx="4" />
-              <rect class="fill-c" x="5" y="14" width="31" height="28" rx="5" />
-              <rect class="fill-pane" x="8.5" y="21" width="24" height="17.5" rx="2.5" />
-              <path class="fill-t" d="M17 24.5v11l2.9-2.7 2.1 4.4 2.1-1-2.1-4.3h4z" />
-            </svg>
-            <span class="choice-title">Get help</span>
-            <span class="choice-text">Someone you trust, with their AI agent, works on this computer while you watch.</span>
-            <ol class="choice-steps">
-              <li>Send them an invite code</li>
-              <li>Match the code they read out</li>
-              <li>Choose what they may do</li>
-            </ol>
-          </button>
-          <button class="choice" id="choose-helper">
-            <svg class="choice-art" viewBox="0 0 48 48" aria-hidden="true">
-              <rect class="fill-c-soft stroke-c" x="5" y="5" width="22" height="17" rx="4" />
-              <rect class="fill-t" x="12" y="14" width="31" height="28" rx="5" />
-              <rect class="fill-pane" x="15.5" y="21" width="24" height="17.5" rx="2.5" />
-              <path class="stroke-c" d="M20 30h11m-4-4 4 4-4 4" />
-            </svg>
-            <span class="choice-title">Give help</span>
-            <span class="choice-text">Join with the invite code they sent, then let your coding agent help on their computer.</span>
-            <ol class="choice-steps">
-              <li>Paste their invite code</li>
-              <li>Read your code out to them</li>
-              <li>Ask your agent to help</li>
-            </ol>
-          </button>
-        </div>
-        <div class="setup-strip">
-          <svg class="strip-art" viewBox="0 0 32 32" aria-hidden="true">
-            <rect class="fill-t" x="3" y="5" width="26" height="22" rx="5" />
-            <rect class="fill-pane" x="6" y="10.5" width="20" height="13.5" rx="2" />
-            <path class="stroke-c" d="m10 14.5 3 2.5-3 2.5m5 0h5" />
-          </svg>
-          <div>
-            <strong>Giving help? Set up your coding agent first</strong>
-            <span class="muted">One time, for Claude Code, Codex, T3 Code or any MCP app.</span>
-          </div>
-          <button class="secondary" id="choose-setup">Set up agent</button>
+      <!-- Home: both roles start here -->
+      <section data-view="home" class="home">
+        <h1 class="sr-only">WindowHarbor</h1>
+        <p class="home-intro muted">Remote help from a coding agent. The person getting help approves every connection and can stop it at any time.</p>
+        <div class="roles">
+          <article class="role host" aria-labelledby="choose-host">
+            <header class="role-head">
+              <span class="role-icon" aria-hidden="true">
+                <svg class="role-art" viewBox="0 0 48 48">
+                  <rect class="fill-t-soft stroke-t" x="21" y="5" width="22" height="17" rx="4" />
+                  <rect class="fill-c" x="5" y="14" width="31" height="28" rx="5" />
+                  <rect class="fill-pane" x="8.5" y="21" width="24" height="17.5" rx="2.5" />
+                  <path class="fill-t" d="M17 24.5v11l2.9-2.7 2.1 4.4 2.1-1-2.1-4.3h4z" />
+                </svg>
+              </span>
+              <div>
+                <h2 class="role-title" id="choose-host">Get help</h2>
+                <p class="muted">Someone you trust works on this computer while you watch.</p>
+              </div>
+            </header>
+            <label class="field">
+              <span>Name your helper sees <em class="opt">optional</em></span>
+              <input id="host-name" maxlength="60" placeholder="Remote computer" autocomplete="off" />
+            </label>
+            <div class="check perm" id="ax-row" hidden>
+              <strong id="ax-title">Accessibility is off</strong>
+              <button class="secondary small-btn" id="ax-button">Open Settings</button>
+              <p class="muted small" id="ax-text">Needed to see windows and use apps.</p>
+            </div>
+            <div class="check" id="host-note" hidden>
+              <strong>You stay in charge</strong>
+              <p class="muted small">Check a code, choose what they may do, and stop at any time.</p>
+            </div>
+            <button class="primary wide role-action" id="host-start">Create invite code</button>
+            <p class="role-foot">
+              <svg class="foot-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" /></svg>
+              <span>Nothing is shared until you approve.</span>
+            </p>
+          </article>
+
+          <article class="role helper" aria-labelledby="choose-helper">
+            <header class="role-head">
+              <span class="role-icon" aria-hidden="true">
+                <svg class="role-art" viewBox="0 0 48 48">
+                  <rect class="fill-c-soft stroke-c" x="5" y="5" width="22" height="17" rx="4" />
+                  <rect class="fill-t" x="12" y="14" width="31" height="28" rx="5" />
+                  <rect class="fill-pane" x="15.5" y="21" width="24" height="17.5" rx="2.5" />
+                  <path class="stroke-c" d="M20 30h11m-4-4 4 4-4 4" />
+                </svg>
+              </span>
+              <div>
+                <h2 class="role-title" id="choose-helper">Give help</h2>
+                <p class="muted">Join with their invite code and let your coding agent help.</p>
+              </div>
+            </header>
+            <label class="field">
+              <span>Invite code</span>
+              <textarea id="helper-invite" rows="2" spellcheck="false" autocomplete="off" placeholder="Paste the WH1-… code they sent" aria-describedby="helper-invite-hint"></textarea>
+            </label>
+            <p class="hint muted small" id="helper-invite-hint" aria-live="polite">Paste the code, then press Enter or Connect.</p>
+            <label class="field">
+              <span>Your name <em class="opt">optional</em></span>
+              <input id="helper-name" maxlength="60" placeholder="Helper" autocomplete="off" />
+            </label>
+            <p class="error small" id="helper-join-error" role="alert" hidden></p>
+            <button class="primary wide role-action" id="helper-connect" disabled>Connect</button>
+            <div class="role-foot agent-line" id="home-agent">
+              <span class="agent-dot" id="home-agent-dot" aria-hidden="true"></span>
+              <span class="agent-line-text" id="home-agent-text" role="status">Checking for agents…</span>
+              <button class="link" id="home-agent-action" hidden></button>
+              <button class="link quiet" id="choose-setup">Agent setup</button>
+            </div>
+          </article>
         </div>
       </section>
 
       <!-- Agent setup (helper's computer) -->
       <section data-view="agent-setup" hidden>
         <h1>Set up your coding agent</h1>
-        <p class="lead">Do this once on the computer that gives help. It adds WindowHarbor as a tool your agent can call. The agent can only reach another computer while this window is connected and that person has approved you.</p>
+        <p class="lead">Do this once on the helper's computer. It adds WindowHarbor as a tool your agent can call. The agent can act only while you are connected, and only in the ways the other person allows.</p>
         <p class="note" id="setup-note" hidden></p>
-        <div class="agents">
-          <article class="agent" data-agent="claude">
+        <div class="agents" id="setup-detected">
+          <article class="agent" data-agent="claude" id="setup-claude">
             <div class="agent-head">
               <span class="agent-mark">CC</span>
               <div class="agent-name"><strong>Claude Code</strong><span class="agent-status" id="setup-claude-status">Checking…</span></div>
               <button class="primary" id="setup-claude-add" hidden>Add to Claude Code</button>
             </div>
             <p class="muted small" id="setup-claude-scope"></p>
-            <div class="snippet"><code id="setup-claude-cmd"></code><button class="secondary small-btn" data-copy="setup-claude-cmd">Copy</button></div>
+            <details class="cmd" id="setup-claude-manual">
+              <summary>Terminal command</summary>
+              <div class="snippet"><code id="setup-claude-cmd"></code><button class="secondary small-btn" data-copy="setup-claude-cmd">Copy</button></div>
+            </details>
             <p class="muted small" id="setup-claude-msg" role="status"></p>
           </article>
-          <article class="agent" data-agent="codex">
+          <article class="agent" data-agent="codex" id="setup-codex">
             <div class="agent-head">
               <span class="agent-mark">CX</span>
               <div class="agent-name"><strong>Codex</strong><span class="agent-status" id="setup-codex-status">Checking…</span></div>
               <button class="primary" id="setup-codex-add" hidden>Add to Codex</button>
             </div>
             <p class="muted small" id="setup-codex-scope"></p>
-            <div class="snippet"><code id="setup-codex-cmd"></code><button class="secondary small-btn" data-copy="setup-codex-cmd">Copy</button></div>
+            <details class="cmd" id="setup-codex-manual">
+              <summary>Terminal command</summary>
+              <div class="snippet"><code id="setup-codex-cmd"></code><button class="secondary small-btn" data-copy="setup-codex-cmd">Copy</button></div>
+            </details>
             <p class="muted small" id="setup-codex-msg" role="status"></p>
           </article>
-          <article class="agent">
+          <article class="agent" id="setup-t3-card">
             <div class="agent-head">
               <span class="agent-mark">T3</span>
-              <div class="agent-name"><strong>T3 Code</strong><span class="agent-status">Ask T3 Code's agent to add it</span></div>
+              <div class="agent-name"><strong>T3 Code</strong><span class="agent-status">Its agent adds the tool for you</span></div>
+              <button class="primary" data-copy="setup-t3" data-copied="Prompt copied">Copy prompt</button>
             </div>
-            <p class="muted small">T3 Code manages its own agent settings. Paste this into a T3 Code chat; WindowHarbor does not edit T3 Code's files.</p>
-            <div class="snippet"><code class="wrap" id="setup-t3"></code><button class="secondary small-btn" data-copy="setup-t3">Copy</button></div>
-          </article>
-          <article class="agent">
-            <div class="agent-head">
-              <span class="agent-mark">{ }</span>
-              <div class="agent-name"><strong>Other MCP apps</strong><span class="agent-status">Any app that runs stdio MCP servers</span></div>
-            </div>
-            <p class="muted small">Add this entry to the app's MCP settings.</p>
-            <div class="snippet"><code class="block" id="setup-json"></code><button class="secondary small-btn" data-copy="setup-json">Copy</button></div>
+            <p class="muted small">Paste the prompt into a T3 Code chat. WindowHarbor does not edit T3 Code's files.</p>
+            <div class="snippet"><code class="wrap prompt" id="setup-t3"></code></div>
           </article>
         </div>
-      </section>
-
-      <!-- Host: prepare -->
-      <section data-view="host-prepare" hidden>
-        <h1>Get help</h1>
-        <p class="lead">You'll get an invite code to send to your helper. They can't see or do anything until you approve them.</p>
-        <div class="panel">
-          <label class="field">
-            <span>Your name or computer name</span>
-            <input id="host-name" maxlength="60" placeholder="Shown to your helper" autocomplete="off" />
-          </label>
-          <div class="check" id="ax-row" hidden>
-            <div>
-              <strong>macOS Accessibility permission</strong>
-              <p class="muted" id="ax-text">Needed only if you let your helper use apps.</p>
-            </div>
-            <button class="secondary" id="ax-button">Open settings</button>
+        <p class="muted small none-found" id="setup-none" hidden>Claude Code and Codex were not found on this computer. Their terminal commands are under manual setup.</p>
+        <details class="manual" id="setup-manual">
+          <summary>Manual setup and other MCP apps</summary>
+          <div class="agents" id="setup-manual-list">
+            <article class="agent">
+              <div class="agent-head">
+                <span class="agent-mark">{ }</span>
+                <div class="agent-name"><strong>Other MCP apps</strong><span class="agent-status">Any app that runs stdio MCP servers</span></div>
+              </div>
+              <p class="muted small">Add this entry to the app's MCP settings.</p>
+              <div class="snippet"><code class="block" id="setup-json"></code><button class="secondary small-btn" data-copy="setup-json">Copy</button></div>
+            </article>
           </div>
-        </div>
-        <div class="actions">
-          <button class="primary" id="host-start">Create invite code</button>
-        </div>
+        </details>
       </section>
 
       <!-- Host: waiting with invite -->
       <section data-view="host-invite" hidden>
         <h1>Send this code to your helper</h1>
-        <p class="lead">Share it over a call or a chat you trust. Anyone with the code can ask to connect, but nothing happens until you approve.</p>
+        <p class="lead">Use a call or chat you trust. Anyone with the code can ask to connect, but nothing happens until you approve.</p>
         <div class="panel">
-          <div class="code-box">
-            <code id="invite-code" class="invite"></code>
-            <button class="secondary" id="invite-copy">Copy</button>
+          <code id="invite-code" class="invite"></code>
+          <div class="invite-actions">
+            <button class="primary" id="invite-copy">Copy invite code</button>
+            <p class="muted small status-line"><span class="wait-dot" aria-hidden="true"></span><span id="host-wait-text" role="status">Connecting to the connection service…</span></p>
           </div>
-          <p class="muted status-line"><span class="pulse" aria-hidden="true"></span><span id="host-wait-text">Connecting to the connection service…</span></p>
           <p class="muted small" id="invite-expiry"></p>
         </div>
+        <ol class="next-steps">
+          <li>Your helper pastes the code and connects.</li>
+          <li>You both see a short code. Allow only if theirs matches.</li>
+          <li>You choose what they may do, and can stop at any time.</li>
+        </ol>
         <div class="actions">
-          <button class="ghost" id="host-cancel">Stop sharing</button>
+          <button class="secondary" id="host-cancel">Stop sharing</button>
         </div>
       </section>
 
       <!-- Host: approve helper -->
       <section data-view="host-approve" hidden>
         <h1><span id="approve-name"></span> wants to help</h1>
-        <p class="lead">Ask them to read their code aloud. Allow only if it matches the one below.</p>
+        <p class="lead">Ask them to read their code aloud. Allow only if it matches this one exactly.</p>
         <div class="panel">
           <div class="sas" id="approve-code"></div>
           <fieldset class="grants">
@@ -171,8 +193,8 @@
           </fieldset>
         </div>
         <div class="actions">
-          <button class="ghost" id="approve-deny">Deny</button>
-          <button class="primary" id="approve-allow">Allow</button>
+          <button class="secondary" id="approve-deny">Deny</button>
+          <button class="primary" id="approve-allow">Codes match, allow</button>
         </div>
       </section>
 
@@ -200,37 +222,16 @@
         </div>
       </section>
 
-      <!-- Helper: join -->
-      <section data-view="helper-join" hidden>
-        <h1>Give help</h1>
-        <p class="lead">Paste the invite code the other person sent you.</p>
-        <div class="panel">
-          <label class="field">
-            <span>Your name</span>
-            <input id="helper-name" maxlength="60" placeholder="Shown to the person you're helping" autocomplete="off" />
-          </label>
-          <label class="field">
-            <span>Invite code</span>
-            <textarea id="helper-invite" rows="3" spellcheck="false" placeholder="WH1-…"></textarea>
-          </label>
-          <p class="error" id="helper-join-error" hidden></p>
-        </div>
-        <div class="actions spread">
-          <button class="link" id="join-setup">Set up your coding agent first</button>
-          <button class="primary" id="helper-connect">Connect</button>
-        </div>
-      </section>
-
       <!-- Helper: connecting / waiting -->
       <section data-view="helper-wait" hidden>
         <h1 id="helper-wait-title">Connecting…</h1>
         <p class="lead" id="helper-wait-text">Reaching the other computer.</p>
         <div class="panel" id="helper-code-panel" hidden>
-          <p class="muted">Read this code to them:</p>
+          <p class="muted">Read this code to them. They should see the same one.</p>
           <div class="sas" id="helper-code"></div>
         </div>
         <div class="actions">
-          <button class="ghost" id="helper-cancel">Cancel</button>
+          <button class="secondary" id="helper-cancel">Cancel</button>
         </div>
       </section>
 

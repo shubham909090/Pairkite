@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { test } from 'node:test';
 import { type ConfirmPrompt, type SetupDeps, findCli, readRegistration, registerClient, setupStatus, shellQuote } from './setup';
 
 const MAC_AGENT = { command: '/Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor', args: ['--mcp'] };
 const WIN_AGENT = { command: 'C:\\Program Files\\WindowHarbor\\WindowHarbor.exe', args: ['--mcp'] };
 
-function fakes(overrides: Partial<SetupDeps> & { files?: Record<string, string>; bins?: string[]; answer?: boolean } = {}) {
+type FakeOptions = Partial<SetupDeps> & { files?: Record<string, string>; bins?: string[]; links?: Record<string, string>; dirs?: Record<string, string[]>; answer?: boolean };
+
+function fakes(overrides: FakeOptions = {}) {
   const runs: { file: string; args: string[]; env: Record<string, string | undefined> }[] = [];
   const prompts: ConfirmPrompt[] = [];
   const files = overrides.files ?? {};
@@ -16,8 +19,15 @@ function fakes(overrides: Partial<SetupDeps> & { files?: Record<string, string>;
     homedir: '/Users/me',
     isExecutable: (file) => bins.has(file),
     readFile: (file) => files[file],
+    listDir: (dir) => overrides.dirs?.[dir] ?? [],
+    realpath: (file) => overrides.links?.[file] ?? (bins.has(file) ? file : undefined),
+    // Behaves like the real CLI: `mcp add` writes the entry to the agent's config.
     run: async (file, args, { env }) => {
       runs.push({ file, args, env });
+      const p = deps.platform === 'win32' ? path.win32 : path.posix;
+      const server = args.slice(args.indexOf('--') + 1);
+      if (args.includes('--scope')) files[p.join(deps.homedir, '.claude.json')] = JSON.stringify({ mcpServers: { windowharbor: { command: server[0], args: server.slice(1) } } });
+      else files[p.join(deps.homedir, '.codex', 'config.toml')] = `[mcp_servers.windowharbor]\ncommand = ${JSON.stringify(server[0])}\nargs = ${JSON.stringify(server.slice(1))}\n`;
       return { code: 0, stdout: '', stderr: '' };
     },
     confirm: async (prompt) => {
@@ -78,11 +88,10 @@ test('cancelling the confirmation runs nothing', async () => {
 
 test('an existing entry is never overwritten', async () => {
   const claudeJson = JSON.stringify({ mcpServers: { windowharbor: { command: '/old/path' } } });
-  const { deps, runs, prompts } = fakes({ bins: ['/usr/bin/claude', '/usr/bin/codex'], files: { '/Users/me/.claude.json': claudeJson, '/Users/me/.codex/config.toml': '[mcp_servers.windowharbor]\ncommand = "/old"\n' } });
-  for (const id of ['claude', 'codex']) {
-    const result = await registerClient(id, MAC_AGENT, deps, true);
-    assert.equal(result.outcome, 'exists');
-  }
+  const { deps, runs, prompts } = fakes({ bins: ['/usr/bin/claude', '/usr/bin/codex'], files: { '/Users/me/.claude.json': claudeJson, '/Users/me/.codex/config.toml': '[mcp_servers.windowharbor]\nenabled = true\n' } });
+  // Claude's entry points elsewhere (stale); Codex's command could not be read, so it is trusted as set up.
+  assert.equal((await registerClient('claude', MAC_AGENT, deps, true)).outcome, 'unavailable');
+  assert.equal((await registerClient('codex', MAC_AGENT, deps, true)).outcome, 'exists');
   assert.equal(prompts.length, 0);
   assert.equal(runs.length, 0);
 });
@@ -157,4 +166,69 @@ test('shell quoting', () => {
   assert.equal(shellQuote('/a/b', 'darwin'), '/a/b');
   assert.equal(shellQuote("/Users/o'neil/My App", 'darwin'), `'/Users/o'\\''neil/My App'`);
   assert.equal(shellQuote('C:\\Program Files\\x.exe', 'win32'), '"C:\\Program Files\\x.exe"');
+});
+
+test('Finder PATH: finds npm installs under nvm and pnpm and runs their native programs', async () => {
+  const nvm = '/Users/me/.nvm/versions/node';
+  const claudePkg = `${nvm}/v22.1.0/lib/node_modules/@anthropic-ai/claude-code`;
+  const codexPkg = `${nvm}/v22.1.0/lib/node_modules/@openai/codex`;
+  const claudeNative = `${claudePkg}/node_modules/@anthropic-ai/claude-code-darwin-arm64/claude`;
+  const codexNative = `${codexPkg}/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`;
+  const nvmSetup = fakes({
+    arch: 'arm64',
+    dirs: { [nvm]: ['v20.0.0', 'v22.1.0', 'v24.0.0'] },
+    files: { '/Users/me/.nvm/alias/default': '22\n' },
+    bins: [`${nvm}/v22.1.0/bin/claude`, `${nvm}/v22.1.0/bin/codex`, `${nvm}/v24.0.0/bin/codex`, claudeNative, codexNative],
+    links: { [`${nvm}/v22.1.0/bin/claude`]: `${claudePkg}/bin/claude.exe`, [`${nvm}/v22.1.0/bin/codex`]: `${codexPkg}/bin/codex.js` },
+  });
+  const [claude, codex] = setupStatus(MAC_AGENT, nvmSetup.deps, true).clients;
+  assert.equal(claude.cliPath, claudeNative);
+  assert.equal(codex.cliPath, codexNative); // the default alias (v22) beats the newer v24
+  assert.equal((await registerClient('codex', MAC_AGENT, nvmSetup.deps, true)).outcome, 'added');
+  assert.equal(nvmSetup.runs[0].file, codexNative);
+
+  const store = '/Users/me/Library/pnpm/global/5';
+  const real = `${store}/.pnpm/@openai+codex@1.0.0/node_modules/@openai/codex`;
+  const pnpmNative = `${store}/.pnpm/@openai+codex@1.0.0/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`;
+  const pnpm = fakes({
+    arch: 'arm64',
+    dirs: { '/Users/me/Library/pnpm/global': ['5'] },
+    bins: ['/Users/me/Library/pnpm/codex', pnpmNative],
+    links: { [`${store}/node_modules/@openai/codex`]: real },
+  });
+  assert.equal(findCli('codex', pnpm.deps)?.path, pnpmNative);
+});
+
+test('Windows: a genuine .exe beats an earlier .cmd shim, and a shim\'s own native .exe is used', () => {
+  const env = { Path: 'C:\\Users\\me\\AppData\\Roaming\\npm;C:\\tools', APPDATA: 'C:\\Users\\me\\AppData\\Roaming' };
+  const base = { platform: 'win32' as const, arch: 'x64', homedir: 'C:\\Users\\me', env };
+  const later = fakes({ ...base, bins: ['C:\\Users\\me\\AppData\\Roaming\\npm\\claude.cmd', 'C:\\tools\\claude.exe'] });
+  assert.deepEqual(findCli('claude', later.deps), { path: 'C:\\tools\\claude.exe', runnable: true });
+
+  const native = 'C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe';
+  const behind = fakes({ ...base, bins: ['C:\\Users\\me\\AppData\\Roaming\\npm\\codex.cmd', native] });
+  assert.deepEqual(findCli('codex', behind.deps), { path: native, runnable: true });
+});
+
+test('an entry for a different WindowHarbor is reported, not trusted or replaced', async () => {
+  const toml = '[mcp_servers.windowharbor]\ncommand = "/Old/WindowHarbor"\nargs = ["--mcp"]\n';
+  const { deps, runs, prompts } = fakes({ bins: ['/usr/bin/codex'], files: { '/Users/me/.codex/config.toml': toml } });
+  const codex = setupStatus(MAC_AGENT, deps, true).clients[1];
+  assert.equal(codex.registration, 'unknown');
+  assert.equal(codex.stale, true);
+  assert.equal(codex.canRegister, false);
+  assert.match(codex.reason!, /\/Old\/WindowHarbor --mcp.*codex mcp remove windowharbor/);
+  assert.equal((await registerClient('codex', MAC_AGENT, deps, true)).outcome, 'unavailable');
+  assert.equal(prompts.length + runs.length, 0);
+  // The current command is recognised as set up.
+  deps.readFile = () => `[mcp_servers.windowharbor]\ncommand = "${MAC_AGENT.command}"\nargs = ["--mcp"]\n`;
+  assert.equal(setupStatus(MAC_AGENT, deps, true).clients[1].registration, 'registered');
+});
+
+test('exit code 0 without the entry in the config is not reported as success', async () => {
+  const { deps } = fakes({ bins: ['/usr/bin/claude'] });
+  deps.run = async () => ({ code: 0, stdout: 'Added', stderr: '' });
+  const result = await registerClient('claude', MAC_AGENT, deps, true);
+  assert.equal(result.outcome, 'failed');
+  assert.match((result as { message: string }).message, /could not be confirmed.*claude mcp list/);
 });

@@ -7,8 +7,11 @@
 //  - Only two known clients (Claude Code, Codex); the renderer can name one, nothing else.
 //  - The server entry is always this app's own executable with --mcp (from main).
 //  - Never overwrite: an existing "windowharbor" entry (or an unreadable config) blocks registration.
-//  - No shell. On Windows only a real .exe is run; npm .cmd shims get manual instructions.
-//  - Detection only reads files. Nothing is executed until the person confirms.
+//  - No shell. On Windows only a real .exe is run; npm .cmd shims get manual instructions,
+//    unless the official package's own native .exe sits behind the shim.
+//  - Detection only reads files and folders. Nothing is executed until the person confirms.
+//  - An entry for a different WindowHarbor (stale path) is reported, never replaced.
+//  - Success is reported only when the entry is actually in the config afterwards.
 
 import path from 'node:path';
 
@@ -31,12 +34,18 @@ export interface RunResult {
 
 export interface SetupDeps {
   platform: NodeJS.Platform;
+  /** CPU architecture (process.arch). Used to pick an npm package's native binary. */
+  arch?: string;
   env: Record<string, string | undefined>;
   homedir: string;
   /** True for an existing regular file this user may execute. */
   isExecutable(file: string): boolean;
   /** File contents, or undefined if it does not exist. Throws if it exists but cannot be read. */
   readFile(file: string): string | undefined;
+  /** Entry names in a folder, or [] if it cannot be listed. */
+  listDir?(dir: string): string[];
+  /** Resolved real path (symlinks followed), or undefined if it does not exist. */
+  realpath?(file: string): string | undefined;
   /** Runs a program directly (never through a shell). */
   run(file: string, args: string[], options: { env: Record<string, string | undefined>; timeoutMs: number }): Promise<RunResult>;
   /** Native confirmation owned by the main process. Resolves true only if the person agreed. */
@@ -60,6 +69,10 @@ export interface ClientStatus {
   configPath: string;
   cliPath?: string;
   registration: Registration;
+  /** True when an entry exists but points to a different WindowHarbor (reported as 'unknown'). */
+  stale?: boolean;
+  /** The command line of an existing entry, when it could be read. */
+  registeredCommand?: string;
   /** True when a click can add it for the person. */
   canRegister: boolean;
   /** Why a click cannot add it (shown next to the manual command). */
@@ -128,43 +141,159 @@ function scopeText(id: ClientId, file: string): string {
     : `your Codex settings (${file}), used by the Codex CLI and IDE extension`;
 }
 
+export interface RegisteredEntry {
+  registration: Registration;
+  /** The existing entry's command and args, when they could be read with confidence. */
+  command?: string;
+  args?: string[];
+}
+
 /** Reads the client's config without running anything. Never guesses "not registered" on error. */
 export function readRegistration(id: ClientId, file: string, deps: SetupDeps): Registration {
+  return readEntry(id, file, deps).registration;
+}
+
+export function readEntry(id: ClientId, file: string, deps: SetupDeps): RegisteredEntry {
   let text: string | undefined;
   try {
     text = deps.readFile(file);
   } catch {
-    return 'unknown';
+    return { registration: 'unknown' };
   }
-  if (text === undefined || text.trim() === '') return 'not-registered';
+  if (text === undefined || text.trim() === '') return { registration: 'not-registered' };
   if (id === 'claude') {
     try {
       const json = JSON.parse(text) as { mcpServers?: Record<string, unknown> };
       const servers = json && typeof json === 'object' ? json.mcpServers : undefined;
-      return servers && typeof servers === 'object' && Object.hasOwn(servers, SERVER_NAME) ? 'registered' : 'not-registered';
+      if (!servers || typeof servers !== 'object' || !Object.hasOwn(servers, SERVER_NAME)) return { registration: 'not-registered' };
+      const entry = servers[SERVER_NAME] as { command?: unknown; args?: unknown } | null;
+      const command = entry && typeof entry.command === 'string' ? entry.command : undefined;
+      const rawArgs = entry?.args ?? [];
+      const args = Array.isArray(rawArgs) && rawArgs.every((a) => typeof a === 'string') ? (rawArgs as string[]) : undefined;
+      return { registration: 'registered', command, args: command === undefined ? undefined : args };
     } catch {
-      return 'unknown';
+      return { registration: 'unknown' };
     }
   }
   // TOML: [mcp_servers.windowharbor], quoted forms, or a sub-table like [mcp_servers.windowharbor.env].
-  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*(?:${SERVER_NAME}|"${SERVER_NAME}"|'${SERVER_NAME}')\\s*[\\].]`, 'm');
+  const name = `(?:${SERVER_NAME}|"${SERVER_NAME}"|'${SERVER_NAME}')`;
+  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}\\s*[\\].]`, 'm');
   const inline = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*(?:${SERVER_NAME}|"${SERVER_NAME}")\\s*[.=]`, 'm');
-  if (header.test(text) || inline.test(text)) return 'registered';
+  if (header.test(text) || inline.test(text)) return { registration: 'registered', ...codexEntry(text, name) };
   // An inline table form (mcp_servers = { windowharbor = ... }) is rare; refuse to guess.
-  if (/^\s*mcp_servers\s*=/m.test(text)) return 'unknown';
-  return 'not-registered';
+  if (/^\s*mcp_servers\s*=/m.test(text)) return { registration: 'unknown' };
+  return { registration: 'not-registered' };
+}
+
+/** A TOML basic ("...") or literal ('...') string, or undefined if it is anything else. */
+function tomlString(token: string): string | undefined {
+  if (token.startsWith("'")) return token.slice(1, -1);
+  if (/\\U/.test(token)) return undefined;
+  try {
+    const value: unknown = JSON.parse(token);
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const TOML_STRING = `"(?:[^"\\\\\\n]|\\\\.)*"|'[^'\\n]*'`;
+
+/** command/args of the plain [mcp_servers.windowharbor] table, only when written in the simple form Codex itself writes. */
+function codexEntry(text: string, name: string): { command?: string; args?: string[] } {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((line) => new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}\\s*\\]\\s*(?:#.*)?$`).test(line));
+  if (start < 0) return {};
+  let end = lines.findIndex((line, i) => i > start && /^\s*\[/.test(line));
+  if (end < 0) end = lines.length;
+  const body = lines.slice(start + 1, end).join('\n');
+  const commandMatch = new RegExp(`^\\s*command\\s*=\\s*(${TOML_STRING})\\s*(?:#.*)?$`, 'm').exec(body);
+  const command = commandMatch ? tomlString(commandMatch[1]) : undefined;
+  if (command === undefined) return {};
+  if (!/^\s*args\s*=/m.test(body)) return { command, args: [] };
+  const argsMatch = /^\s*args\s*=\s*\[([^\]]*)\]\s*(?:#.*)?$/m.exec(body);
+  if (!argsMatch) return { command };
+  const items = argsMatch[1].replace(/#[^\n]*/g, '');
+  const tokens = items.match(new RegExp(TOML_STRING, 'g')) ?? [];
+  if (items.replace(new RegExp(TOML_STRING, 'g'), '').replace(/[\s,]/g, '') !== '') return { command };
+  const args = tokens.map(tomlString);
+  return args.every((a) => a !== undefined) ? { command, args: args as string[] } : { command };
+}
+
+function sameEntry(entry: RegisteredEntry, agent: AgentCommand, platform: NodeJS.Platform): boolean | undefined {
+  if (entry.command === undefined || entry.args === undefined) return undefined;
+  const norm = (v: string) => (platform === 'win32' ? v.toLowerCase() : v);
+  const a = [entry.command, ...entry.args].map(norm);
+  const b = [agent.command, ...agent.args].map(norm);
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 // ---------------------------------------------------------------- locating the official CLI
 
+function pathApi(deps: SetupDeps) {
+  return deps.platform === 'win32' ? path.win32 : path.posix;
+}
+
+function listDir(dir: string, deps: SetupDeps): string[] {
+  try {
+    return deps.listDir?.(dir) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function realpath(file: string, deps: SetupDeps): string | undefined {
+  try {
+    return deps.realpath?.(file);
+  } catch {
+    return undefined;
+  }
+}
+
+function compareVersionsDesc(a: string, b: string): number {
+  const parse = (v: string) => v.replace(/^v/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const [x, y] = [parse(a), parse(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
+  return 0;
+}
+
+/** nvm's per-version bin folders: the default alias first, then newest first. Only reads folders and the alias file. */
+function nvmBinDirs(deps: SetupDeps): string[] {
+  if (deps.platform === 'win32') return [];
+  const p = pathApi(deps);
+  const nvmDir = deps.env.NVM_DIR?.trim() || p.join(deps.homedir, '.nvm');
+  const root = p.join(nvmDir, 'versions', 'node');
+  const versions = listDir(root, deps)
+    .filter((v) => /^v\d+(\.\d+)*$/.test(v))
+    .sort(compareVersionsDesc);
+  let alias = '';
+  try {
+    alias = (deps.readFile(p.join(nvmDir, 'alias', 'default')) ?? '').trim().replace(/^v/, '');
+  } catch {
+    alias = '';
+  }
+  const isDefault = (v: string) => /^\d+(\.\d+)*$/.test(alias) && (v === `v${alias}` || v.startsWith(`v${alias}.`));
+  return [...versions.filter(isDefault), ...versions.filter((v) => !isDefault(v))].map((v) => p.join(root, v, 'bin'));
+}
+
+function pnpmHomes(deps: SetupDeps): string[] {
+  const p = pathApi(deps);
+  const home = deps.homedir;
+  const fromEnv = deps.env.PNPM_HOME?.trim() ?? '';
+  if (deps.platform === 'win32') return [fromEnv, deps.env.LOCALAPPDATA ? p.join(deps.env.LOCALAPPDATA, 'pnpm') : ''];
+  if (deps.platform === 'darwin') return [fromEnv, p.join(home, 'Library', 'pnpm')];
+  return [fromEnv, deps.env.XDG_DATA_HOME ? p.join(deps.env.XDG_DATA_HOME, 'pnpm') : '', p.join(home, '.local', 'share', 'pnpm')];
+}
+
 function searchDirs(deps: SetupDeps): string[] {
-  const p = deps.platform === 'win32' ? path.win32 : path.posix;
+  const p = pathApi(deps);
   const fromPath = (deps.env.PATH ?? deps.env.Path ?? '').split(deps.platform === 'win32' ? ';' : ':').filter(Boolean);
-  // Apps opened from Finder get a minimal PATH, so also look where the official installers put the CLIs.
+  // Apps opened from Finder get a minimal PATH, so also look where the official installers and
+  // the usual Node version/package managers put the CLIs.
   const home = deps.homedir;
   const extra =
     deps.platform === 'win32'
-      ? [p.join(home, '.local', 'bin'), deps.env.APPDATA ? p.join(deps.env.APPDATA, 'npm') : '']
+      ? [p.join(home, '.local', 'bin'), deps.env.APPDATA ? p.join(deps.env.APPDATA, 'npm') : '', deps.env.NVM_SYMLINK ?? '', ...pnpmHomes(deps)]
       : [
           p.join(home, '.local', 'bin'),
           p.join(home, '.claude', 'local'),
@@ -173,6 +302,8 @@ function searchDirs(deps: SetupDeps): string[] {
           p.join(home, '.npm-global', 'bin'),
           p.join(home, '.bun', 'bin'),
           p.join(home, '.volta', 'bin'),
+          ...nvmBinDirs(deps),
+          ...pnpmHomes(deps),
         ];
   const seen = new Set<string>();
   return [...fromPath, ...extra].filter((dir) => dir && p.isAbsolute(dir) && !seen.has(dir) && seen.add(dir));
@@ -184,16 +315,103 @@ export interface FoundCli {
   runnable: boolean;
 }
 
-export function findCli(id: ClientId, deps: SetupDeps): FoundCli | undefined {
-  const p = deps.platform === 'win32' ? path.win32 : path.posix;
-  const names = deps.platform === 'win32' ? [`${id}.exe`, `${id}.cmd`, `${id}.bat`] : [id];
-  for (const dir of searchDirs(deps)) {
-    for (const name of names) {
-      const file = p.join(dir, name);
-      if (deps.isExecutable(file)) return { path: file, runnable: deps.platform !== 'win32' || name.endsWith('.exe') };
+const NPM_PACKAGE: Record<ClientId, string[]> = { claude: ['@anthropic-ai', 'claude-code'], codex: ['@openai', 'codex'] };
+
+const CODEX_TRIPLES: Record<string, string> = {
+  'darwin-arm64': 'aarch64-apple-darwin',
+  'darwin-x64': 'x86_64-apple-darwin',
+  'linux-arm64': 'aarch64-unknown-linux-musl',
+  'linux-x64': 'x86_64-unknown-linux-musl',
+  'win32-arm64': 'aarch64-pc-windows-msvc',
+  'win32-x64': 'x86_64-pc-windows-msvc',
+};
+
+/**
+ * Where the official npm package keeps its real native program, relative to the package folder
+ * (pkg) and its scope folder (scopeDir, which holds the platform packages when hoisted or under pnpm).
+ */
+function nativeCandidates(id: ClientId, pkg: string, scopeDir: string, deps: SetupDeps): string[] {
+  const p = pathApi(deps);
+  const exe = deps.platform === 'win32' ? '.exe' : '';
+  const arches = [...new Set([deps.arch, 'arm64', 'x64'].filter((a): a is string => !!a))];
+  const out: string[] = [];
+  for (const arch of arches) {
+    const key = `${deps.platform}-${arch}`;
+    if (id === 'claude') {
+      for (const variant of deps.platform === 'linux' ? [key, `${key}-musl`] : [key]) {
+        const name = `claude-code-${variant}`;
+        out.push(p.join(pkg, 'node_modules', '@anthropic-ai', name, `claude${exe}`), p.join(scopeDir, name, `claude${exe}`));
+      }
+    } else {
+      const triple = CODEX_TRIPLES[key];
+      if (!triple) continue;
+      const name = `codex-${key}`;
+      for (const base of [p.join(pkg, 'node_modules', '@openai', name), p.join(scopeDir, name), pkg]) {
+        out.push(p.join(base, 'vendor', triple, 'bin', `codex${exe}`));
+      }
+      out.push(p.join(pkg, 'vendor', triple, 'codex', `codex${exe}`));
+    }
+  }
+  // Claude Code's install step places the native program here on every platform.
+  if (id === 'claude') out.push(p.join(pkg, 'bin', 'claude.exe'));
+  return out;
+}
+
+/** The official package's native program behind a launcher (symlink, node script, or .cmd shim) in dir. */
+function nativeBehind(id: ClientId, dir: string, launcher: string, deps: SetupDeps): string | undefined {
+  const p = pathApi(deps);
+  const [scope, name] = NPM_PACKAGE[id];
+  const roots: string[] = [];
+  // A symlinked bin (npm, nvm, Homebrew node) points into the exact package that was installed.
+  const real = realpath(launcher, deps);
+  const marker = p.join('node_modules', scope, name) + p.sep;
+  const at = real?.lastIndexOf(p.sep + marker) ?? -1;
+  if (real && at >= 0) roots.push(real.slice(0, at + 1 + marker.length - 1));
+  // A symlink to somewhere else (e.g. a Homebrew cask) is its own program: do not guess a package for it.
+  else if (real && (deps.platform === 'win32' ? real.toLowerCase() !== launcher.toLowerCase() : real !== launcher)) return undefined;
+  // Otherwise (a script or .cmd shim) the usual global layouts: npm prefix
+  // (Windows: dir\node_modules, else dir/../lib/node_modules) and pnpm's global store.
+  const nodeModules = deps.platform === 'win32' ? [p.join(dir, 'node_modules')] : [p.join(dir, '..', 'lib', 'node_modules')];
+  const pnpmStores = listDir(p.join(dir, 'global'), deps)
+    .filter((n) => /^\d+$/.test(n))
+    .sort(compareVersionsDesc)
+    .map((n) => p.join(dir, 'global', n, 'node_modules'));
+  for (const nm of [...nodeModules, ...pnpmStores]) roots.push(p.join(nm, scope, name));
+  const seen = new Set<string>();
+  for (const pkg of roots) {
+    for (const base of [pkg, realpath(pkg, deps)]) {
+      if (!base || seen.has(base)) continue;
+      seen.add(base);
+      for (const file of nativeCandidates(id, base, p.dirname(base), deps)) if (deps.isExecutable(file)) return file;
     }
   }
   return undefined;
+}
+
+export function findCli(id: ClientId, deps: SetupDeps): FoundCli | undefined {
+  const p = pathApi(deps);
+  let shim: FoundCli | undefined;
+  for (const dir of searchDirs(deps)) {
+    if (deps.platform === 'win32') {
+      const exe = p.join(dir, `${id}.exe`);
+      if (deps.isExecutable(exe)) return { path: exe, runnable: true };
+      for (const ext of ['.cmd', '.bat']) {
+        const file = p.join(dir, `${id}${ext}`);
+        if (!deps.isExecutable(file)) continue;
+        // Never run the shim itself; use the package's own .exe if it is there.
+        const native = nativeBehind(id, dir, file, deps);
+        if (native) return { path: native, runnable: true };
+        shim ??= { path: file, runnable: false };
+      }
+      continue;
+    }
+    const file = p.join(dir, id);
+    if (!deps.isExecutable(file)) continue;
+    // Prefer the native program over a node script or pnpm shell shim, which need `node` on PATH.
+    return { path: nativeBehind(id, dir, file, deps) ?? file, runnable: true };
+  }
+  // A genuine .exe anywhere wins over a shim found earlier; the shim only explains what to do.
+  return shim;
 }
 
 // ---------------------------------------------------------------- status
@@ -209,10 +427,20 @@ export function validateAgentCommand(agent: AgentCommand, platform: NodeJS.Platf
 
 export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps, allowRegister: boolean): ClientStatus {
   const file = configPath(id, deps);
-  const registration = readRegistration(id, file, deps);
+  const entry = readEntry(id, file, deps);
+  const stale = entry.registration === 'registered' && sameEntry(entry, agent, deps.platform) === false;
+  // A stale entry is not "Ready": the agent would start a WindowHarbor that is not this one.
+  const registration: Registration = stale ? 'unknown' : entry.registration;
+  const registeredCommand = entry.command !== undefined ? commandLine([entry.command, ...(entry.args ?? [])], deps.platform) : undefined;
+  const removeCommand = commandLine([id, ...removeArgs(id)], deps.platform);
+  const manualCommand = commandLine([id, ...addArgs(id, agent)], deps.platform);
   const cli = findCli(id, deps);
   let reason: string | undefined;
   if (registration === 'registered') reason = undefined;
+  else if (stale)
+    reason =
+      `${CLIENT_NAMES[id]} already has a "${SERVER_NAME}" entry for a different WindowHarbor (${registeredCommand}), so WindowHarbor will not change it. ` +
+      `To update it, run: ${removeCommand} and then the command below.`;
   else if (!allowRegister) reason = 'One-click setup is available in the installed app.';
   else if (registration === 'unknown') reason = `Could not read ${file}, so WindowHarbor will not change it.`;
   else if (!cli) reason = `${CLIENT_NAMES[id]} was not found on this computer.`;
@@ -224,10 +452,12 @@ export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps,
     configPath: file,
     cliPath: cli?.path,
     registration,
+    ...(stale ? { stale: true } : {}),
+    ...(registeredCommand !== undefined ? { registeredCommand } : {}),
     canRegister: allowRegister && registration === 'not-registered' && !!cli?.runnable,
     reason,
-    manualCommand: commandLine([id, ...addArgs(id, agent)], deps.platform),
-    removeCommand: commandLine([id, ...removeArgs(id)], deps.platform),
+    manualCommand,
+    removeCommand,
   };
 }
 
@@ -307,6 +537,15 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
     if (result.code !== 0) {
       const why = lastLine(result.stderr) || lastLine(result.stdout) || `exit code ${result.code}`;
       return { outcome: 'failed', message: `${before.name} could not add it: ${why}`, status: after };
+    }
+    if (after.registration !== 'registered') {
+      // Exit code 0 is not proof: the entry may have gone to another config or under another name.
+      const why = after.stale ? `it points to ${after.registeredCommand}` : `it was not found in ${after.configPath}`;
+      return {
+        outcome: 'failed',
+        message: `${before.name} reported success, but the WindowHarbor entry could not be confirmed (${why}). Check with: ${commandLine([clientId, 'mcp', 'list'], deps.platform)}`,
+        status: after,
+      };
     }
     return { outcome: 'added', status: after };
   } finally {

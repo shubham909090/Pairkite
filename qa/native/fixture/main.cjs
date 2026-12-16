@@ -80,7 +80,11 @@ app.whenReady().then(async () => {
 
   send({ type: 'ready', pid: process.pid, supportTitle: SUPPORT_TITLE, decoyTitle: DECOY_TITLE });
 
-  const rl = readline.createInterface({ input: process.stdin });
+  // Electron stubs process.stdin on Windows. Read only the test parent's inherited pipe.
+  const input = process.platform === 'win32'
+    ? new (require('node:net').Socket)({ fd: 0, readable: true, writable: false })
+    : process.stdin;
+  const rl = readline.createInterface({ input });
   rl.on('line', async (line) => {
     let req;
     try {

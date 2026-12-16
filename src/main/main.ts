@@ -2,17 +2,19 @@
 //   WindowHarbor                  the window (get help / give help)
 //   WindowHarbor --mcp | --cli    agent entry points that talk to the running window over private local IPC
 
-import { BrowserWindow, app, clipboard, dialog, ipcMain, powerMonitor, screen, session, systemPreferences } from 'electron';
+import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, screen, session, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseCliArgs } from '../agent/cli';
 import { serveStdio } from '../agent/mcpServer';
+import { openStdin } from '../agent/stdin';
 import type { LocalRequest } from '../agent/tools';
 import { createEngine } from '../engine';
 import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, parseEngineRequest, parseGrants } from '../shared/protocol';
 import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
 import { HostInvite, InviteKey } from './auth';
+import { CommandPrompt, commandPromptPaths } from './commandPrompt';
 import { HostSession } from './hostSession';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
 import { setupHandler } from './setupIpc';
@@ -45,7 +47,11 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
   const call = async (request: LocalRequest) => callAgentIpc(readEndpoint(userData), request);
 
   if (mode === 'mcp') {
-    serveStdio(call, app.getVersion(), process.stdin, process.stdout).then(() => app.exit(0), fatal);
+    // Not process.stdin: on Windows Electron replaces it with a stream already at EOF.
+    const stdin = openStdin();
+    serveStdio(call, app.getVersion(), stdin.stream, process.stdout).then(() => {
+      process.stderr.write(`windowharbor --mcp: stdin (${stdin.kind}) closed, exiting\n`, () => app.exit(0));
+    }, fatal);
     return;
   }
   const args = argv.slice(argv.indexOf('--cli') + 1);
@@ -111,28 +117,25 @@ function runDesktopApp(): void {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
   }
 
-  // Terminal consent: a native dialog that shows the full command, defaulting to "Don't Run".
+  // Terminal consent: a separate review window showing the exact command, defaulting to "Don't run".
+  // It closes (declining) the moment the session ends or the terminal permission is withdrawn.
+  const commandPrompt = new CommandPrompt({
+    ...commandPromptPaths(__dirname),
+    devTools: !app.isPackaged,
+    onEndSession: () => endHostSession(true),
+  });
+
   async function confirmCommand(command: string): Promise<boolean> {
     if (!hostSession.isActive || !hostSession.currentGrants.terminal) return false;
-    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
-    parent?.show();
-    const options: Electron.MessageBoxOptions = {
-      type: 'warning',
-      title: 'Run a command?',
-      message: `${hostSession.helperName} wants to run this command on your computer`,
-      detail: `${command}\n\nOnly click Run if you understand it and agree. You can end the session at any time.`,
-      buttons: ["Don't Run", 'Run'],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    };
-    const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-    return response === 1 && hostSession.isActive && hostSession.currentGrants.terminal;
+    const helperName = hostSession.helperName;
+    const approved = await commandPrompt.ask(helperName, command);
+    return approved && hostSession.isActive && hostSession.currentGrants.terminal && hostSession.helperName === helperName;
   }
 
   function endHostSession(notifyRenderer: boolean): void {
     const wasActive = hostSession.isActive;
     hostSession.end();
+    commandPrompt.cancel();
     hostInvite?.cancel();
     hostInvite = undefined;
     closeBanner();
@@ -232,6 +235,7 @@ function runDesktopApp(): void {
   });
   handle('host:grants', (grants: unknown) => {
     const updated = hostSession.setGrants(grants);
+    if (!updated.terminal) commandPrompt.cancel();
     updateBanner();
     return updated;
   });

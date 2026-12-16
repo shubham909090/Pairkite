@@ -2,7 +2,7 @@
 // native confirmation dialog. The renderer can only ask for "status" or "register <claude|codex>".
 
 import { execFile } from 'node:child_process';
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import { BrowserWindow, dialog } from 'electron';
 import { type AgentCommand, type SetupDeps, registerClient, setupStatus } from './setup';
@@ -10,6 +10,7 @@ import { type AgentCommand, type SetupDeps, registerClient, setupStatus } from '
 export function setupDeps(getWindow: () => BrowserWindow | undefined): SetupDeps {
   return {
     platform: process.platform,
+    arch: process.arch,
     env: { ...process.env },
     homedir: os.homedir(),
     isExecutable(file) {
@@ -27,6 +28,20 @@ export function setupDeps(getWindow: () => BrowserWindow | undefined): SetupDeps
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
         throw error;
+      }
+    },
+    listDir(dir) {
+      try {
+        return readdirSync(dir);
+      } catch {
+        return [];
+      }
+    },
+    realpath(file) {
+      try {
+        return realpathSync(file);
+      } catch {
+        return undefined;
       }
     },
     run(file, args, { env, timeoutMs }) {

@@ -2,7 +2,7 @@
 // main process; this page moves messages and shows people what is happening.
 import { Peer, type PeerOptions } from 'peerjs';
 import type { HarborApi } from '../preload/preload';
-import { type Grants, PROTOCOL_VERSION, cleanName, parseGrants } from '../shared/protocol';
+import { type Grants, PROTOCOL_VERSION, cleanName, parseGrants, parseInvite } from '../shared/protocol';
 import { Link } from './link';
 
 declare global {
@@ -40,6 +40,7 @@ interface ClientStatus {
   reason?: string;
   manualCommand: string;
   removeCommand: string;
+  cliPath?: string;
 }
 interface SetupStatus {
   clients: ClientStatus[];
@@ -56,8 +57,12 @@ function show(name: string): void {
   document.querySelectorAll<HTMLElement>('[data-view]').forEach((el) => {
     el.hidden = el.dataset.view !== name;
   });
-  $('back').hidden = !['host-prepare', 'helper-join', 'agent-setup'].includes(name);
-  const first = document.querySelector<HTMLElement>(`[data-view="${name}"] input, [data-view="${name}"] .primary`);
+  $('back').hidden = name !== 'agent-setup';
+  if (name === 'home') {
+    updateInviteHint();
+    return;
+  }
+  const first = document.querySelector<HTMLElement>(`[data-view="${name}"] .primary:not(:disabled), [data-view="${name}"] input`);
   first?.focus();
 }
 
@@ -160,9 +165,23 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
 async function startHosting(): Promise<void> {
   stopNetwork();
   const hostName = $<HTMLInputElement>('host-name').value.trim() || 'Remote computer';
-  const { invite, peerId, expiresAt } = (await api.host.createInvite()) as { invite: string; peerId: string; expiresAt: number };
+  const start = $<HTMLButtonElement>('host-start');
+  start.disabled = true;
+  let created: { invite: string; peerId: string; expiresAt: number };
+  try {
+    created = (await api.host.createInvite()) as typeof created;
+  } catch (error) {
+    console.error(error);
+    notice('Could not create an invite', 'Something went wrong while creating the code. Try again.');
+    return;
+  } finally {
+    start.disabled = false;
+  }
+  const { invite, peerId, expiresAt } = created;
   $('invite-code').textContent = invite;
+  $('invite-copy').textContent = 'Copy invite code';
   $('host-wait-text').textContent = 'Connecting to the connection service…';
+  $('invite-expiry').textContent = 'Expires in 15 minutes. Single use.';
   show('host-invite');
 
   const expiryTimer = setInterval(() => {
@@ -283,8 +302,33 @@ function endHosting(reason = 'The session has ended.'): void {
 
 // ---------------------------------------------------------------- helper role
 
+/** Checks the pasted invite locally so Connect is only offered for a complete code. */
+function inviteLooksValid(text: string): boolean {
+  try {
+    parseInvite(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function updateInviteHint(): void {
+  const text = $<HTMLTextAreaElement>('helper-invite').value;
+  const valid = inviteLooksValid(text);
+  const hint = $('helper-invite-hint');
+  $<HTMLButtonElement>('helper-connect').disabled = !valid;
+  hint.classList.toggle('ok', valid);
+  hint.classList.toggle('warn', !valid && text.trim().length > 0);
+  hint.textContent = valid
+    ? 'Code looks complete. Press Enter or Connect.'
+    : text.trim()
+      ? 'This code is incomplete. Copy all of it, starting with WH1-.'
+      : 'Paste the code, then press Enter or Connect.';
+}
+
 async function startHelping(): Promise<void> {
   const invite = $<HTMLTextAreaElement>('helper-invite').value;
+  if (!inviteLooksValid(invite) || view !== 'home') return;
   const name = $<HTMLInputElement>('helper-name').value.trim() || 'Helper';
   const errorBox = $('helper-join-error');
   errorBox.hidden = true;
@@ -365,6 +409,7 @@ async function startHelping(): Promise<void> {
           p.disconnect();
           teardown?.();
           teardown = undefined;
+          $<HTMLTextAreaElement>('helper-invite').value = ''; // single use
           $('helping-name').textContent = cleanName(message.name, 'Remote computer');
           renderHelperGrants(parseGrants(message.grants));
           resetActivity('helper-activity', 'Waiting for your agent.');
@@ -412,26 +457,68 @@ function renderHelperGrants(grants: Grants): void {
 
 // ---------------------------------------------------------------- agent setup
 
+/** Found on this computer (or already set up), so it belongs with the main choices. */
+function isDetected(status: ClientStatus): boolean {
+  return status.registration === 'registered' || status.canRegister || !!status.cliPath;
+}
+
 function renderClient(status: ClientStatus): void {
   const id = status.id;
   const statusText = $(`setup-${id}-status`);
   const add = $<HTMLButtonElement>(`setup-${id}-add`);
   const registered = status.registration === 'registered';
-  statusText.textContent = registered ? 'Set up' : status.canRegister ? 'Not set up yet' : (status.reason ?? 'Not set up yet');
+  statusText.textContent = registered ? 'Ready' : status.canRegister ? 'Found, not set up yet' : (status.reason ?? 'Not set up yet');
   statusText.classList.toggle('ok', registered);
   add.hidden = !status.canRegister;
   add.disabled = false;
   $(`setup-${id}-scope`).textContent = registered
     ? `WindowHarbor is in ${status.scope}. To remove it, run: ${status.removeCommand}`
     : status.canRegister
-      ? `Adds one entry to ${status.scope}. You'll confirm first. Or run this in a terminal:`
-      : 'Run this in a terminal:';
+      ? `Adds one entry to ${status.scope}. You'll confirm first.`
+      : 'Run this command in a terminal, then restart the agent.';
   $(`setup-${id}-cmd`).textContent = status.manualCommand;
-  $(`setup-${id}-cmd`).parentElement!.hidden = registered;
+  const manual = $<HTMLDetailsElement>(`setup-${id}-manual`);
+  manual.hidden = registered;
+  // Without a one-click option the command is the only way, so show it.
+  if (!status.canRegister) manual.open = true;
+  // Agents not found on this computer move under manual setup, before the generic MCP entry.
+  const card = $(`setup-${id}`);
+  const home = isDetected(status) ? $('setup-detected') : $('setup-manual-list');
+  if (card.parentElement !== home) home.insertBefore(card, home.id === 'setup-detected' ? $('setup-t3-card') : home.firstElementChild);
+}
+
+function renderHomeAgent(status: SetupStatus): void {
+  const ready = status.clients.filter((c) => c.registration === 'registered');
+  const addable = status.clients.filter((c) => c.canRegister);
+  const action = $<HTMLButtonElement>('home-agent-action');
+  const dot = $('home-agent-dot');
+  action.hidden = true;
+  action.disabled = false;
+  delete action.dataset.client;
+  dot.className = 'agent-dot';
+  if (ready.length) {
+    dot.classList.add('ok');
+    $('home-agent-text').textContent = `${ready.map((c) => c.name).join(' and ')} ready`;
+  } else if (addable.length === 1) {
+    $('home-agent-text').textContent = `${addable[0].name} not set up`;
+    action.textContent = `Add to ${addable[0].name}`;
+    action.dataset.client = addable[0].id;
+    action.hidden = false;
+  } else if (addable.length > 1) {
+    $('home-agent-text').textContent = `${addable.length} agents not set up`;
+    action.textContent = 'Choose agent';
+    action.hidden = false;
+  } else {
+    $('home-agent-text').textContent = 'No agent set up yet';
+  }
+  // One clear next step: hide the generic link while a specific action is offered.
+  $('choose-setup').hidden = !action.hidden;
 }
 
 function renderSetup(status: SetupStatus): void {
   for (const client of status.clients) renderClient(client);
+  renderHomeAgent(status);
+  $('setup-none').hidden = status.clients.some(isDetected);
   $('setup-t3').textContent = status.t3Prompt;
   $('setup-json').textContent = status.jsonSnippet;
   const [claude, codex] = status.clients;
@@ -452,29 +539,38 @@ async function refreshSetup(): Promise<void> {
     renderSetup((await api.setup.status()) as SetupStatus);
   } catch (error) {
     for (const id of ['claude', 'codex'] as const) $(`setup-${id}-status`).textContent = 'Could not check setup.';
+    $('home-agent-text').textContent = 'Could not check agent setup';
     console.error(error);
   }
 }
 
-async function registerAgent(id: ClientId): Promise<void> {
-  const add = $<HTMLButtonElement>(`setup-${id}-add`);
+/** Runs one-click setup. Main shows a confirmation dialog first; nothing changes without it. */
+async function registerAgent(id: ClientId, trigger: HTMLButtonElement, homeLine = false): Promise<void> {
   const message = $(`setup-${id}-msg`);
-  add.disabled = true;
+  trigger.disabled = true;
   message.textContent = '';
+  message.classList.remove('error');
+  let text = '';
+  let failed = false;
   try {
     const result = (await api.setup.register(id)) as RegisterResult;
     renderClient(result.status);
-    message.textContent =
-      result.outcome === 'added' ? `Added. Restart ${result.status.name} if it is already running.` : result.outcome === 'cancelled' ? '' : (result.message ?? '');
-    message.classList.toggle('error', result.outcome === 'failed');
+    text = result.outcome === 'added' ? `Added. Restart ${result.status.name} if it is already running.` : result.outcome === 'cancelled' ? '' : (result.message ?? '');
+    failed = result.outcome === 'failed';
   } catch (error) {
-    message.textContent = 'Setup did not run. Use the command above instead.';
-    message.classList.add('error');
+    text = 'Setup did not run. Use the terminal command in Agent setup instead.';
+    failed = true;
     console.error(error);
   } finally {
-    add.disabled = false;
+    trigger.disabled = false;
   }
-  void refreshSetup();
+  message.textContent = text;
+  message.classList.toggle('error', failed);
+  await refreshSetup();
+  if (homeLine && text) {
+    $('home-agent-text').textContent = text;
+    $('home-agent-dot').className = `agent-dot ${failed ? 'bad' : 'ok'}`;
+  }
 }
 
 function openSetup(): void {
@@ -493,38 +589,46 @@ async function init(): Promise<void> {
 
   void refreshSetup();
   document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
+    const label = button.textContent ?? 'Copy';
+    let timer: ReturnType<typeof setTimeout> | undefined;
     button.addEventListener('click', () => {
       api.copy($(button.dataset.copy!).textContent ?? '');
-      button.textContent = 'Copied';
-      setTimeout(() => (button.textContent = 'Copy'), 1500);
+      button.textContent = button.dataset.copied ?? 'Copied';
+      clearTimeout(timer);
+      timer = setTimeout(() => (button.textContent = label), 1500);
     });
   });
 
-  $('choose-host').onclick = () => {
-    $('ax-row').hidden = config.platform !== 'darwin';
-    refreshAccessibility(config.accessibility);
-    show('host-prepare');
-  };
-  $('choose-helper').onclick = () => show('helper-join');
+  // macOS permission help stays on the home screen, next to Create invite code.
+  $('ax-row').hidden = config.platform !== 'darwin';
+  $('host-note').hidden = config.platform === 'darwin';
+  refreshAccessibility(config.accessibility);
   $('choose-setup').onclick = () => openSetup();
-  $('join-setup').onclick = () => openSetup();
-  $('setup-claude-add').onclick = () => void registerAgent('claude');
-  $('setup-codex-add').onclick = () => void registerAgent('codex');
-  $('back').onclick = () => show(view === 'agent-setup' ? setupReturn : 'home');
+  $('home-agent-action').onclick = () => {
+    const button = $<HTMLButtonElement>('home-agent-action');
+    const id = button.dataset.client as ClientId | undefined;
+    if (id) void registerAgent(id, button, true);
+    else openSetup();
+  };
+  $('setup-claude-add').onclick = () => void registerAgent('claude', $<HTMLButtonElement>('setup-claude-add'));
+  $('setup-codex-add').onclick = () => void registerAgent('codex', $<HTMLButtonElement>('setup-codex-add'));
+  $('back').onclick = () => show(setupReturn);
   $('notice-home').onclick = () => show('home');
   $('ax-button').onclick = async () => refreshAccessibility((await api.requestAccessibility()) as boolean);
   window.addEventListener('focus', async () => {
-    if (view === 'host-prepare' && config.platform === 'darwin') {
+    if (view === 'home' && config.platform === 'darwin') {
       config = (await api.config()) as AppConfig;
       refreshAccessibility(config.accessibility);
     }
   });
 
   $('host-start').onclick = () => void startHosting();
+  let inviteCopyTimer: ReturnType<typeof setTimeout> | undefined;
   $('invite-copy').onclick = () => {
     api.copy($('invite-code').textContent ?? '');
-    $('invite-copy').textContent = 'Copied';
-    setTimeout(() => ($('invite-copy').textContent = 'Copy'), 1500);
+    $('invite-copy').textContent = 'Copied. Send it to your helper';
+    clearTimeout(inviteCopyTimer);
+    inviteCopyTimer = setTimeout(() => ($('invite-copy').textContent = 'Copy invite code'), 2500);
   };
   $('host-cancel').onclick = () => {
     stopNetwork();
@@ -542,6 +646,10 @@ async function init(): Promise<void> {
   api.host.onActivity((entry) => addActivity('host-activity', entry));
 
   $('helper-connect').onclick = () => void startHelping();
+  $('helper-invite').addEventListener('input', () => {
+    $('helper-join-error').hidden = true;
+    updateInviteHint();
+  });
   $('helper-invite').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -551,7 +659,8 @@ async function init(): Promise<void> {
   $('helper-cancel').onclick = () => {
     stopNetwork();
     api.helper.end();
-    show('helper-join');
+    show('home');
+    $('helper-invite').focus();
   };
   $('helper-end').onclick = () => {
     link?.send({ t: 'bye', reason: 'The helper disconnected.' });
@@ -573,9 +682,10 @@ async function init(): Promise<void> {
 }
 
 function refreshAccessibility(trusted: boolean): void {
+  $('ax-title').textContent = trusted ? 'Accessibility is on' : 'Accessibility is off';
   $('ax-text').textContent = trusted
-    ? 'Turned on. Your helper still sees and does nothing until you approve them and choose what they may do.'
-    : 'macOS asks for this so a helper can see your windows and, if you allow it, use your apps. Click Open settings, then turn on WindowHarbor under Privacy & Security › Accessibility. You can turn it off again afterwards.';
+    ? 'Your helper still sees nothing until you approve.'
+    : 'Needed to see windows and use apps. Turn on WindowHarbor in Privacy & Security › Accessibility.';
   $('ax-row').classList.toggle('ok', trusted);
   $('ax-button').hidden = trusted;
 }
