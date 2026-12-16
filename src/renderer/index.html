@@ -93,7 +93,7 @@
           <button class="link quiet" id="choose-setup">Agent setup</button>
           <span class="sep" aria-hidden="true"></span>
           <details class="names" id="names">
-            <summary class="link quiet" id="edit-names">Edit names</summary>
+            <summary class="link quiet" id="edit-names">Settings</summary>
             <div class="names-pop">
               <label class="field">
                 <span>Your name when getting help</span>
@@ -107,6 +107,11 @@
                 <span class="grant-text"><strong>Remember computers I help</strong><small>Reconnect later without an invite</small></span>
                 <input type="checkbox" class="switch" id="helper-remember" checked />
               </label>
+              <div class="relay-settings">
+                <span id="relay-status" role="status">Direct connection</span>
+                <input type="file" id="relay-file" accept=".json,application/json" hidden />
+                <button id="relay-change" class="link" type="button">Add relay</button>
+              </div>
             </div>
           </details>
         </div>
@@ -255,7 +260,7 @@
           <button class="secondary big" id="active-control">Take control</button>
           <button class="danger big" id="active-end">End session</button>
         </div>
-        <p class="turn-note" role="status" id="owner-note" hidden>You have control. Remote access is paused.</p>
+        <p class="turn-note" role="status" id="owner-note" hidden>You have control. Capture and terminal stopped.</p>
         <fieldset class="grants card">
           <legend class="sr-only">Allowed</legend>
           <label class="grant">

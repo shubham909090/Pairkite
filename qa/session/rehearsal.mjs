@@ -328,7 +328,7 @@ async function pairedDesktop(host, helper) {
   const stream = lines[Symbol.asyncIterator]();
   async function receive(type) {
     for (;;) {
-      const { value, done } = await stream.next();
+      const { value, done } = await withTimeout(stream.next(),8000,'fixture reply '+type);
       assert.equal(done, false, 'fixture exited');
       let reply;
       try { reply = JSON.parse(value); } catch { continue; }
@@ -344,6 +344,11 @@ async function pairedDesktop(host, helper) {
       return;
     }
     assert.ok(!result.isError, name + ' failed: ' + clip(result.content?.[0]?.text));
+    if(name==='remote_visual' && args.action==='photo'){
+      const image=result.content[1];
+      assert.equal(image?.type,'image');
+      assert.equal(Buffer.from(image.data,'base64').toString('hex',0,3),'ffd8ff');
+    }
     return toolJson(result);
   }
   async function checkState() {
@@ -419,7 +424,7 @@ async function pairedDesktop(host, helper) {
         const status=await host.page.textContent('#pick-status');
         assert.ok(status.startsWith('Sharing'),status.slice(0,60));
       });
-      fixture.stdin.write('{"type":"focusDecoy"}\\n');
+      fixture.stdin.write('{"type":"focusDecoy"}\n');
       await receive('focused');
       const photo=await call('remote_visual',{action:'photo'});
       const verifyFile=(path,magic)=>{
@@ -427,11 +432,11 @@ async function pairedDesktop(host, helper) {
         try{assert.equal(readFileSync(path).toString('hex',0,magic.length/2),magic);}
         finally{rmSync(path,{force:true});}
       };
-      verifyFile(photo.path,'ffd8ff');
+      assert.equal(photo.path,undefined,'MCP photo should stay in memory');
       assert.ok(photo.width>50 && photo.height>50);
       const targetPoint={action:'point',text:'Pairkite QA 42',frame:photo.frame,x:Math.floor(photo.width/2),y:Math.floor(photo.height/2)};
       await call('remote_visual',targetPoint);
-      fixture.stdin.write('{"type":"pointCount"}\\n');
+      fixture.stdin.write('{"type":"pointCount"}\n');
       assert.equal((await receive('pointCount')).value,'1');
       fixture.stdin.write('{"type":"pointText"}\n');
       assert.equal((await receive('pointText')).value,'Pairkite QA 42');

@@ -8,7 +8,8 @@ import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { homeAgentLine } from './homeAgent';
 import { Attempt, JOIN_REFUSED_TEXT, type WaitStage, joinControl, waitTimeoutText } from './joinFlow';
 import { Link, type LinkState } from './link';
-import { noConnectionText, peerOptions } from './network';
+import { importRelay } from './relay';
+import { noConnectionText, peerOptions, usesRelay } from './network';
 import { type NoticeMark, Recovery, lostNotice, pausedCopy } from './recovery';
 import { type SavedDevice, deviceTag, grantLabels, savedRows, sessionNote } from './saved';
 import { updateLine } from './updateLine';
@@ -275,6 +276,7 @@ function writeGrants(prefix: string, raw: unknown): void {
 function syncTerminalRows(prefix: string): void {
   const terminal = $<HTMLInputElement>(`${prefix}-terminal`).checked;
   const session = $<HTMLInputElement>(`${prefix}-session`).checked;
+  if(prefix==='g')$('approve-allow').textContent=terminal&&session?'Allow session commands':'Allow';
   $(`${prefix}-session-row`).hidden = !terminal;
   $(`${prefix}-session-note`).textContent = sessionNote(session);
 }
@@ -1197,6 +1199,35 @@ function openSetup(): void {
 
 async function init(): Promise<void> {
   config = (await api.config()) as AppConfig;
+  const originalNetwork=config.network;
+  const button=$<HTMLButtonElement>('relay-change');
+  const file=$<HTMLInputElement>('relay-file');
+  const relayLabel=$('relay-status');
+  const updateRelay=()=>{
+    const temporary=config.network!==originalNetwork;
+    button.textContent=temporary?'Remove':'Add relay';
+    relayLabel.textContent=temporary?'Relay until quit':usesRelay(config.network)?'Relay configured':'Direct connection';
+    button.disabled=Boolean(config.networkError)||!!originalNetwork.iceServers;
+    button.hidden=button.disabled;
+  };
+  updateRelay();
+  button.onclick=()=>{
+    if(view!=='home'||button.disabled)return;
+    if(config.network!==originalNetwork){config.network=originalNetwork;updateRelay();return;}
+    file.click();
+  };
+  file.onchange=async()=>{
+    const selected=file.files?.[0];
+    file.value='';
+    if(!selected||view!=='home'||button.disabled)return;
+    try{
+      if(selected.size>32768)throw Error();
+      const iceServers=importRelay(await selected.text());
+      if(view!=='home'||joinPending)return;
+      config.network={...originalNetwork,iceServers};
+      updateRelay();
+    }catch{relayLabel.textContent='Choose a valid relay JSON file.';}
+  };
   document.body.dataset.platform = config.platform;
   trial = isTrialProfile(config.agentCommand);
   document.body.toggleAttribute('data-trial', trial);

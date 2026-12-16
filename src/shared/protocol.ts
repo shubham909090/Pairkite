@@ -111,10 +111,16 @@ export function cleanName(input: unknown, fallback: string): string {
   return Array.from(cleaned).slice(0, LIMITS.name).join('').trim() || fallback;
 }
 
+function commandSummary(kind:string,text:string):string{
+  // This is an in-memory activity aid, never a safe place to type secrets.
+  if(/password|passphrase|bearer\s|api[_-]?key|secret|token|--auth|authorization:|private key/i.test(text))return kind+': [potential secret hidden]';
+  return kind+': '+(text.length>360?text.slice(0,359)+'…':text);
+}
+
 export function describeRequest(r: EngineRequest): string {
   switch (r.op) {
     case 'visual': return ({photo:'Window screenshot',clip:'Window recording',point:r.text?'Visual click and type':'Visual click',part:'Video transfer'})[r.action];
-    case 'shell': return r.action==='line' ? 'Interactive input (' + r.line?.length + ' characters)' : 'Interactive terminal · ' + r.action;
+    case 'shell': return r.action==='line' ? commandSummary('Interactive',r.line??'') : 'Interactive terminal · ' + r.action;
     case 'launch': return 'Open ' + r.app;
     case 'surface': return 'Open ' + r.surface;
     case 'press': return 'Sent a key to window ' + r.windowId;
@@ -131,7 +137,7 @@ export function describeRequest(r: EngineRequest): string {
     case 'setValue':
       return `Set text of element ${r.ref} (${r.text.length} characters)`;
     case 'terminal':
-      return `Terminal: ${r.command}`;
+      return commandSummary('Terminal',r.command);
   }
 }
 

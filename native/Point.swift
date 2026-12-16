@@ -31,6 +31,11 @@ func click() -> Bool {
     up.post(tap:.cghidEventTap)
     if !units.isEmpty {
         Thread.sleep(forTimeInterval:0.10)
+        var offset = 0
+        while offset < units.count {
+        var end = min(offset + 16, units.count)
+        if end < units.count && (0xD800...0xDBFF).contains(units[end-1]) { end -= 1 }
+        let chunk = Array(units[offset..<end])
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
               let now = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]],
               let front = now.first(where:{ ($0[kCGWindowOwnerPID as String] as? Int)==args[1] && ($0[kCGWindowLayer as String] as? Int)==0 }),
@@ -38,9 +43,11 @@ func click() -> Bool {
               let event = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true),
               let release = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false) else {return false}
         event.flags = []
-        event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
+        event.keyboardSetUnicodeString(stringLength:chunk.count,unicodeString:chunk)
         event.postToPid(app.processIdentifier)
         release.postToPid(app.processIdentifier)
+        offset = end
+        }
     }
     return true
 }

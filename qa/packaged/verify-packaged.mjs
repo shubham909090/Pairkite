@@ -242,6 +242,12 @@ try {
   for (const { app, resources } of apps) {
     log(`app ${path.relative(out, app)}`);
     checkAppPayload(resources);
+    const unpacked=path.join(resources,'app.asar.unpacked','dist');
+    const binaries=platform==='darwin'?['PairkitePoint','pty.node','spawn-helper']:['PairkitePoint.exe','conpty.node','conpty/OpenConsole.exe','conpty/conpty.dll'];
+    for(const name of binaries){
+      const file=name.startsWith('Pairkite')?path.join(unpacked,name):path.join(unpacked,'pty','prebuilds',platform+'-'+arch,name);
+      if(!existsSync(file)||statSync(file).size===0)fail('Missing native component '+name);
+    }
     checkOfflineGuide(app, resources);
     const bin = checkEngine(resources, version);
     engineBin ??= bin; appDir ??= app;

@@ -93,7 +93,7 @@ export function parseCliArgs(args: string[]): CliCommand {
     case 'shell':
       return {kind:'engine',request:{op:'shell',action:rest[0],id:rest[1],line:rest.slice(2).join(' ')}};
     case 'clip': case 'photo':
-      return {kind:'engine',request:{op:'visual',action:command,seconds:rest.length?Number(rest[0]):undefined}};
+      return {kind:'engine',request:{op:'visual',action:command,savePhoto:command==='photo',seconds:rest.length?Number(rest[0]):undefined}};
     case 'point':
       need(3);
       return {kind:'engine',request:{op:'visual',action:command,frame:rest[0],x:Number(rest[1]),y:Number(rest[2]),text:rest.length>3?rest.slice(3).join(" "):undefined}};

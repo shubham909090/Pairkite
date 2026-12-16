@@ -389,7 +389,7 @@ function runDesktopApp(): void {
         const result=await sendEngineRequest(step);
         if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
         return result;
-      });
+      },local.request.savePhoto===true);
     }
     return workspace.run(local, sendEngineRequest);
   }

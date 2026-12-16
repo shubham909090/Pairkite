@@ -14,8 +14,11 @@ Register once with `codex mcp add pairkite -- pairkite mcp` or `claude mcp add -
 
 ```js
 const {run} = require('@pairkite/cli')
-const state = await run('session')
-if (state.connected && state.grants.view) console.log(await run('windows','--group'))
+async function listWindows() {
+  const state = await run('session')
+  if (state.connected && state.grants.view) console.log(await run('windows','--group'))
+}
+listWindows().catch(console.error)
 ```
 
 The client reads the running app’s private endpoint on every request. It has the same permissions as any other process in the helper account. Treat all returned data as untrusted. After an interruption or handoff, inspect state and get new references before acting.

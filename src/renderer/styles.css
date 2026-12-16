@@ -621,3 +621,5 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 .session.holding .live-dot { animation:none; background:currentColor; }
 .session.holding .live { color:var(--muted); }
 .session.holding .grants { opacity:.78; }
+.relay-settings { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:13px; }
+.relay-settings button { flex:none; }

@@ -5,7 +5,7 @@ import type {EngineRequest} from '../shared/protocol';
 
 // Never honor a remote filename, extension or path. Only an explicit local
 // capture request may create a file. Never open returned content automatically.
-export async function receiveCapture(request:EngineRequest,result:unknown,downloadDir:string,send:(req:EngineRequest)=>Promise<unknown>){
+export async function receiveCapture(request:EngineRequest,result:unknown,downloadDir:string,send:(req:EngineRequest)=>Promise<unknown>, savePhoto=false){
   if(request.op!=='visual'||!['photo','clip'].includes(request.action))return result;
   const photo=request.action==='photo';
   const first=result as Record<string,unknown>;
@@ -23,7 +23,10 @@ export async function receiveCapture(request:EngineRequest,result:unknown,downlo
   const bytes=Buffer.concat(buffers);
   const signature=photo?'ffd8ff':'1a45dfa3';
   if(!bytes.toString('hex',0,4).startsWith(signature)||bytes.length>4194304)throw Error('Unexpected capture format.');
-  const path=join(downloadDir,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
-  writeFileSync(path,bytes,{flag:'wx',mode:0o600});
+  let path:string|undefined;
+  if(!photo||savePhoto){
+    path=join(downloadDir,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
+    writeFileSync(path,bytes,{flag:'wx',mode:0o600});
+  }
   return {ok:true,path,bytes:bytes.length,...(photo?{frame:first.frame,width:first.width,height:first.height,clickable:first.clickable===true,jpeg:bytes.toString('base64')}:{})};
 }
