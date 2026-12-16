@@ -5,7 +5,7 @@ Electron window. It does not use Playwright, a network connection, or any new de
 
 ## What it does
 
-1. Starts `fixture/main.cjs` with the repo's Electron. It opens two windows, both titled with a random nonce:
+1. Starts `fixture/main.cjs` with Electron and renderer accessibility enabled at startup. It opens two windows, both titled with a random nonce:
    - **WindowHarbor QA Fixture &lt;nonce&gt;**: a labeled `QA Name` input, a `QA Apply` button and a status line.
    - **WindowHarbor QA Decoy &lt;nonce&gt;**: placed in front and focused.
 2. In a separate Node process (`smoke.mts`, run by tsx) it loads `createEngine` from `src/engine.ts` and:
@@ -23,7 +23,7 @@ It never requests, prompts for, or works around OS permissions, and never passes
 
 ## Prerequisites
 
-- Node 20 or later, and `npm install` already run in the repo. This installs `electron`, `agent-desktop@1.4.1` and `tsx`.
+- Node 22 or later, and `npm install` already run in the repo. This installs `electron`, `agent-desktop@1.4.1` and `tsx`.
 - macOS 13 or later, or Windows 10/11, on x64 or arm64.
 - **macOS:** your terminal app (Terminal, iTerm, VS Code, …) must already have **Accessibility** permission under
   System Settings → Privacy & Security → Accessibility. Without it the test reports `UNAVAILABLE` and stops.
