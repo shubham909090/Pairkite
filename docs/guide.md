@@ -28,6 +28,16 @@ The engine targets a window and controls exposed by macOS Accessibility or Windo
 
 Both people see changes to the **same window and data**. For independent work, use a separate test window or profile with a separate test database. A second window attached to live data can still change live records. A locked desktop, Windows UAC consent screen and elevated windows are outside the supported workflow. The person at the computer handles OS permissions locally.
 
+## Mac Accessibility
+
+If you’re helping someone on Windows from your Mac, you can skip this step. A Mac needs Accessibility when sharing its windows with a helper. Terminal requests use a separate permission.
+
+1. Put WindowHarbor in **Applications** and open that copy. Check the version at the bottom of the home screen.
+2. Click **Open Settings** and allow WindowHarbor in [Privacy & Security → Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
+3. Look for **Accessibility is on**. The home screen checks again while visible. If the switch is on but the app still says off, click **Relaunch**.
+
+An older preview can have the same name with a different signature. If relaunching doesn’t help, remove the old WindowHarbor entry in Accessibility, use **+** to select the copy in **Applications**, then enable it and reopen the app. Leave other apps’ permissions alone.
+
 ## If something gets stuck
 
 | Symptom | What to check |

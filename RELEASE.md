@@ -1,21 +1,21 @@
-# WindowHarbor 0.2.0 verification
+# WindowHarbor 0.2.1 verification
 
 This is a preview for **Windows x64** and **Apple silicon Macs**. The builds lack trusted publisher signatures. Use disposable accounts with sample data. There is no automatic update service.
 
-[Windows x64 and macOS arm64 both passed](https://github.com/shubham909090/WindowHarbor/actions/runs/49803851566) on commit `6f2951e`. The release tag adds only documentation and demo files to that commit. The [preview downloads](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.2.0) are the artifacts from that run. Both workflow archives matched the SHA-256 digests reported by GitHub. All 13 files in each application bundle’s `dist` directory matched the local build after accounting for Windows line endings in HTML and CSS.
+The [Windows build and tests](https://github.com/shubham909090/WindowHarbor/actions/runs/49819611354/job/153498093188) and local Apple silicon checks used commit `1887245`. The [preview](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.2.1) includes the Windows installer from GitHub Actions and the Mac disk image and ZIP built and tested locally. We verified the Windows workflow archive against GitHub’s SHA-256 digest. The 13 files in each packaged application’s `dist` folder matched the local build after normalizing line endings. The tag adds only docs and demo files.
 
 ## What the checks cover
 
 | Check | Evidence and limits |
 | --- | --- |
-| TypeScript and tests | 87 tests on macOS and 78 on Windows. Platform-specific cases include Windows PowerShell, Unicode and child-process cleanup. Unit tests use a stand-in for GUI automation. Tests include permission changes, approval expiry, safe display names and local page checks. |
+| TypeScript and tests | 102 tests on macOS and 93 on Windows. Platform-specific cases include Windows PowerShell, Unicode and child-process cleanup. Unit tests use a stand-in for GUI automation. Tests include permission changes, approval expiry, safe display names and local page checks. |
 | Background controls on Windows | The [native test](qa/native/README.md) uses the packaged automation binary and a small Electron app with renderer accessibility enabled. It found the controls by name, set a field and pressed a button once while a different window kept focus. It rejected a stale reference. A second test drove the field and button through MCP over the approved WebRTC session and confirmed that another click was refused after permission withdrawal. Other apps may expose different accessibility behavior. |
-| Background controls on Mac | On an Apple silicon Mac with Accessibility granted and Screen Recording off, the release engine set the test field, pressed the button exactly once and refused a stale reference. The foreground window kept focus. A separate [local MCP rehearsal](qa/session/README.md) repeated the background actions through two development app instances and confirmed that revoking access blocked a second click. The Mac fixture depends on retaining foreground focus. Two runs lost that baseline. Running the paired check on its own passed. |
+| Background controls on Mac | The installed engine ran from an Accessibility-authorized test environment with Screen Recording off. It filled a field and pressed a button once without taking focus, then refused a stale reference. Two additional paired runs stopped before the first action because the test’s foreground window did not retain focus. A local run minimizing the two test clients before launching the fixture passed the same focus and revocation checks. |
 | Installer on Windows | The [installer test](qa/packaged/WINDOWS-INSTALL.md) installs per user, opens the window, checks the CLI and all seven MCP tool definitions through a real stdin pipe, quits, checks endpoint removal and uninstalls. The harness removes the installer cache left by electron-builder. |
 | Mac package | Mounted the DMG read-only, compared its app archive and engine files with the ZIP and checked the native binary checksums. Launched the packaged app with a temporary profile and checked the disconnected CLI, MCP handshake, tool list, session and status. |
-| Extra Mac UI check | An external test opened Agent setup and went back by name in a local build. On the downloaded app, reading WindowHarbor’s own window timed out. With Chromium accessibility enabled, the test could see the control but could not confirm the page change. The app reported as inactive during one check. The packaged and local app archives matched. This is separate from the passing two-window test. |
-| [Paired session](qa/session/README.md) | Two actual Electron windows with isolated profiles use local PeerJS and a loopback TURN server. The test compares digits, accepts read-only access, calls the native status tool over CLI and MCP, then verifies denial before permission and a successful approved shell command. It exercises the actual command review window, decline, Escape, literal multiline content, a stale review decision, revocation of either view or terminal access during a review and ending via the banner. The local Mac test also confirmed that declining a connection kept both agent interfaces disconnected. |
-| Interrupted session | The test host receives simulated Electron lock events. The helper loses access through the window, CLI and MCP. Local tests also passed with simulated suspend, simulated loss of the banner renderer and actual reloads of the main window and the sharing bar. This does not demonstrate a physical screen lock or wake. |
+| Mac Accessibility | The installed app opened Agent setup and returned home using named controls. In isolated test profiles, simulated off → on → off readings updated the real home screen without refocusing or prompting. The installed app reported off even though System Settings showed an enabled entry with the same name from an earlier preview. A changed app signature can require [selecting the current copy](docs/guide.md#mac-accessibility). A test runner’s grant does not establish the installed app’s own permission. |
+| [Paired session](qa/session/README.md) | Two actual Electron windows with isolated profiles use local PeerJS and a loopback TURN server. The test compares digits, accepts read-only access, calls the native status tool over CLI and MCP, then verifies denial before permission and a successful approved shell command. It exercises the actual command review window, decline, Escape, literal multiline content, a stale review decision, revocation of either view or terminal access during a review and ending via the banner. In 0.2.0 a local Mac test also confirmed that declining a connection kept both agent interfaces disconnected. |
+| Interrupted session | The test host receives simulated Electron lock events. The helper loses access through the window, CLI and MCP. In 0.2.0 local tests also passed with simulated suspend, simulated loss of the banner renderer and actual reloads of the main window and the sharing bar. This does not demonstrate a physical screen lock or wake. |
 | Agent setup | In 0.1.0 the development Mac registered real Codex and Claude Code executables in temporary profiles with a Finder-style search path and a simulated confirmation. It detected repeat registration. The T3 prompt and generic MCP configuration were checked without editing a user's agent configuration. |
 | Public signaling | In 0.1.0 two profiles on the same Mac compared verification codes using the default public settings. Rejection kept the helper disconnected. A second run accepted read-only access, queried native status and disconnected from the helper. A malformed private configuration disabled both roles. These checks do not establish reliability between different networks. |
 | Dependencies | The production-only npm audit and separate rehearsal audit reported zero findings. The full audit lists 11 moderate findings involving glob and minimatch in the build toolchain. PeerJS is bundled from devDependencies, so a production-only audit cannot certify the shipped app. |
@@ -38,13 +38,13 @@ Download the installer and `SHA256SUMS` from the same release. From the folder c
 On Windows in PowerShell, run
 
 ```powershell
-Get-FileHash .\WindowHarbor-Setup-0.2.0-x64.exe -Algorithm SHA256
+Get-FileHash .\WindowHarbor-Setup-0.2.1-x64.exe -Algorithm SHA256
 ```
 
 On macOS, run
 
 ```sh
-shasum -a 256 WindowHarbor-0.2.0-arm64.dmg
+shasum -a 256 WindowHarbor-0.2.1-arm64.dmg
 ```
 
 ## Reproduce

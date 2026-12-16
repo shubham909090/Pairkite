@@ -12,11 +12,11 @@ The recording uses two test profiles on one Mac. The version comes from a real c
 
 ## Try the preview
 
-[**Windows x64**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.0/WindowHarbor-Setup-0.2.0-x64.exe) · [**Mac with Apple silicon**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.0/WindowHarbor-0.2.0-arm64.dmg) · [Checksums and release notes](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.2.0)
+[**Windows x64**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-Setup-0.2.1-x64.exe) · [**Mac with Apple silicon**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-0.2.1-arm64.dmg) · [Checksums and release notes](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.2.1)
 
 **Use a spare account and test data.** These builds lack trusted publisher signatures and Mac notarization. Windows or macOS may block them. Respect your device’s security settings.
 
-1. **Install on both computers.** On Mac, drag WindowHarbor to Applications. The Mac getting help needs Accessibility for window actions.
+1. **Install on both computers.** On Mac, drag WindowHarbor to Applications and open it from there. Only a Mac getting help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 2. **Set up the helper’s agent once.** Open **Agent setup**. Choose **Add** beside Codex or Claude Code and confirm. For T3 Code, choose **Copy prompt** and paste it into a chat. Start a fresh agent session.
 3. **Get help.** Choose **Create invite**, then **Copy invite**. Send it privately. It expires in 15 minutes.
 4. **Give help.** Paste the invite and press Enter. Compare the six digits on a trusted call. Names alone don’t prove identity.
