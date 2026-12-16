@@ -122,12 +122,22 @@ export function initVisual(api:HarborApi) {
       if(recorder===r)recorder=undefined;
     }
   }
+  // After a focus change the track can still be displaying the previous app.
+  // Wait at most two video ticks; static desktops may not emit a new frame.
+  async function refresh() {
+    await Promise.all(videos.map(video=>new Promise<void>(resolve=>{
+      const handle=video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve();});
+      const timer=setTimeout(()=>{video.cancelVideoFrameCallback(handle);resolve();},160);
+    })));
+  }
   api.visual.onTake(async req=>{
     const current=epoch;
     const previous=last;
     last=undefined;
     let result:unknown=null;
     try {
+      if(req.action==='photo' || req.action==='point')await refresh();
+      if(current!==epoch)return;
       if(req.action==='photo'){
         const c=frame();
         let blob:Blob|null=null;

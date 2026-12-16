@@ -421,6 +421,12 @@ async function pairedDesktop(host, helper) {
       });
       fixture.stdin.write('{"type":"focusDecoy"}\n');
       await receive('focused');
+      // The OS can still be animating the restored window. Wait for the
+      // focused fixture before the single attempt to send any input.
+      await eventually('fixture in front',async()=>{
+        const state=await call('remote_windows',{title:ready.decoyTitle});
+        assert.ok(state.windows.some(w=>w.focused && w.pid===fixture.pid));
+      });
       const photo=await call('remote_visual',{action:'photo'});
       const verifyFile=(path,magic)=>{
         assert.ok(/Pairkite-[a-f0-9-]+\.(jpg|webm)$/.test(path));
