@@ -17,6 +17,10 @@
         Back
       </button>
       <span class="brand">Pairkite</span>
+      <button id="history-open" class="link quiet" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg>
+        History
+      </button>
     </header>
 
     <main>
@@ -128,6 +132,15 @@
       </section>
 
       <!-- Agent setup (helper's computer) -->
+      <section data-view="history" class="view top" hidden>
+        <div id="history-page">
+          <h1>History</h1>
+          <p class="muted">Saved on this computer until you clear it.</p>
+          <div id="history-list"></div>
+          <p id="history-error" role="status"></p>
+        </div>
+      </section>
+
       <section data-view="agent-setup" class="view top" hidden>
         <h1>Agent setup</h1>
         <p class="lead">Your agent can act only while you're connected, and only as allowed.</p>
@@ -230,7 +243,7 @@
             <input type="checkbox" class="switch" id="g-interact" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Share screens</strong><small>Photos and silent clips of all displays</small></span>
+            <span class="grant-text"><strong>Share screens</strong><small>Screenshots and silent video of all displays</small></span>
             <input type="checkbox" class="switch" id="g-share" />
           </label>
           <label class="grant risk">
@@ -246,6 +259,7 @@
           <span class="grant-text"><strong>Remember this helper</strong></span>
           <input type="checkbox" class="switch" id="g-remember" checked />
         </label>
+        <p class="retention">Activity and captures stay on their computer until cleared.</p>
         <div class="actions">
           <button class="secondary" id="approve-deny">Deny</button>
           <button class="primary" id="approve-allow">Allow</button>
@@ -276,7 +290,7 @@
             <input type="checkbox" class="switch" id="a-interact" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Share screens</strong><small>Photos and silent clips of all displays</small></span>
+            <span class="grant-text"><strong>Share screens</strong><small>All displays · Photos and clips stay on their computer</small></span>
             <input type="checkbox" class="switch" id="a-share" />
           </label>
           <label class="grant risk">
@@ -330,6 +344,7 @@
           </div>
         </details>
         <button class="secondary big" id="helper-end">Disconnect</button>
+        <p class="quiet-line" id="history-warning" hidden>History could not be saved. Check your storage.</p>
         <details class="log card" open>
           <summary>Activity</summary>
           <ol class="activity" id="helper-activity"><li class="empty">Waiting for your agent.</li></ol>

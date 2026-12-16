@@ -1,3 +1,4 @@
+import { History } from './history';
 import { randomUUID } from 'node:crypto';
 import { Interactive } from './interactive';
 import { ControlOverlay } from './controlOverlay';
@@ -183,6 +184,13 @@ function runDesktopApp(): void {
   const mainPage = path.join(__dirname, 'renderer', 'index.html');
   const bannerPage = path.join(__dirname, 'renderer', 'banner.html');
   let agentIpc: AgentIpcServer | undefined;
+  let history:History|undefined;
+  function archive(fn:(store:History)=>void){
+    try {
+      if(!history)throw Error('Storage unavailable');
+      fn(history);
+    }catch{send('history:warning');}
+  }
   // Declared up here: the updater reads network.json while the app is being set up.
   let network: NetworkConfigResult | undefined;
 
@@ -289,6 +297,7 @@ function runDesktopApp(): void {
   // locked, computer suspended, main window's renderer gone): tear everything
   // down right away, then quit cleanly. Nothing in progress: leave the app alone.
   function interruptSessions(reason: string): void {
+    history?.revoke();
     if (!sessionInProgress()) return;
     console.error(`Pairkite: ending session (${reason}).`);
     endHostSession(false);
@@ -299,6 +308,7 @@ function runDesktopApp(): void {
   // The main window's page reloaded or navigated: the renderer that held the peer
   // connection and the consent UI is gone, so nothing in progress may outlive it.
   function dropSessions(reason: string): void {
+    history?.revoke();
     if (!sessionInProgress()) return;
     console.error(`Pairkite: ending session (${reason}).`);
     endHostSession(false);
@@ -306,6 +316,7 @@ function runDesktopApp(): void {
   }
 
   function endHelperSession(): void {
+    if(helper.connected)archive(store=>store.end());
     helperTurn = undefined;
     ownerHasControl = false;
     helperKey = undefined;
@@ -346,6 +357,7 @@ function runDesktopApp(): void {
   async function handleLocalAgent(raw: unknown): Promise<unknown> {
     const local = raw as LocalRequest;
     const guide = `${GUIDE_URI} (or --cli guide)`;
+    if(local?.kind==='history')return getHistory().forAgent(local.offset);
     if (local?.kind === 'session') {
       if (helper.connected && helper.reconnecting) {
         return { connected: false, stage: 'reconnecting', hint: helperStageHint('reconnecting'), guide };
@@ -364,6 +376,7 @@ function runDesktopApp(): void {
     if (helper.reconnecting) throw new Error(RECONNECTING_ERROR);
     if (ownerHasControl) throw new Error('The owner has control. Nothing was sent. Wait for them to give control back.');
     const epoch = helperEpoch;
+    const sessionId = history?.current;
     // Checked per request: a multi-step run stops the moment the session, grants or connection change.
     async function sendEngineRequest(request: EngineRequest): Promise<unknown> {
       if (!helper.connected) throw new Error('The session ended. Nothing was sent.');
@@ -380,6 +393,8 @@ function runDesktopApp(): void {
         pending.set(id, { resolve, timer });
         send('helper:request', { id, request: parsed, turn: helperTurn });
       });
+      if(parsed.op!=='visual'||parsed.action==='point'||!response.ok)
+        archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined));
       if (!response.ok) throw new Error(response.error);
       return response.result;
     }
@@ -388,14 +403,15 @@ function runDesktopApp(): void {
       if(request.op!=='visual'||request.action==='part')throw Error('Invalid capture request');
       const response=await sendEngineRequest(request);
       if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
-      return receiveCapture(request,response,()=>{
-        try{return app.getPath('downloads');}
-        catch{return path.join(app.getPath('home'),'Downloads');}
-      },async step=>{
+      const stored=await receiveCapture(request,response,()=>getHistory().mediaDir(sessionId),async step=>{
         const result=await sendEngineRequest(step);
         if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
         return result;
-      },local.request.savePhoto===true);
+      },true);
+      if(request.action!=='point')archive(store=>store.record(sessionId,request,true));
+      if(request.action==='photo'&&local.request.savePhoto!==true&&stored&&typeof stored==='object')
+        Reflect.deleteProperty(stored,'path');
+      return stored;
     }
     return workspace.run(local, sendEngineRequest);
   }
@@ -561,6 +577,15 @@ function runDesktopApp(): void {
     return hostSession.currentGrants;
   });
   handle('host:end', () => endHostSession(false));
+  function getHistory(){
+    if(!history)throw Error('History unavailable. Check storage permissions.');
+    return history;
+  }
+  handle('history:list',()=>getHistory().list());
+  handle('history:read',(id:string,offset:number)=>getHistory().read(id,offset));
+  handle('history:allow',(id:string,enabled:boolean)=>getHistory().allow(id,enabled));
+  handle('history:open',(id:string,name:string)=>shell.openPath(getHistory().openFile(id,name)));
+  handle('history:clear',(id:string)=>getHistory().clear(id));
   handle('visual:arm',()=>visual.arm());
   handle('visual:started',()=>visual.started());
   handle('visual:stop',()=>visual.stop(),true);
@@ -639,6 +664,7 @@ function runDesktopApp(): void {
       else if (remember === true && isPairSecret(pairSecret)) {
         tryRemember(() => (deviceId = devices().add({ role: 'helper', name, secret: pairSecret })));
       }
+      archive(store=>store.begin(name,deviceId));
       return { deviceId };
     },
   );
@@ -884,6 +910,7 @@ function runDesktopApp(): void {
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(visual.mayCapture(wc,permission)));
     session.defaultSession.setPermissionCheckHandler((wc,permission) => visual.mayCapture(wc,permission));
     visual.install(session.defaultSession);
+    try{history=new History(path.join(app.getPath('userData'),'History-v1'));}catch{console.error('Local history unavailable.');}
     agentIpc = new AgentIpcServer(app.getPath('userData'), handleLocalAgent);
     try {
       await agentIpc.start();

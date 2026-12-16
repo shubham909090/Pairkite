@@ -8,9 +8,11 @@ export type CliCommand = LocalRequest | { kind: 'guide' };
 
 export const CLI_USAGE = `Pairkite agent CLI
 
+  --cli history [offset]            local session shared in History, even after disconnect
   --cli photo | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
   --cli launch <installed app name>  open an app, then list windows
+  --cli window <action> <windowId>  focus, minimize or restore one window
   --cli surface <name>              open start-menu, taskbar or notification-center
   --cli press <windowId> <combo>    send a shortcut to one app instance
   --cli scroll <ref> <direction> [amount]   up/down/left/right, 1–30
@@ -90,6 +92,9 @@ export function parseCliArgs(args: string[]): CliCommand {
     if (rest.length < count) throw new Error(`Missing arguments.\n\n${CLI_USAGE}`);
   };
   switch (command) {
+    case 'history':
+      if(rest.length>1 || (rest.length && !/^\d+$/.test(rest[0])))throw Error('Use history [offset].');
+      return {kind:'history',offset:Number(rest[0]||0)};
     case 'shell':
       return {kind:'engine',request:{op:'shell',action:rest[0],id:rest[1],line:rest.slice(2).join(' ')}};
     case 'clip': case 'photo':
@@ -100,6 +105,9 @@ export function parseCliArgs(args: string[]): CliCommand {
     case 'launch':
       need(1);
       return {kind:'engine',request:{op:'launch',app:rest.join(' ')}};
+    case 'window':
+      need(2);
+      return {kind:'engine',request:{op:'window',action:rest[0],windowId:rest[1]}};
     case 'surface':
       need(1);
       return {kind:'engine',request:{op:'surface',surface:rest[0]}};

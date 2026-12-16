@@ -69,13 +69,18 @@ type RegisterResult = { outcome: 'added' | 'cancelled' | 'exists' | 'unavailable
 
 // ---------------------------------------------------------------- view helpers
 
+import { historyView } from './history';
+let historyPage: ReturnType<typeof historyView>;
+
 function show(name: string): void {
+  if (view === 'history' && name !== 'history') historyPage.close();
+  $('history-open').hidden = name !== 'home';
   view = name;
   document.querySelectorAll<HTMLElement>('main > [data-view]').forEach((el) => {
     el.hidden = el.dataset.view !== name;
   });
   document.body.dataset.view = name;
-  $('back').hidden = name !== 'agent-setup';
+  $('back').hidden = name !== 'agent-setup' && name !== 'history';
   $<HTMLDetailsElement>('names').open = false;
   // Every view starts at its top; focus below must not scroll it away again.
   document.querySelector('main')!.scrollTop = 0;
@@ -89,6 +94,11 @@ function show(name: string): void {
     void refreshSaved();
     if (focusOnHome) $(focusOnHome).focus({ preventScroll: true });
     focusOnHome = undefined;
+    return;
+  }
+  if (name === 'history') {
+    void historyPage.home();
+    $('back').focus({ preventScroll: true });
     return;
   }
   // Never start on Allow: a stray Enter must not grant access.
@@ -1286,6 +1296,9 @@ async function init(): Promise<void> {
   $('app-version').textContent = `Version ${config.version}`;
   initUpdates();
   beginSharing = initVisual(api);
+  historyPage = historyView(api);
+  $('history-open').onclick = () => show('history');
+  api.history.onWarning(() => { $('history-warning').hidden = false; });
   // Helping another computer never requires this Mac's Accessibility grant.
   $('ax-toggle').hidden = config.platform !== 'darwin';
   $('ax-toggle').onclick = () => {
@@ -1313,9 +1326,16 @@ async function init(): Promise<void> {
   wireAgentCopy('helper-agent-copy', 'helper-agent-status', () => helperAgentText);
   $('setup-claude-add').onclick = () => void registerAgent('claude', $<HTMLButtonElement>('setup-claude-add'));
   $('setup-codex-add').onclick = () => void registerAgent('codex', $<HTMLButtonElement>('setup-codex-add'));
-  $('back').onclick = () => leaveSetup();
+  function goBack() {
+    if (view !== 'history') return leaveSetup();
+    if (!historyPage.back()) {
+      focusOnHome = 'history-open';
+      show('home');
+    }
+  }
+  $('back').onclick = goBack;
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && view === 'agent-setup' && !event.defaultPrevented) leaveSetup();
+    if (event.key === 'Escape' && (view === 'agent-setup' || view === 'history') && !event.defaultPrevented) goBack();
   });
   revealOpenedDetails();
   $('notice-home').onclick = () => {

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import type {EngineRequest} from '../shared/protocol';
 
@@ -28,7 +28,11 @@ export async function receiveCapture(request:EngineRequest,result:unknown,downlo
     const directory=typeof downloadDir==='function'?downloadDir():downloadDir;
     mkdirSync(directory,{recursive:true,mode:0o700});
     path=join(directory,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
-    writeFileSync(path,bytes,{flag:'wx',mode:0o600});
+    const part=path+'.part';
+    try{
+      writeFileSync(part,bytes,{flag:'wx',mode:0o600});
+      renameSync(part,path);
+    }finally{rmSync(part,{force:true});}
   }
   return {ok:true,path,bytes:bytes.length,...(photo?{frame:first.frame,width:first.width,height:first.height,clickable:first.clickable===true,...(typeof first.windowId==='string' && /^w-\d+$/.test(first.windowId)?{windowId:first.windowId}:{}),jpeg:bytes.toString('base64')}:{})};
 }

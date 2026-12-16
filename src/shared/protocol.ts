@@ -31,7 +31,7 @@ export const GRANT_FOR_OP: Record<Op, Grant> = {
   windows: 'view',
   snapshot: 'view',
   click: 'interact',
-  launch: 'interact', surface: 'interact', rightClick: 'interact', scroll: 'interact', press: 'interact',
+  window: 'interact', launch: 'interact', surface: 'interact', rightClick: 'interact', scroll: 'interact', press: 'interact',
   setValue: 'interact',
   terminal: 'terminal',
 };
@@ -61,7 +61,7 @@ export function parseEngineRequest(input: unknown): EngineRequest {
   switch (r.op) {
     case 'visual': case 'shell':
       try { return extraRequest(r); } catch (e) { throw new ProtocolError((e as Error).message); }
-    case 'launch': case 'surface': case 'press': case 'rightClick': case 'scroll':
+    case 'window': case 'launch': case 'surface': case 'press': case 'rightClick': case 'scroll':
       try { return navigation(r); } catch (err) { throw new ProtocolError((err as Error).message); }
     case 'status':
     case 'windows':
@@ -122,6 +122,7 @@ export function describeRequest(r: EngineRequest): string {
     case 'visual': return ({photo:'Screenshot',clip:'Screen recording',point:r.text?'Visual click and type':'Visual click',part:'Video transfer'})[r.action];
     case 'shell': return r.action==='line' ? commandSummary('Interactive',r.line??'') : 'Interactive terminal · ' + r.action;
     case 'launch': return 'Open ' + r.app;
+    case 'window': return 'Window · ' + r.action + ' ' + r.windowId;
     case 'surface': return 'Open ' + r.surface;
     case 'press': return 'Sent a key to window ' + r.windowId;
     case 'rightClick': return 'Opened context menu for ' + r.ref;

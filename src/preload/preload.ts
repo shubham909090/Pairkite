@@ -84,6 +84,14 @@ const api = {
     apply: () => invoke('updates:apply') as Promise<UpdateStatus>,
     onChanged: (cb: (s: UpdateStatus) => void) => on('updates:changed', cb),
   },
+  history: {
+    list:()=>invoke('history:list') as Promise<import('../main/history').Summary[]>,
+    read:(id:string,offset=0)=>invoke('history:read',id,offset) as Promise<import('../main/history').HistoryPage>,
+    allow:(id:string,on:boolean)=>invoke('history:allow',id,on) as Promise<import('../main/history').HistoryPage>,
+    open:(id:string,name:string)=>invoke('history:open',id,name) as Promise<string>,
+    clear:(id:string)=>invoke('history:clear',id),
+    onWarning:(fn:()=>void)=>on('history:warning',fn),
+  },
   visual: {
     arm:()=>invoke('visual:arm') as Promise<import('../shared/screens').ScreenLayout>,
     started:()=>invoke('visual:started'),

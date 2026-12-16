@@ -118,7 +118,7 @@ function parseRequest(raw: unknown): EngineRequest {
     if (keys !== expected) refuse("INVALID_REQUEST", `Op "${String(r.op)}" takes exactly: ${expected}.`);
   };
   switch (r.op) {
-    case "launch": case "surface": case "press": case "rightClick": case "scroll": {
+    case "window": case "launch": case "surface": case "press": case "rightClick": case "scroll": {
       let action: Navigation;
       try { action = navigation(r); } catch (err) { refuse("INVALID_REQUEST", (err as Error).message); }
       shape(Object.keys(action).sort().join(","));
@@ -764,6 +764,31 @@ export function createEngine(options: EngineOptions): Engine {
           panels.set(id, { surface: req.surface, app, pid });
           return { ...result, windowId: id, next: "Snapshot this windowId directly. The panel may not appear in the ordinary window list." };
         });
+      case "window": {
+        const { windowId, action } = req;
+        if (!WINDOW_ID_RE.test(windowId)) refuse("INVALID_WINDOW_ID", "Use an id from windows.");
+        return schedule(windowId, true, async home => {
+          const listed = await listWindows(home);
+          if ("ok" in listed) return listed;
+          const win = listed.visible.find(w => w.windowId === windowId);
+          if (!win || panels.has(windowId)) refuse("WINDOW_NOT_AVAILABLE", "Choose an application window from windows.");
+          const previous = currentSnapshot.get(windowId);
+          if (previous) snapshotRefs.delete(previous);
+          currentSnapshot.delete(windowId);
+          const command = action === "focus" ? "focus-window" : action;
+          const result = actionResult(await desktop([command, "--window-id=" + windowId, "--headed"], DESKTOP_DEADLINE_MS.action, undefined, home), { windowId, action });
+          if (!result.ok) return result;
+          for (const delay of [0, 100, 220]) {
+            if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+            const after = await listWindows(home);
+            if ("ok" in after) return after;
+            const state = after.visible.find(w => w.windowId === windowId && w.pid === win.pid);
+            if (state && (action === "focus" ? state.focused === true : state.minimized === (action === "minimize")))
+              return { ok:true, action, windowId, window:state, next:"Take a fresh snapshot before using controls." };
+          }
+          return { ok:false, error:{code:"STATE_UNCONFIRMED", message:"Window state could not be confirmed. List windows before trying again."} };
+        });
+      }
       case "press":
         if (!WINDOW_ID_RE.test(req.windowId)) refuse("INVALID_WINDOW_ID", "Use an id from windows.");
         return schedule(req.windowId, true, async home => {

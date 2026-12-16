@@ -1,5 +1,6 @@
 // App names are labels, never a path, URL, command or argument list.
 export type Navigation =
+  | { op: 'window'; windowId: string; action: 'focus' | 'restore' | 'minimize' }
   | { op: 'launch'; app: string }
   | { op: 'surface'; surface: string }
   | { op: 'rightClick'; ref: string }
@@ -16,6 +17,11 @@ export function navigation(r: Record<string, unknown>): Navigation {
     return value;
   }
   switch (r.op) {
+    case 'window': {
+      const action = field('action');
+      if (action !== 'focus' && action !== 'restore' && action !== 'minimize') throw Error('Choose focus, restore or minimize.');
+      return {op:'window', windowId:field('windowId'), action};
+    }
     case 'launch': {
       const app = field('app').trim();
       if (!/^[\p{L}\p{N}][\p{L}\p{N} ._+&()'-]{0,95}$/u.test(app) || /\.\.|\.(exe|com|lnk|bat|cmd|ps1|app)$|^(pairkite|windowharbor)$/i.test(app))

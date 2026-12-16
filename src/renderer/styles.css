@@ -628,3 +628,22 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 .session.holding .grants { opacity:.78; }
 .relay-settings { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:13px; }
 .relay-settings button { flex:none; }
+
+/* The local archive stays out of the pairing flow. */
+#history-open { position: absolute; right: 18px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; }
+#history-open:hover { background: var(--well); }
+#history-page { width: min(100%, 500px); }
+#history-page .lead { margin-inline: auto; }
+.history-empty { padding: 42px 0; color: var(--muted); }
+.history-group { margin: 16px auto; text-align: left; padding: 14px 18px; background: var(--surface); border-radius: 16px; box-shadow: var(--shadow-card); }
+.history-group h2 { margin: 2px 0 6px; font-size: 15px; overflow-wrap: anywhere; }
+.history-group p { margin: 6px 0; }
+.history-row { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; gap: 12px; padding: 11px 0; font-size: 13px; font-weight: 480; border-radius: 0; }
+.history-row + .history-row { border-top: 1px solid var(--line); }
+.history-row span:first-child { overflow-wrap: anywhere; }
+.history-row .muted { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+button.history-row:hover, button.history-row:hover .muted { color: var(--cobalt); }
+.history-actions { margin: 16px 0 9px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.history-actions > :first-child { margin-right: auto; }
+.history-actions .remove, #history-error { color: var(--danger); }
+.retention { color: var(--muted); font-size: 12px; margin: 4px 0 0; }

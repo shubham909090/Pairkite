@@ -476,6 +476,13 @@ async function pairedDesktop(host, helper) {
       assert.equal(editorView.windowId, editor.windowId);
       assert.ok(editorView.controls.some(c => c.ref), 'Notepad returned no usable controls');
       pass('launched a new Notepad from MCP and read its controls after the launch call returned');
+      for (const action of ['minimize', 'restore', 'focus']) {
+        const result = await call('remote_window', { action, windowId: editor.windowId });
+        assert.equal(result.window.pid,editor.pid);
+        if (action === 'focus') assert.equal(result.window.focused,true);
+        else assert.equal(result.window.minimized,action==='minimize');
+      }
+      pass('minimized, restored and focused only the new Notepad window');
       if (process.env.PAIRKITE_QA_START === '1') {
         // This changes focus. Only exercise the real Start menu on the disposable Windows desktop.
         const panel = await call('remote_surface', { surface: 'start-menu' });
@@ -748,6 +755,22 @@ async function reconnect(host, helper, network) {
     await inst.page.locator('.saved-forget[data-confirm]').first().click();
     await eventually('forget device', async () => assert.equal((await devices(inst)).length, 0));
   }
+  await cliFails(helper,/Share with agent/i,'history');
+  await helper.page.click('#history-open');
+  const rows = helper.page.locator('#history-list button.history-row');
+  await rows.nth(1).waitFor();
+  const count = await rows.count();
+  await rows.first().click();
+  await helper.page.getByRole('button',{ name:'Share with agent',exact:true }).click();
+  const past = await eventually('history grant', () => cli(helper,'history'));
+  assert.ok(past.session.ended);
+  assert.ok(past.entries.length);
+  await helper.page.getByRole('button',{ name:'Clear history',exact:true }).click();
+  await helper.page.getByRole('button',{ name:'Delete',exact:true }).click();
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), count-1);
+  await cliFails(helper,/Share with agent/i,'history');
+  pass('retrieved an approved session after disconnect and removed just that session');
   pass('saved permissions survive restart and retry, require fresh approval and can be forgotten');
 }
 
@@ -783,7 +806,7 @@ async function rehearse() {
     const [init, list, sess, status] = await mcp(helper, mcpCalls);
     assert.equal(init.serverInfo.name, 'pairkite');
     assert.deepEqual(list.tools.map((t) => t.name).sort(), [
-      'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_windows',
+      'local_history', 'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_window', 'remote_windows',
     ]);
     assert.equal(toolJson(sess).connected, false);
     assert.equal(status.isError, true);
