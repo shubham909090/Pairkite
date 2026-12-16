@@ -1,3 +1,6 @@
+import { Interactive } from './interactive';
+import { Visual } from './visual';
+import { receiveCapture } from './receive';
 import { launchInstalled } from './launch';
 // Electron main process. Two ways to start:
 //   Pairkite                      the window (get help / give help)
@@ -137,6 +140,7 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
   }
   call(request).then(
     (result) => {
+      if(request.kind==='engine' && request.request.op==='visual' && result && typeof result==='object') Reflect.deleteProperty(result,'jpeg');
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`, () => app.exit(0));
     },
     (error: unknown) => {
@@ -184,7 +188,22 @@ function runDesktopApp(): void {
   // Remembered device behind the pending reconnect invite, then behind the active session.
   let hostInviteDevice: string | undefined;
   let hostSessionDevice: string | undefined;
-  const hostSession = new HostSession({
+  const terminal = new Interactive();
+  let running='';
+  const visual:Visual = new Visual({
+    allowed:()=>hostSession.isActive && !hostSession.isPaused && hostSession.currentGrants.view,
+    contents:()=>mainWindow?.webContents,
+    changed:()=>updateBanner(),
+    windows:async()=>{
+      const result=await hostSession.handle({op:'windows'});
+      if(!result.ok)throw Error(result.error);
+      return (result.result as any).windows;
+    }
+  });
+  const hostSession:HostSession = new HostSession({
+    extra:async req=>req.op==='shell'?terminal.run(req):visual.run(req),
+    resetExtra:()=>{running='';terminal.close();visual.stop();send('host:running','');},
+    running:summary=>{running=summary;send('host:running',summary);updateBanner();},
     createEngine: () => {
       const native = locateNativeBinary({
         platform: process.platform,
@@ -348,6 +367,17 @@ function runDesktopApp(): void {
       });
       if (!response.ok) throw new Error(response.error);
       return response.result;
+    }
+    if(local?.kind==='engine'&&local.request?.op==='visual'){
+      const request=parseEngineRequest(local.request);
+      if(request.op!=='visual'||request.action==='part')throw Error('Invalid capture request');
+      const response=await sendEngineRequest(request);
+      if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
+      return receiveCapture(request,response,app.getPath('downloads'),async step=>{
+        const result=await sendEngineRequest(step);
+        if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
+        return result;
+      });
     }
     return workspace.run(local, sendEngineRequest);
   }
@@ -513,6 +543,11 @@ function runDesktopApp(): void {
     return hostSession.currentGrants;
   });
   handle('host:end', () => endHostSession(false));
+  handle('visual:list',()=>visual.list());
+  handle('visual:arm',(token:string,click:boolean)=>visual.arm(token,click&&hostSession.currentGrants.interact));
+  handle('visual:started',()=>visual.started());
+  handle('visual:stop',()=>visual.stop(),true);
+  handle('visual:deliver',(id:string,data:unknown)=>visual.deliver(id,data));
   handle('host:request', (request: unknown) => hostSession.handle(request));
   handle('banner:end', () => endHostSession(true), true);
   handle(
@@ -728,6 +763,8 @@ function runDesktopApp(): void {
       banner.webContents.send('banner:state', {
         helperName: hostSession.helperName,
         grants: hostSession.currentGrants,
+        capture: visual.status,
+        running: !!running,
         collapsed: bannerMode === 'collapsed',
         reconnecting: hostSession.isPaused,
       });
@@ -799,6 +836,7 @@ function runDesktopApp(): void {
   app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     session.defaultSession.setPermissionCheckHandler(() => false);
+    visual.install(session.defaultSession);
     agentIpc = new AgentIpcServer(app.getPath('userData'), handleLocalAgent);
     try {
       await agentIpc.start();

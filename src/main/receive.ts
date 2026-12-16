@@ -1,0 +1,27 @@
+import {randomUUID} from 'node:crypto';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import type {EngineRequest} from '../shared/protocol';
+
+// Never honor a remote filename, extension or path. Only an explicit local
+// capture request may create a file. Never open returned content automatically.
+export async function receiveCapture(request:EngineRequest,result:unknown,downloadDir:string,send:(req:EngineRequest)=>Promise<unknown>){
+  if(request.op!=='visual'||!['photo','clip'].includes(request.action))return result;
+  const photo=request.action==='photo';
+  const first=result as Record<string,unknown>;
+  const parts=photo?1:Number(first?.parts);
+  if(!Number.isSafeInteger(parts)||parts<1||parts>22||typeof first?.frame!=='string'||!/^[a-f0-9]{32}$/.test(first.frame))
+    throw Error('Invalid capture reply.');
+  const buffers:Buffer[]=[];
+  for(let i=0;i<parts;i++){
+    const v=i===0?first:await send({op:'visual',action:'part',frame:first.frame,index:i}) as Record<string,unknown>;
+    if(typeof v?.data!=='string'||v.data.length>(photo?800000:262144)||!/^[A-Za-z0-9+/]+={0,2}$/.test(v.data))throw Error('Invalid capture data.');
+    buffers.push(Buffer.from(v.data,'base64'));
+  }
+  const bytes=Buffer.concat(buffers);
+  const signature=photo?'ffd8ff':'1a45dfa3';
+  if(!bytes.toString('hex',0,4).startsWith(signature)||bytes.length>4194304)throw Error('Unexpected capture format.');
+  const path=join(downloadDir,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
+  writeFileSync(path,bytes,{flag:'wx',mode:0o600});
+  return {ok:true,path,bytes:bytes.length,...(photo?{frame:first.frame,width:first.width,height:first.height,clickable:first.clickable===true,jpeg:bytes.toString('base64')}:{})};
+}

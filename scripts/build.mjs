@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {writeFileSync} from 'node:fs';
 // Bundles main, preload and renderer with esbuild and copies static files into dist/.
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 
 const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
@@ -26,6 +26,26 @@ if (process.platform === 'win32' && production) {
     ['/nologo','/target:library','/optimize+','/out:'+join('dist','Pairkite.Job.dll'),join('dist','Pairkite.Job.cs')], {stdio:'inherit'});
   rmSync('dist/Pairkite.Job.cs');
   jobHash = createHash('sha256').update(readFileSync('dist/Pairkite.Job.dll')).digest('hex');
+}
+
+// Only the current target's N-API modules and worker code. No npm install on end user devices.
+const nativeTarget=process.platform+'-'+process.arch;
+const ptyDir='dist/pty/prebuilds/'+nativeTarget;
+if (['win32','darwin'].includes(process.platform)) {
+  mkdirSync(ptyDir,{recursive:true});
+  cpSync('node_modules/node-pty/lib','dist/pty/lib',{recursive:true,filter:file=>!file.endsWith('.map')&&!file.includes('.test.')});
+  cpSync('node_modules/node-pty/LICENSE','dist/pty/LICENSE');
+  for(const name of process.platform==='darwin'?['pty.node','spawn-helper']:['conpty.node','conpty_console_list.node']){
+    cpSync('node_modules/node-pty/prebuilds/'+nativeTarget+'/'+name,ptyDir+'/'+name);
+  }
+  if(process.platform==='darwin') chmodSync(ptyDir+'/spawn-helper',0o755);
+}
+
+if (process.platform==='darwin') {
+  execFileSync('xcrun',['swiftc','-O','native/Point.swift','-o','dist/PairkitePoint'],{stdio:'inherit'});
+} else if(process.platform==='win32') {
+  execFileSync(join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
+    ['/nologo','/target:winexe','/platform:x64','/out:dist/PairkitePoint.exe','native/Point.cs'],{stdio:'inherit'});
 }
 
 const common = { bundle: true, sourcemap: !production, minify: production, logLevel: 'info', target: 'es2023' };

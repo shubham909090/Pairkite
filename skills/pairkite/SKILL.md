@@ -21,6 +21,8 @@ If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands fo
 | `remote_click` | `click <ref>` | Interact |
 | `remote_set_value` | `set-value <ref> <text>` | Interact |
 | `remote_launch` | `launch "Gaurav POS Hub"` | Interact |
+| `remote_visual` | `photo`, `clip 5`, `point <frame> <x> <y>` | Owner shares one window. Point also needs Use your apps and explicit visual clicks. |
+| `remote_shell` | `shell open`, `shell line <id> <text>`, `shell read <id>`, `shell interrupt <id>`, `shell close <id>` | Run commands for this session |
 | `remote_surface` | `surface start-menu` | Interact |
 | `remote_press` | `press <windowId> ctrl+f` | Interact |
 | `remote_scroll` | `scroll <ref> down 3` | Interact |

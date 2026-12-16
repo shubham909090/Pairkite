@@ -81,6 +81,16 @@ const api = {
     apply: () => invoke('updates:apply') as Promise<UpdateStatus>,
     onChanged: (cb: (s: UpdateStatus) => void) => on('updates:changed', cb),
   },
+  visual: {
+    list:()=>invoke('visual:list') as Promise<{token:string;label:string}[]>,
+    arm:(token:string,point:boolean)=>invoke('visual:arm',token,point),
+    started:()=>invoke('visual:started'),
+    stop:()=>invoke('visual:stop'),
+    deliver:(id:string,data:unknown)=>invoke('visual:deliver',id,data),
+    onTake:(fn:(r:any)=>void)=>on('visual:take',fn),
+    onEnded:(fn:()=>void)=>on('visual:ended',fn),
+    onRunning:(fn:(text:string)=>void)=>on('host:running',fn),
+  },
   banner: {
     end: () => invoke('banner:end'),
     focus: () => invoke('banner:focus'),

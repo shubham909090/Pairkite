@@ -119,6 +119,8 @@ export class CommandPrompt {
     window.setAlwaysOnTop(true, 'floating');
     return new Promise<boolean>((resolve) => {
       this.current = { id: randomUUID(), helperName, command, window, resolve };
+      const expires=setTimeout(()=>this.finish(false,window),120_000);
+      window.once('closed',()=>clearTimeout(expires));
       window.once('ready-to-show', () => {
         if (window.isDestroyed()) return;
         window.show();

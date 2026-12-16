@@ -56,6 +56,9 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 }
 
 /* "Live" with the dot and its slow halo. */
+button.live { background:transparent; border:0; padding:0; cursor:pointer; }
+button.live:disabled { opacity:1; cursor:default; }
+button.live:enabled { text-decoration:underline; }
 .live {
   flex: none; display: inline-flex; align-items: center; gap: 6px;
   font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--live-ink);

@@ -104,7 +104,13 @@ app.whenReady().then(async () => {
     } catch {
       return;
     }
-    if (req.type === 'state') {
+    if(req.type==='focusDecoy'){
+      decoy.show();
+      decoy.focus();
+      send({type:'focused'});
+    }else if(req.type==='pointCount'){
+      send({type:'pointCount',value:await decoy.webContents.executeJavaScript("document.body.dataset.count || '0'")});
+    }else if (req.type === 'state') {
       try {
         send({ type: 'state', id: req.id, state: await state() });
       } catch (err) {

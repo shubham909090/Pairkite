@@ -3,6 +3,7 @@
 import { Peer } from 'peerjs';
 import type { HarborApi } from '../preload/preload';
 import { type Grants, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, isInviteCode, parseGrants } from '../shared/protocol';
+import { initVisual } from './visual';
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { homeAgentLine } from './homeAgent';
 import { Attempt, JOIN_REFUSED_TEXT, type WaitStage, joinControl, waitTimeoutText } from './joinFlow';
@@ -1199,6 +1200,7 @@ async function init(): Promise<void> {
 
   $('app-version').textContent = `Version ${config.version}`;
   initUpdates();
+  initVisual(api);
   // Helping another computer never requires this Mac's Accessibility grant.
   $('ax-toggle').hidden = config.platform !== 'darwin';
   $('ax-toggle').onclick = () => {

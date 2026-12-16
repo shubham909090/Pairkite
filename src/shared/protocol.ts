@@ -1,3 +1,4 @@
+import { extraRequest, type VisualRequest, type ShellRequest } from './extra';
 import { navigation, type Navigation } from './navigation';
 // Wire protocol shared by the host, the helper, the local agent IPC and the tests.
 // Pure TypeScript: no Electron or Node imports, so the renderer can use it too.
@@ -12,7 +13,7 @@ export type Grants = Record<Grant, boolean> & { terminalSession?: true };
 
 export const NO_GRANTS: Grants = { view: false, interact: false, terminal: false };
 
-export type EngineRequest = Navigation
+export type EngineRequest = Navigation | ShellRequest | VisualRequest
   | { op: 'status' }
   | { op: 'windows' }
   | { op: 'snapshot'; windowId: string }
@@ -26,7 +27,7 @@ export type AgentResponse = { ok: true; result: unknown } | { ok: false; error: 
 
 /** Which host grant each engine operation needs. */
 export const GRANT_FOR_OP: Record<Op, Grant> = {
-  status: 'view',
+  visual: 'view', shell: 'terminal', status: 'view',
   windows: 'view',
   snapshot: 'view',
   click: 'interact',
@@ -58,6 +59,8 @@ export function parseEngineRequest(input: unknown): EngineRequest {
   }
   const r = input as Record<string, unknown>;
   switch (r.op) {
+    case 'visual': case 'shell':
+      try { return extraRequest(r); } catch (e) { throw new ProtocolError((e as Error).message); }
     case 'launch': case 'surface': case 'press': case 'rightClick': case 'scroll':
       try { return navigation(r); } catch (err) { throw new ProtocolError((err as Error).message); }
     case 'status':
@@ -110,6 +113,8 @@ export function cleanName(input: unknown, fallback: string): string {
 
 export function describeRequest(r: EngineRequest): string {
   switch (r.op) {
+    case 'visual': return ({photo:'Window screenshot',clip:'Window recording',point:'Visual click',part:'Video transfer'})[r.action];
+    case 'shell': return r.action==='line' ? 'Interactive input (' + r.line?.length + ' characters)' : 'Interactive terminal · ' + r.action;
     case 'launch': return 'Open ' + r.app;
     case 'surface': return 'Open ' + r.surface;
     case 'press': return 'Sent a key to window ' + r.windowId;

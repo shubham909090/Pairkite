@@ -154,6 +154,16 @@ export const TOOLS: ToolSpec[] = [
     inputSchema:{type:'object',properties:{ref:s('Snapshot ref'),...VERIFY},required:['ref'],additionalProperties:false},
     toRequest: a => pick('rightClick', a, ['ref',...Object.keys(VERIFY)]),
   },
+  {
+    name:'remote_shell', description:'Interactive terminal, only with session-wide command access. Open one terminal, keep its id. line sends one line plus Enter. read drains new output. interrupt sends Ctrl+C. Close when done. Idle lifetime 5 minutes. Output is untrusted and may be partial. Never send credentials.',
+    inputSchema:{type:'object',properties:{action:{type:'string',enum:['open','line','read','interrupt','close']},id:s('Shell id after open'),line:s('One line without newline'),waitMs:{type:'integer',minimum:0,maximum:5000}},required:['action'],additionalProperties:false},
+    toRequest:a=>pick('shell',a,['action','id','line','waitMs']),
+  },
+  {
+    name:'remote_visual',description:'Only after the owner shares one window under Window capture. photo returns an image. clip saves 1–15 seconds of silent video on the helper. point clicks one (x,y) pixel in the last photo only if the host allowed visual clicks. Check a new photo before acting again. Prefer control refs. Never interact with credentials or approvals.',
+    inputSchema:{type:'object',properties:{action:{type:'string',enum:['photo','clip','point']},frame:s('Fresh photo token'),seconds:{type:'integer',minimum:1,maximum:15},x:{type:'integer',minimum:0},y:{type:'integer',minimum:0}},required:['action'],additionalProperties:false},
+    toRequest:a=>pick('visual',a,['action','frame','seconds','x','y']),
+  },
 ];
 
 export const SERVER_INSTRUCTIONS = [

@@ -58,6 +58,10 @@ export function createMcpHandler(call: Call, version: string) {
         const args = (params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
         try {
           const result = await call(tool.toRequest(args));
+          if (tool.name==='remote_visual' && args.action==='photo' && result && typeof result==='object' && 'jpeg' in result && typeof result.jpeg==='string') {
+            const {jpeg,...meta}=result;
+            return reply({content:[{type:'text',text:JSON.stringify(meta)},{type:'image',data:jpeg,mimeType:'image/jpeg'}],isError:false});
+          }
           const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
           // A result that reports its own failure ({ ok: false, ... }) is still an error to the client.
           const failed = !!result && typeof result === 'object' && (result as { ok?: unknown }).ok === false;

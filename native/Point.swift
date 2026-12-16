@@ -1,0 +1,32 @@
+import Cocoa
+import ApplicationServices
+
+// Read only public window metadata. The requested point must belong to the
+// foremost, originally selected application, including when screens overlap.
+func click() -> Bool {
+    let args = CommandLine.arguments.dropFirst().compactMap { Int($0) }
+    guard args.count == 6, args.allSatisfy({ $0 >= 0 }), args[2] > args[4], args[3] > args[5],
+          AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+          Int(app.processIdentifier) == args[1],
+          let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else {return false}
+    var windows: [(Int,CGRect,Int)] = []
+    for entry in entries {
+        guard let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds),
+              let id = entry[kCGWindowNumber as String] as? Int,
+              let pid = entry[kCGWindowOwnerPID as String] as? Int else {continue}
+        windows.append((id,rect,pid))
+    }
+    guard let win = windows.first(where: {$0.0 == args[0] && $0.2 == args[1]}),
+          abs(win.1.width * CGFloat(args[3]) / CGFloat(args[2]) - win.1.height) < 3 else {return false}
+    let point = CGPoint(x: win.1.minX + (CGFloat(args[4])+0.5)*win.1.width/CGFloat(args[2]),
+                        y: win.1.minY + (CGFloat(args[5])+0.5)*win.1.height/CGFloat(args[3]))
+    guard windows.first(where: {$0.1.contains(point)})?.0 == args[0],
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+          let down = CGEvent(mouseEventSource:nil, mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
+          let up = CGEvent(mouseEventSource:nil, mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else {return false}
+    down.post(tap:.cghidEventTap)
+    up.post(tap:.cghidEventTap)
+    return true
+}
+exit(click() ? 0 : 1)

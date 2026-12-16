@@ -405,6 +405,41 @@ async function pairedDesktop(host, helper) {
     other.assertClickedOnce();
     pass('two apps, one multi-window read, concurrent MCP/CLI actions and fresh verification without focus');
     await setWorkspacesMinimized(false);
+    if(process.platform==='win32' && process.env.PAIRKITE_QA_START==='1'){
+      // The fixture above only runs on a fresh hosted VM. Only the generated
+      // decoy window is ever shared. Never print or upload capture data.
+      await cliFails(helper,/Window capture/i,'photo');
+      await host.page.click('#pick-window');
+      const option=host.page.locator('#pick-source option').filter({hasText:ready.decoyTitle});
+      await option.waitFor({state:'attached',timeout:8000});
+      await host.page.selectOption('#pick-source',await option.getAttribute('value'));
+      await host.page.check('#pick-point');
+      await host.page.click('#pick-start');
+      await eventually('window shared',async()=>{
+        const status=await host.page.textContent('#pick-status');
+        assert.ok(status.startsWith('Sharing'),status.slice(0,60));
+      });
+      fixture.stdin.write('{"type":"focusDecoy"}\\n');
+      await receive('focused');
+      const photo=await call('remote_visual',{action:'photo'});
+      const verifyFile=(path,magic)=>{
+        assert.ok(/Pairkite-[a-f0-9-]+\.(jpg|webm)$/.test(path));
+        try{assert.equal(readFileSync(path).toString('hex',0,magic.length/2),magic);}
+        finally{rmSync(path,{force:true});}
+      };
+      verifyFile(photo.path,'ffd8ff');
+      assert.ok(photo.width>50 && photo.height>50);
+      const targetPoint={action:'point',frame:photo.frame,x:Math.floor(photo.width/2),y:Math.floor(photo.height/2)};
+      await call('remote_visual',targetPoint);
+      fixture.stdin.write('{"type":"pointCount"}\\n');
+      assert.equal((await receive('pointCount')).value,'1');
+      await cliFails(helper,/fresh photo/i,'point',photo.frame,String(targetPoint.x),String(targetPoint.y));
+      const clip=await call('remote_visual',{action:'clip',seconds:2});
+      verifyFile(clip.path,'1a45dfa3');
+      await host.page.click('#pick-stop');
+      await cliFails(helper,/Window capture/i,'photo');
+      pass('verified scoped image, one visible click, stale refusal, WebM retrieval and stop');
+    }
     if (process.platform === 'win32') {
       // Only on the disposable hosted desktop checked above. Launch outside
       // the terminal job, then require a new, still-live Notepad window.
@@ -622,7 +657,7 @@ async function replaceDeadChannel(host, helper) {
 }
 
 async function reconnect(host, helper, network) {
-  const devices = inst => inst.page.evaluate(() => window.harbor.devices.list());
+  const devices = inst => inst.page.evaluate(async () => (await window.harbor.devices.home()).devices);
   for (const inst of [host, helper]) {
     const items = await devices(inst);
     assert.equal(items.length, 1, inst.role + ' did not save device');
@@ -727,7 +762,7 @@ async function rehearse() {
     const [init, list, sess, status] = await mcp(helper, mcpCalls);
     assert.equal(init.serverInfo.name, 'pairkite');
     assert.deepEqual(list.tools.map((t) => t.name).sort(), [
-      'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_windows',
+      'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_windows',
     ]);
     assert.equal(toolJson(sess).connected, false);
     assert.equal(status.isError, true);
@@ -840,7 +875,7 @@ async function rehearse() {
   assert.equal(session.connected, true);
   assert.equal(session.helping, 'Studio Mac');
   if (process.env.TD_QA_STOP) {
-    for (const inst of [host, helper]) assert.deepEqual(await inst.page.evaluate(() => window.harbor.devices.list()), []);
+    for (const inst of [host, helper]) assert.deepEqual(await inst.page.evaluate(async () => (await window.harbor.devices.home()).devices), []);
     pass('helper opted out, neither computer saved a pairing');
   }
   assert.deepEqual(session.grants, { view: true, interact: false, terminal: false });
@@ -891,6 +926,20 @@ async function rehearse() {
   await eventually('session commands reach helper', async () =>
     assert.equal((await cli(helper, 'session')).grants.terminalSession, true));
   await runSessionCommands(host, helper);
+  if(!outage && !process.env.TD_QA_STOP){
+    const term=await cli(helper,'shell','open');
+    const set=process.platform==='win32'?'$pairkiteTest = 17 * 31':'pairkiteTest=$((17 * 31))';
+    await cli(helper,'shell','line',term.id,set);
+    const line=await cli(helper,'shell','line',term.id,'echo $pairkiteTest');
+    let out=line.output;
+    await eventually('interactive shell state',async()=>{
+      if(!out.includes('527'))out+=(await cli(helper,'shell','read',term.id)).output;
+      assert.ok(out.includes('527'));
+    });
+    await cli(helper,'shell','close',term.id);
+    await cliFails(helper,/expired|closed/i,'shell','read',term.id);
+    pass('interactive terminal kept state between independent requests and closed');
+  }
   if (outage) await exerciseOutage(host, helper);
   await shot(host.page, '03-session-commands');
   if (SHOTS) {

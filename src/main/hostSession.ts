@@ -31,6 +31,9 @@ export interface Activity {
 
 export interface HostSessionDeps {
   createEngine(): Engine;
+  extra?(request: Extract<EngineRequest,{op:'shell'|'visual'}>): Promise<unknown>;
+  resetExtra?():void;
+  running?(activity:string):void;
   onActivity(activity: Activity): void;
 }
 
@@ -140,6 +143,7 @@ export class HostSession {
   /** Starts a new generation: cancels queued and running requests and closes the engine. */
   private invalidate(): void {
     this.generation += 1;
+    this.deps.resetExtra?.();
     const engine = this.engine;
     this.engine = undefined;
     const cancellation = this.cancellation;
@@ -163,8 +167,9 @@ export class HostSession {
     } catch (error) {
       return Promise.resolve({ ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' });
     }
-    if (request.op !== 'terminal') return this.process(request, generation, serial);
-    const run = this.terminalQueue.then(() => this.process(request, generation, serial));
+    if (request.op !== 'terminal' && request.op !== 'shell') return this.process(request, generation, serial);
+    const queued = Date.now();
+    const run = this.terminalQueue.then(() => Date.now()-queued>90_000 ? {ok:false as const,error:'The command expired in the queue. Nothing was sent.'}:this.process(request, generation, serial));
     this.terminalQueue = run.catch(() => undefined);
     return run;
   }
@@ -182,10 +187,18 @@ export class HostSession {
     if (generation !== this.generation) return refuse('The session changed before this could run. Nothing was done.');
     if (!this.grants[grant]) return refuse(`The person you are helping has not allowed "${grant}".`);
 
+    if (request.op==='shell' && !this.grants.terminalSession) return refuse('An interactive terminal needs Run commands for this session.');
+    if (request.op==='visual' && request.action==='point' && !this.grants.interact) return refuse('Visual clicks require Use your apps.');
+    const terminal=request.op==='terminal'||request.op==='shell';
     const cancelled = this.cancellation.promise;
     try {
-      const engine = (this.engine ??= this.deps.createEngine());
-      const outcome = await Promise.race([engine.run(request), cancelled]);
+      if (terminal) this.deps.running?.(summary);
+      let task:Promise<unknown>;
+      if (request.op==='shell'||request.op==='visual') {
+        if (!this.deps.extra) return refuse('Update the host to use this tool.');
+        task=this.deps.extra(request);
+      } else task=(this.engine ??= this.deps.createEngine()).run(request);
+      const outcome = await Promise.race([task, cancelled]);
       if (outcome === 'cancelled' || stale() || !this.grants[grant]) {
         return refuse(
           this.paused
@@ -207,6 +220,8 @@ export class HostSession {
       const message = (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR_TEXT);
       this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: message });
       return { ok: false, error: message };
+    } finally {
+      if (terminal && !stale()) this.deps.running?.('');
     }
   }
 }

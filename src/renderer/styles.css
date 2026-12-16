@@ -536,6 +536,12 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 /* ---- saved devices: a compact list above the two roles. Rows scroll inside a soft-edged
    box once there are more than about three, so home stays one centered block. */
 .saved { width: var(--col); max-width: 100%; margin: -8px 0 18px; text-align: left; }
+#run-now { width:var(--col); max-height:56px; overflow:auto; overflow-wrap:anywhere; color:var(--text); }
+.capture { width:var(--col); margin:12px auto 0; text-align:center; font-size:13px; }
+.capture p { margin:6px 0; overflow-wrap:anywhere; color:var(--muted); }
+.capture select { max-width:100%; width:100%; font:inherit; padding:7px; color:inherit; background:var(--well); border:1px solid var(--line); border-radius:8px; }
+#pick-options > div { display:flex; justify-content:center; gap:10px; margin-top:12px; }
+#pick-stop { color:var(--danger); }
 .saved .eyebrow { text-align: center; }
 #saved-unlock { display: block; margin: 0 auto; padding: 6px 10px; }
 #ax-toggle { display: block; margin: 6px auto 0; font-size: 12.5px; }

@@ -307,7 +307,7 @@ test('a session change mid-call discards results and stops further steps', async
 
 test('MCP tools send old requests unchanged and new options when given', () => {
   const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
-  assert.equal(TOOLS.length, 12);
+  assert.equal(TOOLS.length, 14);
   assert.deepEqual(parseCliArgs(['launch','Gaurav','POS','Hub']),tool('remote_launch').toRequest({app:'Gaurav POS Hub'}));
   assert.deepEqual(parseCliArgs(['scroll','ref','down','2']),tool('remote_scroll').toRequest({ref:'ref',direction:'down',amount:2}));
   assert.deepEqual(parseCliArgs(['press','w1','ctrl+f']),tool('remote_press').toRequest({windowId:'w1',key:'ctrl+f'}));
