@@ -1,9 +1,10 @@
 // Host-side gatekeeper. Every request from the remote helper passes through here:
 // it must parse, the session must be live, and the host must have granted the
-// matching permission. Only shell commands queue here. The engine orders desktop
+// matching permission. Input and command queues are independent. The engine orders desktop
 // operations per window. Ending a session or withdrawing a permission cancels
 // older work before it can reach a later session.
 
+import { isTabNavigation } from '../shared/navigation';
 import {
   type AgentResponse,
   type EngineRequest,
@@ -18,7 +19,7 @@ import {
 } from '../shared/protocol';
 
 export interface Engine {
-  run(request: unknown): Promise<unknown>;
+  run(request: unknown, navigationKeys?:readonly string[]): Promise<unknown>;
   close(): void;
 }
 
@@ -194,8 +195,8 @@ export class HostSession {
     return run;
   }
 
-  private async process(request: EngineRequest, generation: number, serial: number): Promise<AgentResponse> {
-    const summary = describeRequest(request);
+  private async process(request: EngineRequest, generation: number, serial: number, keys?:readonly string[]): Promise<AgentResponse> {
+    const summary = keys ? 'Navigate · '+keys.join(' → ') : describeRequest(request);
     const refuse = (error: string): AgentResponse => {
       this.deps.onActivity({ at: Date.now(), summary, outcome: 'refused', detail: error });
       return { ok: false, error };
@@ -212,14 +213,52 @@ export class HostSession {
       // Own the input queue once. Each step still goes through consent, cancellation and activity.
       const results: unknown[] = [];
       const started = performance.now();
-      for (const step of request.steps) {
-        const reply = await this.process(step, generation, serial);
+      for (let index=0;index<request.steps.length;index++) {
+        const step=request.steps[index];
+        if (request.waitFor && step.op==='snapshot') {
+          // Stop at the observation. No action depends on untrusted screen text.
+          // At most three reads, no extra network turns or repeated inputs.
+          const deadline = performance.now()+1500;
+          const cancelled = this.cancellation.promise;
+          for (const delay of [0,90,240]) {
+            if (delay) {
+              await Promise.race([new Promise(r=>setTimeout(r,delay)),cancelled]);
+              if (stale()) return refuse('Session changed while waiting. Check state before continuing.');
+              if (performance.now()>=deadline) break;
+            }
+            const read=await this.process({...step,query:request.waitFor},generation,serial);
+            if (stale()) return refuse('Session changed. Prior actions may have completed. Do not replay.');
+            if (!read.ok) return {ok:false,error:'Final read failed after '+results.length+' actions. Never replay automatically. '+read.error};
+            const observed=read.result as {controls?:unknown[]};
+            const found=Array.isArray(observed?.controls) && observed.controls.length>0;
+            if (found || delay===240 || performance.now()>=deadline) {
+              results.push(observed);
+              return {ok:true,result:{ok:true,results,observed:found,hostMs:Math.round(performance.now()-started),
+                next:found?'Text observed. Use the new refs.':'Text not observed. Check the current window before another action.'}};
+            }
+          }
+          return {ok:true,result:{ok:true,results,observed:false,hostMs:Math.round(performance.now()-started),
+            next:'Read budget expired. Take a new snapshot. Do not replay.'}};
+        }
+        const group:string[]=[];
+        if (step.op==='press' && isTabNavigation(step.key)) {
+          for (const next of request.steps.slice(index)) {
+            if (next.op!=='press' || next.windowId!==step.windowId || !isTabNavigation(next.key)) break;
+            group.push(next.key);
+          }
+        }
+        const reply = await this.process(step,generation,serial,group.length>1?group:undefined);
         if (stale()) return refuse('The session changed. Check state before continuing. Do not replay the sequence.');
         if (!reply.ok) return {ok:false, error:'Step ' + (results.length+1) + ' failed after ' + results.length +
           ' completed. Later steps skipped. Check state before retrying. ' + reply.error};
-        if ((reply.result as {identityChanged?:boolean})?.identityChanged && results.length+1 < request.steps.length)
-          return {ok:false,error:'Window process changed at step '+(results.length+1)+'. Later actions skipped. List windows again.'};
-        results.push(reply.result);
+        const state=reply.result as {identityChanged?:boolean; delivery?:string};
+        if ((state?.identityChanged || state?.delivery==='unknown') && results.length+1 < request.steps.length)
+          return {ok:false,error:'Uncertain outcome at step '+(results.length+1)+'. Later actions skipped. List windows again.'};
+        const grouped=(reply.result as {navigationResults?:unknown[]})?.navigationResults;
+        if (group.length>1 && Array.isArray(grouped) && grouped.length===group.length) {
+          results.push(...grouped);
+          index+=group.length-1;
+        } else results.push(reply.result);
       }
       return {ok:true,result:{ok:true, results, hostMs:Math.round(performance.now()-started)}};
     }
@@ -234,7 +273,7 @@ export class HostSession {
       if (request.op==='shell'||request.op==='visual') {
         if (!this.deps.extra) return refuse('Update the host to use this tool.');
         task=this.deps.extra(request);
-      } else task=(this.engine ??= this.deps.createEngine()).run(request);
+      } else task=(this.engine ??= this.deps.createEngine()).run(request,keys);
       const outcome = await Promise.race([task, cancelled]);
       if (outcome === 'cancelled' || stale() || !this.grants[grant]) {
         return refuse(

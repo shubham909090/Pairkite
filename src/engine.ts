@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { navigation, type Navigation } from './shared/navigation';
+import { isTabNavigation, navigation, type Navigation } from './shared/navigation';
 // Host-side engine for attended remote support.
 //
 // Two capabilities, both local and bounded:
@@ -62,7 +62,7 @@ export interface EngineOptions {
 }
 
 export interface Engine {
-  run(request: unknown): Promise<unknown>;
+  run(request: unknown, navigationKeys?: readonly string[]): Promise<unknown>;
   close(): void;
 }
 
@@ -761,7 +761,7 @@ export function createEngine(options: EngineOptions): Engine {
     return out;
   }
 
-  async function handle(req: EngineRequest): Promise<Result> {
+  async function handle(req: EngineRequest, keys?: readonly string[]): Promise<Result> {
     switch (req.op) {
       case "launch":
         return schedule("", true, async () => {
@@ -797,6 +797,11 @@ export function createEngine(options: EngineOptions): Engine {
           const previous = currentSnapshot.get(windowId);
           if (previous) snapshotRefs.delete(previous);
           currentSnapshot.delete(windowId);
+          if ((action === "focus" && win.focused===true) ||
+              (action === "minimize" && win.minimized===true) ||
+              (action === "restore" && win.minimized===false)) {
+            return {ok:true,action,windowId,window:win,unchanged:true,next:"Take a fresh snapshot before using controls."};
+          }
           const command = action === "focus" ? "focus-window" : action;
           const result = actionResult(await desktop([command, "--window-id=" + windowId, "--headed"], DESKTOP_DEADLINE_MS.action, undefined, home), { windowId, action });
           // UWP reports its frame broker while minimized. Re-observe, never re-send.
@@ -837,6 +842,28 @@ export function createEngine(options: EngineOptions): Engine {
           // The OS shortcut backend targets an app instance, not an individual control.
           if (listed.visible.some(w => w.pid === win.pid && w.windowId !== req.windowId))
             refuse("AMBIGUOUS_WINDOW", "Multiple windows share this process. Use a specific control instead.");
+          // One native process can execute consecutive tab keys. Only the internal
+          // scheduler supplies keys. No helper JSON is passed through to native batch.
+          if (keys && keys.length>1 && keys.length<=12 && keys[0]===req.key &&
+              keys.every(isTabNavigation) && win.focused===true &&
+              /^(google chrome|chrome|msedge|microsoft edge|brave|chromium|firefox|safari)(\.exe)?$/i.test(String(win.app))) {
+            const commands=keys.map(combo=>({command:"press",args:{window_id:req.windowId,combo}}));
+            const envelope=await desktop(["batch",JSON.stringify(commands),"--stop-on-error","--timeout-ms=10000"],
+              DESKTOP_DEADLINE_MS.action,undefined,home);
+            if (envelope.ok!==true) return pickError(envelope);
+            const entries=(envelope.data as {results?:unknown[]})?.results;
+            if (!Array.isArray(entries) || entries.length!==keys.length)
+              refuse("NAVIGATION_UNCONFIRMED","Navigation may have run. Read the active tab before continuing.");
+            const navigationResults:Json[]=[];
+            for (const [index,raw] of entries.entries()) {
+              const entry=raw as Record<string,unknown>;
+              if (entry?.index!==index || entry.command!=="press" || entry.execution!=="completed" ||
+                  entry.ok!==true || (entry.data as {disposition?:{delivery?:string}})?.disposition?.delivery==="unknown")
+                refuse("NAVIGATION_UNCONFIRMED","Navigation key "+(index+1)+" was not confirmed. Inspect the tab before continuing.");
+              navigationResults.push({ok:true,windowId:req.windowId});
+            }
+            return {ok:true,navigationResults};
+          }
           const env = await desktop(["press", req.key, "--window-id=" + req.windowId], DESKTOP_DEADLINE_MS.action, undefined, home);
           return actionResult(env, {windowId:req.windowId});
         });
@@ -1051,10 +1078,10 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   return {
-    async run(request: unknown): Promise<unknown> {
+    async run(request: unknown, keys?:readonly string[]): Promise<unknown> {
       if (closed) return { ok: false, error: { code: "ENGINE_CLOSED", message: "The support session ended." } };
       try {
-        return await handle(parseRequest(request));
+        return await handle(parseRequest(request),keys);
       } catch (err) {
         if (err instanceof Refusal) return { ok: false, error: { code: closed ? "ENGINE_CLOSED" : err.code, message: err.message } };
         return { ok: false, error: { code: "ENGINE_ERROR", message: clip((err as Error)?.message, 500) ?? "Unexpected engine error." } };

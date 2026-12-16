@@ -7,6 +7,11 @@ export type Navigation =
   | { op: 'scroll'; ref: string; direction: string; amount: number }
   | { op: 'press'; windowId: string; key: string };
 
+// Only group navigation that doesn't type, submit, close a tab or open another window.
+export function isTabNavigation(key: string): boolean {
+  return /^(?:(?:ctrl|cmd)\+[1-9]|pageup|pagedown)$/.test(key);
+}
+
 export const surfaces = ['start-menu', 'taskbar', 'system-tray', 'system-tray-overflow', 'action-center', 'notification-center'];
 export const directions = ['up', 'down', 'left', 'right'];
 

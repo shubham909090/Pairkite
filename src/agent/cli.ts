@@ -14,7 +14,7 @@ export const CLI_USAGE = `Pairkite agent CLI
   --cli launch <installed app name>  open an app, then list windows
   --cli window <action> <windowId>  focus, minimize or restore one window
   --cli surface <name>              open start-menu, taskbar or notification-center
-  --cli batch '<JSON array>'        1–12 ordered UI steps, optional final snapshot
+  --cli batch '<JSON array>' [--wait-for TEXT]   UI steps and optional final snapshot
   --cli press <windowId> <combo>    send a shortcut to one app instance
   --cli scroll <ref> <direction> [amount]   up/down/left/right, 1–30
   --cli right-click <ref>           open a control's context menu
@@ -116,7 +116,8 @@ export function parseCliArgs(args: string[]): CliCommand {
       return {kind:'engine',request:{op:'surface',surface:rest[0]}};
     case 'batch':
       need(1);
-      return {kind:'engine', request:{op:'batch',steps:JSON.parse(rest[0])}};
+      if (rest.length!==1 && (rest.length!==3 || rest[1]!=='--wait-for')) throw Error('Use batch JSON [--wait-for TEXT].');
+      return {kind:'engine', request:{op:'batch',steps:JSON.parse(rest[0]),waitFor:rest[2]}};
     case 'press':
       need(2);
       return {kind:'engine',request:{op:'press',windowId:rest[0],key:rest[1]}};

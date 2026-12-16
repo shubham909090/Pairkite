@@ -229,3 +229,26 @@ test('owner takeover cancels the in-flight sequence and does not replay it on ha
   assert.equal((await reply).ok,false);
   assert.equal(calls.length,1);
 });
+
+test('waitFor retries the observation only and stops on first match',async()=>{
+  let reads=0;
+  const {session,calls}=setup(async r=>(r as {op:string}).op==='snapshot' ?
+    {ok:true,controls:++reads===2?[{name:'Reviewed'}]:[]} : {ok:true});
+  session.start('Pat',{interact:true});
+  const click={op:'click',ref:'@abc:e1'};
+  const read={op:'snapshot',windowId:'w-1'};
+  assert.equal((await session.handle({op:'batch',steps:[click],waitFor:'Reviewed'})).ok,false);
+  assert.equal(calls.length,0);
+  const reply=await session.handle({op:'batch',steps:[click,read],waitFor:'Reviewed'});
+  assert.ok(reply.ok && (reply.result as {observed:boolean}).observed);
+  assert.deepEqual(calls,[click,{...read,query:'Reviewed'},{...read,query:'Reviewed'}]);
+});
+
+test('an uncertain first delivery prevents any later step',async()=>{
+  const {session,calls}=setup(async()=>({ok:true,delivery:'unknown'}));
+  session.start('Pat',{interact:true});
+  const click={op:'click',ref:'@abc:e1'};
+  const reply=await session.handle({op:'batch',steps:[click,click]});
+  assert.equal(reply.ok,false);
+  assert.deepEqual(calls,[click]);
+});

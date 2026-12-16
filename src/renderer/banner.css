@@ -1,7 +1,7 @@
 /* Session bar: a quiet floating strip that still cannot be missed. Fits a fixed 600x44 window
    (pill: 322x36) with no clipping: every control is a fixed width and only the helper's name
    shrinks. Left reads "who is in control", right holds the actions.
-   Red = live and End. Cobalt = you are in control. Grant chips are a single quiet icon group;
+   Red = live and End. Mint = you are in control. Grant chips are a single quiet icon group;
    with one grant the label shows, with more the icons carry it (hover or screen reader for words). */
 :root {
   color-scheme: light dark;
@@ -10,8 +10,8 @@
   --ink: #111521;
   --muted: #5f6674;
   --grip: rgb(17 24 39 / 0.28);
-  --cobalt: #2357eb;
-  --cobalt-soft: #eaf0fe;
+  --cobalt: #086542;
+  --cobalt-soft: #def8ed;
   --red: #d22c1f;
   --red-hover: #b52418;
   --red-soft: rgb(210 44 31 / 0.09);
@@ -30,8 +30,8 @@
     --ink: #eef0f4;
     --muted: #a0a7b4;
     --grip: rgb(255 255 255 / 0.3);
-    --cobalt: #8fabff;
-    --cobalt-soft: rgb(111 147 255 / 0.16);
+    --cobalt: #39df95;
+    --cobalt-soft: rgb(57 223 149 / 0.14);
     /* The red fill stays for End and the dot; small red text needs a lighter red on dark. */
     --live-ink: #ff7a6e;
     --red-soft: rgb(255 122 110 / 0.14);

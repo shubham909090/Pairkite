@@ -19,7 +19,7 @@ import { localRelay } from './coturn.mjs';
 import { observeRoute, verifyRoute } from './route.mjs';
 import { launchCompanion } from '../native/companion.mjs';
 import { fixtureTarget, verifyFixtureTitle } from '../native/target.mjs';
-import { _electron } from 'playwright-core';
+import { _electron, chromium } from 'playwright-core';
 import { PeerServer } from 'peer';
 import Turn from 'node-turn';
 import assert from 'node:assert/strict';
@@ -1207,7 +1207,7 @@ rehearse().then(
 );
 
 // Exercise the installed browser and Windows shell on a disposable runner.
-// Browser inputs are local documents. No CDP, saved profile, network sites or private data.
+// Browser inputs are local documents. No saved profile, network sites or private data.
 async function windowsWorkflow(call,editor,nonce) {
   assert.equal(process.platform,'win32');
   assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
@@ -1224,14 +1224,26 @@ async function windowsWorkflow(call,editor,nonce) {
   const browser=[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)
     .map(dir=>path.join(dir,'Google','Chrome','Application','chrome.exe')).find(existsSync);
   assert.ok(browser,'Chrome not installed on hosted desktop');
-  const chrome=spawn(browser,['--user-data-dir='+path.join(root,'chrome'),'--no-first-run','--no-default-browser-check',
-    '--disable-background-networking','--new-window',...files],{stdio:'ignore'});
-  children.add(chrome);
-  chrome.once('exit',()=>children.delete(chrome));
+  // Only bootstrap two deterministic documents here. All measured work below
+  // goes through the installed native accessibility adapter and the live session.
+  const chrome=await chromium.launchPersistentContext(path.join(root,'chrome'),{
+    executablePath:browser,headless:false,viewport:null,chromiumSandbox:true,
+    args:['--disable-background-networking','--disable-sync','--no-default-browser-check']
+  });
+  await chrome.route('**/*',route=>route.request().url().startsWith('file:') ? route.continue() : route.abort());
+  const first=chrome.pages()[0]??await chrome.newPage();
+  await first.goto(files[0]);
+  assert.equal(await first.title(),'Dispatch '+nonce);
+  const second=await chrome.newPage();
+  await second.goto(files[1]);
+  assert.equal(await second.title(),'Orders '+nonce);
+  await first.bringToFront();
   async function find(re) {
     return eventually('window '+re,async()=>{
-      const result=(await call('remote_windows')).windows.find(w=>re.test(w.title));
-      assert.ok(result,'expected a matching window for '+re);
+      const {windows}=await call('remote_windows');
+      const result=windows.find(w=>re.test(w.title));
+      const seen=windows.filter(w=>/chrome|explorer/i.test(w.app)).map(w=>[w.app,w.title.slice(0,75)]);
+      assert.ok(result,'expected a matching window for '+re+', hosted fixture saw '+JSON.stringify(seen));
       return result;
     },16000);
   }
@@ -1262,11 +1274,9 @@ async function windowsWorkflow(call,editor,nonce) {
     const snap=await call('remote_snapshot',{windowId:id,query:'Review '+nonce,deep:true});
     const button=snap.controls.find(c=>c.role==='button'&&c.ref);
     assert.ok(button,'Chrome page button not published');
-    await call('remote_click',{ref:button.ref});
-    await eventually('Chrome button effect',async()=>{
-      const read=await call('remote_snapshot',{windowId:id,query:'Reviewed'});
-      assert.ok(read.controls.some(c=>c.name==='Reviewed'));
-    },12000);
+    const review=await call('remote_batch',{steps:[{op:'click',ref:button.ref},{op:'snapshot',windowId:id}],waitFor:'Reviewed'});
+    assert.equal(review.observed,true);
+    assert.ok(review.results.at(-1).controls.some(c=>c.name==='Reviewed'));
     await call('remote_batch',{steps:[focus(id),tab('ctrl+2'),tab('pagedown')]});
     assert.equal((await find(new RegExp('Orders '+nonce))).windowId,id);
     const ids=[id,directory.windowId,editor.windowId];
@@ -1283,7 +1293,6 @@ async function windowsWorkflow(call,editor,nonce) {
     await call('remote_press',{windowId:id,key:'ctrl+shift+w'});
     pass('Switched apps, checked foreground and closed isolated Chrome');
   } finally {
-    if(chrome.exitCode===null) await Promise.race([new Promise(r=>chrome.once('exit',r)),new Promise(r=>setTimeout(r,2500))]);
-    if(chrome.exitCode===null) chrome.kill();
+    await chrome.close().catch(()=>{});
   }
 }

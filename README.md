@@ -1,8 +1,12 @@
-# Pairkite
+# Zoop
 
 [![Desktop checks](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml/badge.svg?branch=main)](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml) [![MIT license](https://img.shields.io/badge/license-MIT-12635d)](LICENSE)
 
-**Help someone on another Mac or Windows PC with your coding agent.** Your agent can read app controls, fill fields and run commands. The person receiving help chooses access and can end the session at any time.
+**Lend your agent to a friend.** Help them fix a Mac or Windows PC while they watch, choose permissions and take back control whenever they want.
+
+![Zoop showing the two ways to connect and example saved devices](docs/zoop-home.png)
+
+**Building from source?** Zoop adds [fast sequences, local search and handback](docs/fast-workflows.md). The current public download and video are Pairkite 0.5.1. The app paths, repository, updates, agent registration and saved devices keep the Pairkite identifiers for compatibility.
 
 [![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4)
 
@@ -66,12 +70,12 @@ pairkite open
 pairkite doctor
 ```
 
-Once both people have connected, try these read-only commands. Replace Calculator with an app open on the other computer.
+Once both people have connected, try these read-only commands. Replace Chrome with an app open on the other computer.
 
 ```sh
 pairkite session
 pairkite windows --group
-pairkite snapshot --app Calculator --interactive
+pairkite snapshot --app Chrome --interactive
 ```
 
 For a project dependency, omit `-g` from the install command. Run the following from the project directory to verify the JavaScript client without touching a remote app.

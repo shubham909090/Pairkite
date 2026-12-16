@@ -367,3 +367,28 @@ test('multi-window reads overlap up to three at a time, preserving input order',
   assert.deepEqual(output.snapshots.map(s=>s.windowId),ids);
   assert.equal(peak,3);
 });
+
+test('a batch uses one transport request and returns refs usable by verify',async()=>{
+  const steps=[{op:'press',key:'enter',windowId:'w1'},{op:'snapshot',windowId:'w1'}];
+  const ws=new AgentWorkspace();
+  const cli=parseCliArgs(['batch',JSON.stringify(steps),'--wait-for','Results']);
+  assert.deepEqual(cli,TOOLS.find(t=>t.name==='remote_batch')!.toRequest({steps,waitFor:'Results'}));
+  assert.ok(cli.kind==='engine');
+  const {sent,send}=fakeHost({batch:()=>({ok:true,results:[{ok:true},{ok:true,windowId:'w1',snapshotId:'snapA',controls:[]} ]})});
+  await ws.run(cli,send);
+  assert.equal(sent.length,1);
+  assert.deepEqual(sent[0],{op:'batch',steps:[{...steps[0],key:'return'},steps[1]],waitFor:'Results'});
+  await ws.run(engine({op:'click',ref:'@snapA:e1',verify:true}),send);
+  assert.deepEqual(sent.at(-1),{op:'snapshot',windowId:'w1'});
+});
+
+test('Windows line endings verify, incomplete reads remain inconclusive',async()=>{
+  const ws=new AgentWorkspace();
+  const {send}=fakeHost({snapshot:()=>({ok:true,complete:false,windowId:'w1',snapshotId:'snapA',
+    controls:[{value:'first\r\nsecond'}]})});
+  await ws.run(engine({op:'snapshot',windowId:'w1'}),send);
+  for(const [expect,verified] of [['first\nsecond',true],['inaccessible',null]]) {
+    const result=await ws.run(engine({op:'setValue',text:'demo',ref:'@snapA:e1',expect}),send);
+    assert.equal((result as {verified:unknown}).verified,verified);
+  }
+});

@@ -23,7 +23,7 @@ type SingleRequest = Navigation | ShellRequest | VisualRequest
 
 const batchOps = ['window','press','click','rightClick','scroll','setValue','snapshot','windows'] as const;
 type BatchStep = Extract<SingleRequest, {op: typeof batchOps[number]}>;
-export type EngineRequest = SingleRequest | {op:'batch'; steps:BatchStep[]};
+export type EngineRequest = SingleRequest | {op:'batch'; steps:BatchStep[]; waitFor?:string};
 
 export type Op = EngineRequest['op'];
 
@@ -74,6 +74,14 @@ export function parseEngineRequest(input: unknown): EngineRequest {
         return parseEngineRequest(step) as BatchStep;
       });
       if (JSON.stringify(clean).length > 32768) throw new ProtocolError('Batch is too large.');
+      if (r.waitFor !== undefined) {
+        const last = clean.at(-1);
+        if (last?.op !== 'snapshot' || last.query || last.deep)
+          throw new ProtocolError('waitFor needs an unfiltered final snapshot.');
+        const waitFor = str(r.waitFor,'waitFor',200);
+        if (!waitFor.trim()) throw new ProtocolError('Give expected text.');
+        return {op:'batch',steps:clean,waitFor};
+      }
       return {op:'batch',steps:clean};
     }
     case 'visual': case 'shell':

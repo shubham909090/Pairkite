@@ -1,4 +1,4 @@
-# Pairkite for Node
+# Zoop for Node
 
 Requires Node 22+ and the [Pairkite desktop app](https://github.com/shubham909090/Pairkite/releases) on both computers. No install scripts, extra dependencies or network listener. Run `pairkite open` and join a session in the app. Only the host can approve. Never put an invite or password in chat.
 
@@ -6,9 +6,11 @@ Requires Node 22+ and the [Pairkite desktop app](https://github.com/shubham90909
 pairkite doctor
 pairkite session
 pairkite windows --group
-pairkite snapshot --app Calculator --interactive
+pairkite snapshot --app Chrome --interactive
 pairkite guide
 ```
+
+In a source build, `zoop` and `pairkite` run the same client. [Fast workflows](../docs/fast-workflows.md) covers grouped input, filtered reads and waiting for handback. In 0.5.1 use the original `pairkite` command.
 
 For multiple apps, use `pairkite snapshot <id1> <id2> --interactive`. Read windows in place. With app control, use `pairkite window restore <id>` for a minimized app, `window focus <id>` when the foreground matters, and `window minimize <id>` to put your own test window away. Refresh your snapshot after changing state.
 

@@ -29,6 +29,7 @@ const mode = process.env.FAKE_AD_MODE || "";
 if (mode === "hang") { setInterval(() => {}, 1000); return; }
 if (mode === "huge") { process.stdout.write("x".repeat(9 * 1024 * 1024)); return; }
 switch (argv[0]) {
+  case "batch": out({results:JSON.parse(argv[1]).map((cmd,index)=>({command:cmd.command,index,ok:true,execution:"completed",data:{}}))});break;
   case "status": out({ platform: "macos", version: "1.4.1", permissions: { accessibility: "granted" } }); break;
   case "list-windows": out([
     ...(mode === "parallel" ? ["a","b","c","d"].map(id => ({id, pid: 4444, title: id, app_name: id})) : []),
@@ -178,6 +179,23 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     const call = calls().find((c) => c.argv[0] === "set-value")!;
     assert.equal(call.stdin, text);
     assert.deepEqual(call.argv, ["set-value", field, "--stdin", "--timeout-ms=5000"]);
+  });
+
+  test("known browser navigation uses one bounded native batch, never arbitrary keys",async()=>{
+    rmSync(log,{force:true});
+    process.env.FAKE_AD_MODE="toolbar";
+    const e=engine();
+    delete process.env.FAKE_AD_MODE;
+    const req={op:"press",windowId:"w-pos",key:"ctrl+1"};
+    const keys=["ctrl+1","ctrl+2","pagedown"];
+    const result=await e.run(req,keys) as any;
+    assert.equal(result.navigationResults.length,3);
+    const batch=calls().at(-1)!.argv;
+    assert.equal(batch[0],"batch");
+    assert.ok(batch.includes("--stop-on-error"));
+    assert.deepEqual(JSON.parse(batch[1]),keys.map(combo=>({command:"press",args:{window_id:"w-pos",combo}})));
+    await e.run(req,["ctrl+1","return"]);
+    assert.equal(calls().at(-1)!.argv[0],"press");
   });
 
   test("browser toolbar-only reads refresh once without reloading, and search precedes the cap", async () => {
