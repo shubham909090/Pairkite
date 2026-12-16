@@ -430,10 +430,9 @@ async function pairedDesktop(host, helper) {
       const photo=await call('remote_visual',{action:'photo'});
       const verifyFile=(path,magic)=>{
         assert.ok(/Pairkite-[a-f0-9-]+\.(jpg|webm)$/.test(path));
-        try{assert.equal(readFileSync(path).toString('hex',0,magic.length/2),magic);}
-        finally{rmSync(path,{force:true});}
+        assert.equal(readFileSync(path).toString('hex',0,magic.length/2),magic);
       };
-      assert.equal(photo.path,undefined,'MCP photo should stay in memory');
+      assert.equal(photo.path,undefined,'MCP photo should return inline');
       assert.ok(photo.width>50 && photo.height>50);
       const targetPoint={action:'point',text:'Pairkite QA 42',frame:photo.frame,x:Math.floor(photo.width/2),y:Math.floor(photo.height/2)};
       await call('remote_visual',targetPoint);
@@ -563,7 +562,15 @@ async function runSessionCommands(host, helper) {
       assert.equal(result.stdout, marker);
       assert.equal(result.exitCode, 0);
     }
-    assert.equal(windows.length, 0, 'unexpected review in session mode');
+    // After a saved reconnect the live strip and click-through tint can finish
+    // loading while the first command runs. Neither is an approval prompt.
+    for (const win of windows) {
+      const url = win.url();
+      if (url.endsWith('/banner.html')) continue;
+      if (url.startsWith('data:text/html;charset=utf-8,') &&
+          decodeURIComponent(url).includes('<title>Pairkite · Remote control</title>')) continue;
+      assert.fail('Unexpected window in session mode: ' + (url.startsWith('file:') ? url.split('/').pop() : 'unknown'));
+    }
     pass('two commands completed under one host grant without additional prompts');
   } finally {
     host.app.off('window', record);
@@ -760,15 +767,30 @@ async function reconnect(host, helper, network) {
   const rows = helper.page.locator('#history-list button.history-row');
   await rows.nth(1).waitFor();
   const count = await rows.count();
-  await rows.first().click();
+  // The first session contains real desktop captures on the hosted Windows VM.
+  const withMedia = process.env.WH_QA_PAIRED_UI === '1' && process.env.PAIRKITE_QA_START === '1';
+  await rows.nth(withMedia ? count - 1 : 0).click();
   await helper.page.getByRole('button',{ name:'Share with agent',exact:true }).click();
   const past = await eventually('history grant', () => cli(helper,'history'));
   assert.ok(past.session.ended);
   assert.ok(past.entries.length);
+  const calls = [mcpCalls[0], ['tools/call',{name:'local_history',arguments:{}}]];
+  const local = toolJson((await mcp(helper,calls))[1]);
+  assert.equal(local.session.id,past.session.id);
+  if (withMedia) {
+    for (const [ext,magic] of [['.jpg','ffd8ff'],['.webm','1a45dfa3']]) {
+      const item = local.media.find(f=>f.name.endsWith(ext));
+      assert.ok(item && item.path.includes(path.join('History-v1',past.session.id)));
+      assert.equal(readFileSync(item.path).toString('hex',0,magic.length/2),magic);
+    }
+  }
   await helper.page.getByRole('button',{ name:'Clear history',exact:true }).click();
   await helper.page.getByRole('button',{ name:'Delete',exact:true }).click();
+  await helper.page.getByRole('button',{name:'Delete',exact:true}).waitFor({state:'hidden'});
   await rows.first().waitFor();
   assert.equal(await rows.count(), count-1);
+  for (const item of local.media) assert.equal(existsSync(item.path),false);
+  assert.ok((await mcp(helper,calls))[1].isError);
   await cliFails(helper,/Share with agent/i,'history');
   pass('retrieved an approved session after disconnect and removed just that session');
   pass('saved permissions survive restart and retry, require fresh approval and can be forgotten');
