@@ -1,6 +1,20 @@
 # Pairkite verification
 
-## Unreleased 0.3.0
+## Pairkite 0.3.1 preview
+
+[Download 0.3.1](https://github.com/shubham909090/Pairkite/releases/tag/v0.3.1) · [Windows verification](https://github.com/shubham909090/Pairkite/actions/runs/49884079377/job/153727179950) · [Mac verification](https://github.com/shubham909090/Pairkite/actions/runs/49882345724/job/153721046161) · [Build source](https://github.com/shubham909090/Pairkite/commit/cd8bf56)
+
+The first public Pairkite preview has its own version so all development builds labeled 0.3.0 can discover it. The version change preserves the application code tested at [9f59165](https://github.com/shubham909090/Pairkite/actions/runs/49878807039). This includes multi-window reads, action verification and pausing on connection loss. Preview updates open GitHub Releases for manual installation.
+
+The Mac DMG and ZIP contain the same application archive. The installer for Windows x64 comes from the verification run. Both platforms lack trusted publisher signatures. Mac notarization and external security review remain open.
+
+### Testing notes
+
+The hosted Mac job passed. One additional local Mac run reported an unconfirmed field edit in the background test. A fresh run passed with diagnostic logging and the same app. Two [Windows attempts](https://github.com/shubham909090/Pairkite/actions/runs/49882345724) passed installation and packet-loss recovery, then reported a session change during the multi-app test. Pairkite discarded the in-flight result. The separate Windows tests passed for uninterrupted native actions and for a fresh window list after network recovery. Only the workflow and test harness changed between the Mac and Windows verification runs. In a longer local test the WebRTC connection returned after the simulated outage, then both peers reported a second disconnect. The cause is still unconfirmed. If the session closes, reconnect using Saved and approve again.
+
+If a control change returns an unknown outcome, inspect the window again before taking another action. A failed verification does not establish whether the action took effect.
+
+## Earlier 0.3.0 development builds
 
 WindowHarbor is now **Pairkite**. This source build adds compact invites, remembered devices, retry, session command approval and a movable, collapsible sharing bar. The public 0.2.1 downloads predate these features. The repository is now [shubham909090/Pairkite](https://github.com/shubham909090/Pairkite). New MCP registrations use `pairkite`. Existing `windowharbor` entries are preserved.
 
@@ -18,7 +32,7 @@ WindowHarbor is now **Pairkite**. This source build adds compact invites, rememb
 
 ### Earlier checks on this development branch
 
-[Source 1642584](https://github.com/shubham909090/Pairkite/commit/1642584) adds preview update checks, session and consent safeguards, pinned native binaries and a separate [Mac-to-Windows test](qa/session/README.md#cross-machine-read-only-check). The [verification workflow](https://github.com/shubham909090/Pairkite/actions/runs/49826497248) builds unsigned test packages. No 0.3.0 release has been published.
+[Source 1642584](https://github.com/shubham909090/Pairkite/commit/1642584) adds preview update checks, session and consent safeguards, pinned native binaries and a separate [Mac-to-Windows test](qa/session/README.md#cross-machine-read-only-check). The [verification workflow](https://github.com/shubham909090/Pairkite/actions/runs/49826497248) builds unsigned test packages. These 0.3.0 builds were used for testing only.
 
 - A local Apple silicon run passed 141 app tests and 16 packaging tests. A paired MCP run used a loopback TURN relay and real Mac Accessibility. It filled a background field and invoked a button once, preserved foreground focus and rejected another click after revocation.
 - Local rehearsals ended access through the UI, CLI and MCP on simulated lock or suspend, loss or reload of the sharing banner and reload of the main window. One run stopped early when the command window closed during a Playwright click. The complete rerun passed.
@@ -69,13 +83,13 @@ Download the installer and `SHA256SUMS` from the same release. From the folder c
 On Windows in PowerShell, run
 
 ```powershell
-Get-FileHash .\WindowHarbor-Setup-0.2.1-x64.exe -Algorithm SHA256
+Get-FileHash .\Pairkite-Setup-0.3.1-x64.exe -Algorithm SHA256
 ```
 
 On macOS, run
 
 ```sh
-shasum -a 256 WindowHarbor-0.2.1-arm64.dmg
+shasum -a 256 Pairkite-0.3.1-arm64.dmg
 ```
 
 ## Reproduce

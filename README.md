@@ -6,7 +6,7 @@
 
 [![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4)
 
-[**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
+[**Download Pairkite**](#downloads) · [**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
 
 The walkthrough combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Our [Mac-to-Windows internet test](RELEASE.md#pairkite-test-builds) passed with a [relay configured on the Mac](docs/relay.md). The default build only tries a direct connection.
 
@@ -22,22 +22,11 @@ Drag the live bar anywhere on screen. Shrink it to keep only the live indicator,
 
 ## Downloads
 
-Pairkite is the new name for WindowHarbor. **The features above are in the [source build](#build-and-verify).** The older 0.2.1 preview still uses long invites and per-command prompts. Use the same version on both computers.
+**Pairkite 0.3.1** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.3.1/Pairkite-Setup-0.3.1-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.3.1/Pairkite-0.3.1-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.3.1)
 
-[Windows x64 preview](https://github.com/shubham909090/Pairkite/releases/download/v0.2.1/WindowHarbor-Setup-0.2.1-x64.exe) · [Apple silicon preview](https://github.com/shubham909090/Pairkite/releases/download/v0.2.1/WindowHarbor-0.2.1-arm64.dmg) · [Checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.2.1)
+Install the same version on both computers. Quit any older Pairkite or WindowHarbor app first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
-Use a spare account and test data. These builds lack trusted publisher signatures and Mac notarization. Respect the security settings on both computers.
-
-<details>
-<summary>Set up the older WindowHarbor preview</summary>
-
-1. **Install on both computers.** On Mac, drag WindowHarbor to Applications and open it from there. Only a Mac getting help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
-2. **Set up the helper’s agent once.** Open **Agent setup**. Choose **Add** beside Codex or Claude Code and confirm. For T3 Code, choose **Copy prompt** and paste it into a chat. Start a fresh agent session.
-3. **Get help.** Choose **Create invite**, then **Copy invite**. Send it privately. It expires in 15 minutes.
-4. **Give help.** Paste the invite and press Enter. Compare the six digits on a trusted call. Names alone don’t prove identity.
-5. **Choose access.** If the codes match, start with viewing only and select **Allow**. Change permissions at any time or click **End** on the floating bar.
-
-</details>
+This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
 <details>
 <summary>See the Pairkite home screen and approval controls</summary>
@@ -59,13 +48,9 @@ For individual command review, turn off **For this session**.
 
 ## Give your agent a starting point
 
-**In the current source build**, open **Agent setup → Copy for agent**. Paste it into a local coding agent. The same button appears after you connect. The agent starts by checking the session and permissions. It can use the app's command line immediately if MCP is unavailable.
+Open **Agent setup → Copy for agent**. Paste it into a local coding agent. The same button appears after you connect. The agent starts by checking the session and permissions. It can use the app's command line immediately if MCP is unavailable.
 
-**Already using the 0.2.1 download?** After the one-time setup above, paste this into your agent.
-
-> Use WindowHarbor. Call remote_session and tell me whether I'm connected and what I'm allowed to do. Wait for my task. Never ask me to paste an invite here.
-
-In the source build, an agent can [find windows by app or title, compare up to five views and read a control back after a change](docs/guide.md#work-across-apps). The [agent guide](skills/pairkite/SKILL.md) covers all seven tools and what to do if pairing stalls. The new buttons and offline guide are in source only.
+An agent can [find windows by app or title, compare up to five views and check a control after a change](docs/guide.md#work-across-apps). The bundled [agent guide](skills/pairkite/SKILL.md) covers all seven tools and what to do if pairing stalls.
 
 ## Before you share
 
@@ -104,7 +89,7 @@ Use `npm run dist:mac` or `npm run dist:win` for packages under `release/`, then
 
 The Electron [main process](src/main/main.ts) owns the local agent channel, lifecycle and [permission gate](src/main/hostSession.ts). The [renderer](src/renderer/renderer.ts) handles the two roles and WebRTC. [MCP and CLI](src/agent) share the [engine](src/engine.ts), which calls the bundled native automation tools or an approved shell.
 
-The [unreleased source](RELEASE.md#unreleased-030) includes [update checks](docs/guide.md#updates-in-the-030-source) and additional consent and packaging checks. The downloads above remain at 0.2.1.
+See [release verification](RELEASE.md) and [how preview updates work](docs/guide.md#updates).
 
 ## Contribute
 

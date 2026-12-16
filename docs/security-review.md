@@ -2,7 +2,7 @@
 
 **16 December 2026.** A separate AI reviewer read the consent, transport, agent bridge and packaging code at `1887245`. The development team checked the findings against the implementation, made changes and ran regression tests. This was a source review with focused verification. An independent external audit and signed-update testing remain open.
 
-## Changes in the unreleased source
+## Changes since the review
 
 | Boundary | Change | Verification |
 | --- | --- | --- |

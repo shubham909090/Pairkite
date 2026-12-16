@@ -1,13 +1,13 @@
 # Testing Pairkite across networks
 
-Use the same 0.3.0 build on both computers. Leave the Mac on Wi-Fi and connect the Windows laptop to a phone hotspot. Create an invite on Windows, paste it on the Mac and press **Join**. Compare the six digits on a trusted call and start with **View** only. End the session when finished.
+Use the [same Pairkite version](../README.md#downloads) on both computers. Leave the Mac on Wi-Fi and connect the Windows laptop to a phone hotspot. Create an invite on Windows, paste it on the Mac and press **Join**. Compare the six digits on a trusted call and start with **View** only. End the session when finished.
 
 WebRTC can use a direct path or a TURN relay. Pairkite includes no public relay account. On a network that needs a relay, the Mac helper alone can supply one if the Windows host can reach it. The relay operator sees connection metadata and traffic volume. The WebRTC data channel remains encrypted between the two computers. Pairing and access still need approval.
 
 ## One-hour Mac helper test
 
 1. On the Mac, use [rstream’s free test generator](https://rstream.io/tools/turn-server) to download a temporary credentials file to Downloads. This service is for short interoperability checks only. Keep the file private.
-2. From this checkout, run the following with Node 22 or newer. Adjust the executable path to the 0.3.0 app. A second argument can specify the downloaded file if the name differs.
+2. From this checkout, run the following with Node 22 or newer. Adjust the executable path to your installed app. A second argument can specify the downloaded file if the name differs.
 
 ```sh
 node scripts/relay/trial.mjs /Applications/Pairkite.app/Contents/MacOS/Pairkite

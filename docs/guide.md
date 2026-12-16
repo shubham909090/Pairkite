@@ -1,6 +1,6 @@
 # Using Pairkite
 
-Pairkite is the new name for WindowHarbor. This guide covers the source build. The 0.2.1 download still uses the old name, long invitations and a prompt for every terminal request. Use the same build on both computers.
+Pairkite is the new name for WindowHarbor. Install the [same preview](../README.md#downloads) on both computers.
 
 ## Pair once
 
@@ -64,10 +64,10 @@ An older preview can have the same name with a different signature. If relaunchi
 | Several Mac windows share the same app name | Use the window ID and inspect the accessible document title before acting. Stop if you cannot confirm the intended window. |
 | A window has no controls | On a Mac, check Accessibility on the host. On Windows, use a normal, unlocked session. Some Chromium apps need a few seconds to publish their controls. A custom canvas or an elevated app may expose none. |
 | A field changed but the app did not react | Read another snapshot and confirm the effect with the host. Some apps depend on keyboard events. Avoid repeating an action that might have already submitted data. |
-| No six-digit code | Press **Join** or Enter after pasting. In the source build, the app allows 20 seconds to reach the connection service, 30 seconds to reach the other computer, then 15 seconds for the secure check. These timers stop before approval. |
+| No six-digit code | Press **Join** or Enter after pasting. Pairkite allows 20 seconds to reach the connection service, 30 seconds to reach the other computer, then 15 seconds for the secure check. These timers stop before approval. |
 | The computers cannot connect directly | Different networks are supported. A restrictive network may require a different internet connection or an optional relay. See [Networking](#networking). |
 
-## Agent setup in the source build
+## Agent setup
 
 **Copy for agent** works from Agent setup or the connected helper screen. Paste the prompt into a coding agent running on the helper computer. It checks for Pairkite tools first. If needed it uses two local commands with the correct application path for the current platform. The prompt contains the local executable path, which may include your username. It includes no invite, comparison code or remote computer name. Choose **Show prompt** to inspect it first.
 
@@ -151,9 +151,9 @@ Each section is optional. With only `peerServer` Google STUN stays in use, and w
 
 Treat this file as sensitive. Enforce egress restrictions separately if your environment requires private-only networking.
 
-### Updates in the 0.3.0 source
+### Updates
 
-The published 0.2.1 preview has no updater. In a packaged 0.3.0 preview, **Check for updates** appears beside the version. The app checks GitHub for newer releases about 30 seconds after startup and every six hours after that. GitHub receives an ordinary release-list request. No invite or session contents are included. The download button opens the project's release page for manual review. Unsigned previews never install updates themselves.
+Choose **Check for updates** or **Check again** beside the version on the home screen. If you have WindowHarbor 0.2.1 or earlier, [download Pairkite](../README.md#downloads) manually. The app checks GitHub for newer releases about 30 seconds after startup and every six hours after that. GitHub receives an ordinary release-list request. No invite or session contents are included. The download button opens GitHub Releases. Download the installer for your computer, end your session, quit Pairkite and install the new version. Unsigned previews never install updates themselves.
 
 A build explicitly configured for signed updates can download a stable release and offer **Restart to update**. Starting a session cancels an active update download. An ordinary quit will not trigger installation. This path is disabled in the current preview and still needs testing with real certificates.
 
