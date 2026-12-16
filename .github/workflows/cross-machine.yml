@@ -29,7 +29,8 @@ jobs:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           New-Item -Type Directory qa-output | Out-Null
-          Start-Process node -ArgumentList 'qa/session/cross-machine.mjs','host','qa-output' -RedirectStandardOutput qa-output/stdout -RedirectStandardError qa-output/stderr
+          $hostProcess = Start-Process -PassThru node -ArgumentList 'qa/session/cross-machine.mjs','host','qa-output' -RedirectStandardOutput qa-output/stdout -RedirectStandardError qa-output/stderr
+          $hostProcess.Id | Set-Content qa-output/pid
           $limit = (Get-Date).AddSeconds(75)
           while (!(Test-Path qa-output/invitation.bin)) {
             if ((Test-Path qa-output/result) -or (Get-Date) -gt $limit) { throw 'Could not start test host' }
@@ -44,6 +45,7 @@ jobs:
         run: |
           $limit = (Get-Date).AddSeconds(230)
           while (!(Test-Path qa-output/comparison.txt)) {
+            if (!(Get-Process -Id (Get-Content qa-output/pid) -ErrorAction SilentlyContinue)) { throw 'Windows host process stopped before pairing' }
             if ((Test-Path qa-output/result) -or (Get-Date) -gt $limit) { throw 'No matching helper' }
             Start-Sleep 1
           }

@@ -51,13 +51,25 @@ async function run() {
     assert.equal(key.asymmetricKeyType,'rsa');
     assert.ok(key.asymmetricKeyDetails.modulusLength >= 3072);
     mark('waiting for public signaling');
+    page.on('websocket', socket => {
+      socket.on('close', () => { if (stage === 'waiting for Mac helper') mark('signal socket closed before pairing'); });
+      socket.on('framereceived', event => {
+        try {
+          if (JSON.parse(event.payload).type === 'OFFER') mark('offer arrived, waiting for secure WebRTC');
+        } catch { /* Do not log frames. */ }
+      });
+    });
     await page.click('#host-start');
     await page.locator('#host-wait-text').filter({hasText:/waiting/i}).waitFor();
     const invite = (await page.textContent('#invite-code')).trim();
     assert.ok(invite.startsWith('WH1-'));
     save('invitation.bin', publicEncrypt({key,oaepHash:'sha256'},Buffer.from(invite)));
     mark('waiting for Mac helper');
-    await page.locator('#approve-allow').waitFor({timeout:220000});
+    await Promise.race([
+      page.locator('#approve-allow').waitFor({timeout:180000}),
+      page.locator('#notice-home').waitFor({timeout:185000}).then(() => {throw Error('Host stopped')}),
+    ]);
+    mark('verifying Mac identity');
     assert.ok(await page.textContent('#approve-name') === digest(invite, 'Mac QA').slice(0,32));
     const code = (await page.textContent('#approve-code')).trim();
     assert.ok(/^\d{3}\s?\d{3}$/.test(code));
@@ -84,7 +96,14 @@ async function run() {
   await page.click('#edit-names');
   await page.fill('#helper-invite',invite);
   await page.press('#helper-invite','Enter');
-  await page.locator('#helper-end').waitFor({timeout:65000});
+  await Promise.race([
+    page.locator('#helper-end').waitFor({timeout:65000}),
+    page.locator('#notice-home').waitFor({timeout:66000}).then(async () => {
+      const reason = await page.textContent('#notice-text');
+      mark(/no longer active/i.test(reason) ? 'signaling could not find the Windows invite' : 'connection ended before approval');
+      throw Error('Could not join');
+    }),
+  ]);
   const code=(await page.textContent('#helper-code')).trim();
   mark('checking both comparison codes');
   let match=false;
@@ -106,7 +125,7 @@ async function run() {
 }
 try { await run(); }
 catch {
-  console.error('FAILED at '+stage);
+  mark('FAILED at '+stage);
   process.exitCode=1;
 } finally {
   if (app) await app.close().catch(()=>app.process().kill());
