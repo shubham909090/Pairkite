@@ -1,0 +1,431 @@
+#!/usr/bin/env node
+// WindowHarbor two-instance session rehearsal (dev-only, localhost-only). See README.md.
+//
+// REAL:      two Electron instances of the built app (dist/), each with its own throwaway --user-data-dir;
+//            PeerJS signaling + WebRTC data channel through a local PeerServer and a loopback TURN relay;
+//            invite, verification codes, approval, grants, revoke and stop through the app's own UI;
+//            the helper's agent entry points (`--cli`, `--mcp`) over the app's private local IPC;
+//            the native engine's read-only `status`; one harmless shell command (prints a fixed marker) run by the host.
+// SIMULATED: only the host's native "Run a command?" dialog. The stub answers "Run" for exactly one
+//            command text and "Don't Run" for everything else, and records every prompt it sees.
+// NEVER:     windows/snapshot/click/set-value against the real desktop, any non-loopback network request,
+//            the user's real profile, home folder or keychain.
+//
+// Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
+
+import { _electron } from 'playwright-core';
+import { PeerServer } from 'peer';
+import Turn from 'node-turn';
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import dgram from 'node:dgram';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const VERBOSE = process.env.TD_QA_VERBOSE === '1';
+const SHOTS = process.env.TD_QA_SHOTS ? path.resolve(process.env.TD_QA_SHOTS) : undefined;
+const TOTAL_MS = Number(process.env.TD_QA_TIMEOUT_MS) || 180_000;
+const APPROVED = process.platform === 'win32' ? "[Console]::Write('QA-approved')" : 'printf QA-approved'; // the ONLY command text the dialog stub will "Run"
+const DENIED = process.platform === 'win32' ? "[Console]::Write('QA-denied')" : 'printf QA-denied';
+const NATIVE_PLATFORM = { darwin: /^macos$/, win32: /^win/i }[process.platform]; // agent-desktop `status` platform field
+
+const log = (m) => console.log(`[session] ${m}`);
+const pass = (m) => console.log(`[session] PASS ${m}`);
+const clip = (s, n = 200) => String(s ?? '').replace(/\s+/g, ' ').slice(0, n);
+class Unavailable extends Error {}
+
+// ---------------------------------------------------------------- preflight
+// Use the development runtime. Packaged apps deliberately disable the Node inspector Playwright needs.
+let exe;
+let appArgs;
+function preflight() {
+  if (!NATIVE_PLATFORM) throw new Unavailable(`native status is only rehearsed on macOS and Windows (this is ${process.platform})`);
+  if (process.env.TD_QA_APP_EXE) throw new Unavailable('Use the dev runtime. Packaged builds disable inspection.');
+  if (!existsSync(path.join(REPO, 'dist', 'main.js'))) throw new Unavailable('dist/main.js missing: run `npm run build` in the repo root first');
+  try {
+    exe = createRequire(path.join(REPO, 'package.json'))('electron');
+  } catch {
+    throw new Unavailable('electron not installed: run `npm ci` in the repo root first');
+  }
+  appArgs = ['.'];
+}
+
+// ---------------------------------------------------------------- resources (all cleaned up in finish())
+const cleanup = [];
+const children = new Set();
+// Short root: macOS Unix socket paths for the app's agent IPC must stay under ~100 bytes.
+const root = mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'td-session-'));
+const home = path.join(root, 'home');
+mkdirSync(home);
+cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+
+// Child env: no inherited Node/Electron overrides, a throwaway HOME (the host runs the shell command there).
+const childEnv = { ...process.env, HOME: home, USERPROFILE: home };
+for (const k of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'ELECTRON_ENABLE_LOGGING']) delete childEnv[k];
+childEnv.CODEX_HOME = path.join(home, '.codex');
+childEnv.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
+const chromiumFlags = ['--disable-background-networking', '--use-mock-keychain', '--no-first-run', '--disable-component-update'];
+
+const freeUdpPort = () =>
+  new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    s.once('error', reject);
+    s.bind(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+
+const withTimeout = (promise, ms, what) => {
+  let t;
+  return Promise.race([promise, new Promise((_, rej) => (t = setTimeout(() => rej(new Error(`timeout: ${what}`)), ms)))]).finally(() =>
+    clearTimeout(t),
+  );
+};
+
+async function eventually(what, fn, ms = 6000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (Date.now() > end) throw new Error(`${what}: ${error.message}`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- local network: PeerServer + loopback TURN
+async function startNetwork() {
+  const turnPort = await freeUdpPort();
+  const credential = randomBytes(20).toString('hex');
+  const turn = new Turn({
+    listeningIps: ['127.0.0.1'],
+    relayIps: ['127.0.0.1'],
+    listeningPort: turnPort,
+    authMech: 'long-term',
+    credentials: { qa: credential },
+    debugLevel: VERBOSE ? 'INFO' : 'ERROR',
+  });
+  turn.start();
+  cleanup.push(() => turn.stop());
+
+  const peer = await withTimeout(
+    new Promise((resolve) => PeerServer({ host: '127.0.0.1', port: 0, path: '/', allow_discovery: false, key: 'peerjs' }, resolve)),
+    5000,
+    'local PeerServer',
+  );
+  cleanup.push(() => withTimeout(new Promise((r) => peer.close(r)), 2000, 'PeerServer close').catch(() => {}));
+  const peerPort = peer.address().port;
+  log(`local signaling 127.0.0.1:${peerPort}, loopback TURN udp 127.0.0.1:${turnPort}`);
+  return {
+    peerServer: { host: '127.0.0.1', port: peerPort, path: '/', secure: false, key: 'peerjs' },
+    iceServers: [{ urls: `turn:127.0.0.1:${turnPort}?transport=udp`, username: 'qa', credential }],
+  };
+}
+
+// ---------------------------------------------------------------- app instances
+const apps = [];
+const processes = new Map();
+
+async function launch(role, network) {
+  const dir = path.join(root, role);
+  mkdirSync(dir, { mode: 0o700 });
+  writeFileSync(path.join(dir, 'network.json'), JSON.stringify(network));
+  const app = await _electron.launch({
+    executablePath: exe,
+    args: [...appArgs, `--user-data-dir=${dir}`, ...chromiumFlags],
+    cwd: REPO,
+    env: childEnv,
+    timeout: 20_000,
+  });
+  apps.push(app);
+  processes.set(app, app.process());
+  app.process().stderr?.on('data', (d) => VERBOSE && process.stderr.write(`[${role}:stderr] ${clip(d, 300)}\n`));
+
+  // Guard 1: any non-loopback request from this instance is cancelled and fails the run.
+  // Guard 2: the native message box is replaced. Host: exact-command stub. Helper: always "Don't Run".
+  await app.evaluate(
+    ({ session, dialog }, { approved, isHost }) => {
+      globalThis.__qa = { blocked: [], prompts: [] };
+      session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+        const u = new URL(details.url);
+        const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+        const ok = ['file:', 'devtools:', 'data:', 'blob:'].includes(u.protocol) || loopback;
+        if (!ok) globalThis.__qa.blocked.push(details.url.slice(0, 120));
+        callback({ cancel: !ok });
+      });
+      const answer = (opts) => {
+        const detail = String(opts?.detail ?? '');
+        const command = detail.split('\n\nOnly click Run')[0];
+        const run = isHost && detail === `${approved}\n\nOnly click Run if you understand it and agree. You can end the session at any time.`;
+        globalThis.__qa.prompts.push({ command, run });
+        return run ? 1 : 0;
+      };
+      dialog.showMessageBox = async (...a) => ({ response: answer(a.at(-1)), checkboxChecked: false });
+      dialog.showMessageBoxSync = (...a) => answer(a.at(-1));
+      dialog.showErrorBox = (title, content) => globalThis.__qa.prompts.push({ command: `error: ${title} ${content}`, run: false });
+    },
+    { approved: APPROVED, isHost: role === 'host' },
+  );
+
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (e) => console.log(`[${role}:pageerror] ${clip(e.message)}`));
+  page.on('console', (m) => {
+    if (VERBOSE || m.type() === 'error' || m.type() === 'warning') console.log(`[${role}:${m.type()}] ${clip(m.text())}`);
+  });
+  await page.locator('#choose-host').waitFor();
+  const cfg = await page.evaluate(() => window.harbor.config());
+  assert.equal(cfg.network.peerServer.port, network.peerServer.port, `${role} did not load the local network.json`);
+  return { role, app, page, dir };
+}
+
+const qaState = (inst) => inst.app.evaluate(() => globalThis.__qa);
+const shot = async (page, name) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${name}.png`), scale: 'css', animations: 'disabled' }).catch(() => {});
+
+// ---------------------------------------------------------------- helper-side agent entry points
+function runChild(args, { input, timeoutMs = 10_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(exe, [...appArgs, ...args], { cwd: REPO, env: childEnv, timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout, stderr) =>
+      err ? reject(new Error(clip(`${stderr || err.message}`, 400))) : resolve(stdout),
+    );
+    children.add(child);
+    child.on('exit', () => children.delete(child));
+    if (input) child.stdin.end(input);
+  });
+}
+
+const cli = async (inst, ...cmd) => JSON.parse(await runChild([`--user-data-dir=${inst.dir}`, '--cli', ...cmd]));
+async function cliFails(inst, pattern, ...cmd) {
+  const out = await cli(inst, ...cmd).then(
+    (r) => ({ ok: true, r }),
+    (e) => ({ ok: false, e }),
+  );
+  assert.equal(out.ok, false, `--cli ${cmd.join(' ')} unexpectedly succeeded: ${clip(JSON.stringify(out.r))}`);
+  assert.match(out.e.message, pattern);
+  return out.e.message;
+}
+
+// One short-lived `--mcp` process: sends each JSON-RPC call, matches replies by id, killed on timeout.
+async function mcp(inst, calls, timeoutMs = 10_000) {
+  const child = spawn(exe, [...appArgs, `--user-data-dir=${inst.dir}`, '--mcp'], { cwd: REPO, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+  children.add(child);
+  child.on('exit', () => children.delete(child));
+  child.stderr.on('data', (d) => VERBOSE && process.stderr.write(`[mcp:stderr] ${clip(d)}\n`));
+  const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+  const replies = new Map();
+  const rl = createInterface({ input: child.stdout });
+  const waiters = new Map();
+  rl.on('line', (line) => {
+    try {
+      const msg = JSON.parse(line);
+      replies.set(msg.id, msg);
+      waiters.get(msg.id)?.();
+    } catch {
+      /* not JSON-RPC; ignore */
+    }
+  });
+  const exited = new Promise((_, rej) => child.on('exit', (c, s) => rej(new Error(`mcp exited early (${c ?? s})`))));
+  exited.catch(() => {});
+  try {
+    const results = [];
+    for (const [i, [method, params]] of calls.entries()) {
+      const id = i + 1;
+      const got = new Promise((r) => waiters.set(id, r));
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+      await Promise.race([got, exited]);
+      const msg = replies.get(id);
+      assert.ok(msg.result, `mcp ${method} returned no result: ${clip(JSON.stringify(msg))}`);
+      results.push(msg.result);
+    }
+    return results;
+  } finally {
+    clearTimeout(timer);
+    rl.close();
+    child.stdin.end();
+    setTimeout(() => child.exitCode == null && child.kill('SIGKILL'), 2000).unref();
+  }
+}
+const toolJson = (r) => JSON.parse(r.content[0].text);
+const mcpCalls = [
+  ['initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'td-qa', version: '0' } }],
+  ['tools/list', {}],
+  ['tools/call', { name: 'remote_session', arguments: {} }],
+  ['tools/call', { name: 'remote_status', arguments: {} }],
+];
+
+// ---------------------------------------------------------------- the rehearsal
+async function rehearse() {
+  preflight();
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+  log(`app: electron . (${REPO}, dist/); profiles under ${root}`);
+  const network = await startNetwork();
+  const host = await launch('host', network);
+  const helper = await launch('helper', network);
+  pass('two isolated instances started on the local network config');
+
+  // Before any session: CLI and MCP reach the helper's running window but report "not connected".
+  assert.equal((await cli(helper, 'session')).connected, false);
+  await cliFails(helper, /not connected/i, 'status');
+  {
+    const [init, list, sess, status] = await mcp(helper, mcpCalls);
+    assert.equal(init.serverInfo.name, 'windowharbor');
+    assert.deepEqual(list.tools.map((t) => t.name).sort(), [
+      'remote_click', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_terminal', 'remote_windows',
+    ]);
+    assert.equal(toolJson(sess).connected, false);
+    assert.equal(status.isError, true);
+  }
+  pass('CLI and MCP report no session before approval');
+
+  // Host invites; helper joins with the code; both sides show the same verification code.
+  await shot(host.page, '01-home');
+  await helper.page.click('#choose-setup');
+  await helper.page.locator('#setup-t3').filter({ hasText: 't3_mcp_server_update' }).waitFor();
+  const entry = JSON.parse(await helper.page.textContent('#setup-json')).mcpServers.windowharbor;
+  assert.equal(entry.args.at(-1), '--mcp');
+  assert.ok(path.isAbsolute(entry.command));
+  await shot(helper.page, '01-setup');
+  await helper.page.click('#back');
+  pass('agent setup provides T3 and stdio instructions');
+  await host.page.click('#choose-host');
+  await host.page.fill('#host-name', 'QA Host');
+  await host.page.click('#host-start');
+  await host.page.locator('#invite-code').filter({ hasText: /\S/ }).waitFor({ timeout: 10_000 });
+  const invite = (await host.page.textContent('#invite-code')).trim();
+  await helper.page.click('#choose-helper');
+  await helper.page.fill('#helper-name', 'QA Helper');
+  await helper.page.fill('#helper-invite', invite);
+  await helper.page.click('#helper-connect');
+  await host.page.locator('#approve-allow').waitFor({ timeout: 15_000 });
+  await helper.page.locator('#helper-code').filter({ hasText: /\S/ }).waitFor();
+  assert.equal((await host.page.textContent('#approve-code')).trim(), (await helper.page.textContent('#helper-code')).trim());
+  await shot(host.page, '02-approve');
+  pass('invite delivered over local signaling; verification codes match');
+
+  assert.equal((await cli(helper, 'session')).connected, false, 'connected before the host approved');
+  assert.equal(await host.page.isChecked('#g-interact'), false);
+  assert.equal(await host.page.isChecked('#g-terminal'), false);
+  await host.page.click('#approve-allow');
+  await helper.page.locator('#helper-end').waitFor({ timeout: 10_000 });
+  const session = await cli(helper, 'session');
+  assert.equal(session.connected, true);
+  assert.equal(session.helping, 'QA Host');
+  assert.deepEqual(session.grants, { view: true, interact: false, terminal: false });
+  await shot(helper.page, '03-connected');
+  pass('host approval with view-only grants reached the helper CLI');
+
+  // Real native engine on the host, read-only.
+  const status = await cli(helper, 'status');
+  assert.match(String(status.platform), NATIVE_PLATFORM);
+  {
+    const [, , sess, st] = await mcp(helper, mcpCalls);
+    assert.equal(toolJson(sess).connected, true);
+    assert.notEqual(st.isError, true, `MCP remote_status failed: ${clip(st.content?.[0]?.text)}`);
+    assert.match(String(toolJson(st).platform), NATIVE_PLATFORM);
+  }
+  pass(`native status over WebRTC via CLI and MCP (engine ${clip(status.version, 40)})`);
+
+  // Terminal without the grant: refused by the host before any prompt.
+  await cliFails(helper, /allowed|permission/i, 'terminal', DENIED);
+  assert.equal((await qaState(host)).prompts.length, 0, 'host prompted although terminal was not granted');
+  pass('terminal refused without grant, no prompt shown');
+
+  // Grant terminal live, then one approved (simulated "Run") and one denied (simulated "Don't Run") command.
+  await host.page.check('#a-terminal');
+  await eventually('terminal grant reaches helper', async () => assert.equal((await cli(helper, 'session')).grants.terminal, true));
+  const ran = await cli(helper, 'terminal', APPROVED);
+  assert.equal(ran.stdout, 'QA-approved');
+  await cliFails(helper, /did not approve|denied/i, 'terminal', DENIED);
+  assert.deepEqual((await qaState(host)).prompts, [
+    { command: APPROVED, run: true },
+    { command: DENIED, run: false },
+  ]);
+  pass('SIMULATED prompt: exact command ran for real on the host; other command denied and did not run');
+
+  // Live revoke of "view".
+  await host.page.uncheck('#a-view');
+  await eventually('view revoke', () => cliFails(helper, /allowed|permission/i, 'status'));
+  await shot(host.page, '04-active');
+  pass('live revoke of view enforced');
+
+  // Stop from the host's always-on-top banner.
+  const banner = await eventually('banner window', async () => {
+    const w = host.app.windows().find((p) => p.url().endsWith('banner.html'));
+    assert.ok(w, 'no banner');
+    return w;
+  });
+  await shot(banner, '05-banner');
+  const stop = process.env.TD_QA_STOP || 'button';
+  assert.ok(['button', 'lock-screen', 'suspend', 'banner-loss'].includes(stop), 'unsupported TD_QA_STOP');
+  const hostState = await qaState(host);
+  if (stop === 'button') {
+    await banner.click('#end');
+  } else if (stop === 'banner-loss') {
+    await host.app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('banner.html'));
+      w.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+    });
+  } else {
+    const closed = new Promise(resolve => processes.get(host.app).once('exit', resolve));
+    await host.app.evaluate(({ powerMonitor }, event) => {
+      setImmediate(() => powerMonitor.emit(event));
+    }, stop);
+    assert.equal(await withTimeout(closed, 6000, 'host process exit'), 0);
+    assert.equal(existsSync(path.join(host.dir, 'agent-endpoint.json')), false, 'host endpoint survived shutdown');
+  }
+  await helper.page.locator('#notice-home').waitFor({ timeout: stop === 'button' ? 10_000 : 55_000 });
+  await eventually('session end reaches helper CLI', async () => assert.equal((await cli(helper, 'session')).connected, false));
+  assert.equal(toolJson((await mcp(helper, mcpCalls.slice(0, 3)))[2]).connected, false);
+  await cliFails(helper, /not connected/i, 'status');
+  pass(`${stop} ended the session for helper UI, CLI and MCP`);
+
+  for (const inst of [host, helper]) {
+    const { blocked, prompts } = inst === host && ['lock-screen', 'suspend'].includes(stop) ? hostState : await qaState(inst);
+    assert.deepEqual(blocked, [], `${inst.role} attempted non-loopback requests`);
+    if (inst === helper) assert.deepEqual(prompts, [], 'helper showed a native dialog');
+  }
+  pass('no non-loopback requests; no unexpected dialogs');
+}
+
+// ---------------------------------------------------------------- teardown
+let finishing = false;
+async function finish(code, message) {
+  if (finishing) return;
+  finishing = true;
+  for (const app of apps) {
+    const proc = processes.get(app);
+    if (proc.exitCode !== null || proc.signalCode !== null) continue;
+    await withTimeout(app.close(), 5000, 'close').catch(() => proc.kill('SIGKILL'));
+  }
+  for (const child of children) child.kill('SIGKILL');
+  for (const fn of cleanup.reverse()) await Promise.resolve().then(fn).catch(() => {});
+  console.log(code === 0 ? 'RESULT: PASS' : `RESULT: ${code === 2 ? 'UNAVAILABLE' : 'FAIL'} — ${clip(message, 600)}`);
+  process.exit(code);
+}
+
+const watchdog = setTimeout(() => finish(1, `overall timeout after ${TOTAL_MS} ms`), TOTAL_MS);
+watchdog.unref();
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => finish(1, `interrupted (${sig})`));
+
+rehearse().then(
+  () => finish(0),
+  async (error) => {
+    if (error instanceof Unavailable) return finish(2, error.message);
+    for (const inst of apps) {
+      for (const w of inst.windows()) {
+        const view = await w.evaluate(() => document.querySelector('[data-view]:not([hidden])')?.dataset.view).catch(() => '');
+        const notice = await w.locator('#notice-text').textContent({ timeout: 300 }).catch(() => '');
+        console.log(`[session] state: ${clip(w.url().split('/').pop(), 40)} view=${view} notice=${clip(notice, 120)}`);
+      }
+    }
+    return finish(1, error.message);
+  },
+);

@@ -1,0 +1,105 @@
+// Disposable Electron fixture for the WindowHarbor native smoke test.
+// Opens a "support" window (labeled input + button) and a "decoy" window that
+// holds focus. Talks to the test runner over stdin/stdout, one JSON per line.
+'use strict';
+const { app, BrowserWindow } = require('electron');
+const path = require('node:path');
+const readline = require('node:readline');
+
+const nonceArg = process.argv.find((a) => a.startsWith('--qa-nonce='));
+const nonce = nonceArg ? nonceArg.slice('--qa-nonce='.length) : 'manual';
+const SUPPORT_TITLE = `WindowHarbor QA Fixture ${nonce}`;
+const DECOY_TITLE = `WindowHarbor QA Decoy ${nonce}`;
+
+const focusEvents = { support: 0, decoy: 0 };
+let support;
+let decoy;
+
+function send(msg) {
+  process.stdout.write(JSON.stringify(msg) + '\n');
+}
+
+function makeWindow(title, file, opts) {
+  const win = new BrowserWindow({
+    title,
+    width: 420,
+    height: 260,
+    show: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    ...opts,
+  });
+  win.on('page-title-updated', (e) => e.preventDefault());
+  win.loadFile(path.join(__dirname, file), { query: { title } });
+  return win;
+}
+
+function whichFocused() {
+  const w = BrowserWindow.getFocusedWindow();
+  if (!w) return null;
+  if (w === support) return 'support';
+  if (w === decoy) return 'decoy';
+  return 'other';
+}
+
+async function state() {
+  const dom = await support.webContents.executeJavaScript(
+    `({
+      value: document.getElementById('qa-name').value,
+      status: document.getElementById('qa-status').textContent,
+      clicks: Number(document.body.dataset.clicks || 0),
+      pageFocusEvents: Number(document.body.dataset.focusEvents || 0),
+      hasFocus: document.hasFocus(),
+    })`,
+    true,
+  );
+  return { ...dom, focused: whichFocused(), focusEvents: { ...focusEvents } };
+}
+
+app.whenReady().then(async () => {
+  // Make sure Chromium exposes its accessibility tree to agent-desktop.
+  app.setAccessibilitySupportEnabled(true);
+
+  support = makeWindow(SUPPORT_TITLE, 'support.html', { x: 80, y: 80 });
+  decoy = makeWindow(DECOY_TITLE, 'decoy.html', { x: 540, y: 80 });
+  support.on('focus', () => focusEvents.support++);
+  decoy.on('focus', () => focusEvents.decoy++);
+
+  await Promise.all([
+    new Promise((r) => support.once('ready-to-show', r)),
+    new Promise((r) => decoy.once('ready-to-show', r)),
+  ]);
+  support.showInactive();
+  decoy.show();
+  // The fixture puts its own decoy in front so focus has a known baseline.
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  decoy.focus();
+  await new Promise((r) => setTimeout(r, 500));
+  // Baseline counters start after the fixture's own setup focus.
+  focusEvents.support = 0;
+  focusEvents.decoy = 0;
+
+  send({ type: 'ready', pid: process.pid, supportTitle: SUPPORT_TITLE, decoyTitle: DECOY_TITLE });
+
+  const rl = readline.createInterface({ input: process.stdin });
+  rl.on('line', async (line) => {
+    let req;
+    try {
+      req = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (req.type === 'state') {
+      try {
+        send({ type: 'state', id: req.id, state: await state() });
+      } catch (err) {
+        send({ type: 'state', id: req.id, error: String(err) });
+      }
+    } else if (req.type === 'quit') {
+      app.exit(0);
+    }
+  });
+  // Runner went away: never linger.
+  rl.on('close', () => app.exit(0));
+});
+
+app.on('window-all-closed', () => app.exit(0));

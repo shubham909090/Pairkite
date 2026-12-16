@@ -1,0 +1,241 @@
+// Wire protocol shared by the host, the helper, the local agent IPC and the tests.
+// Pure TypeScript: no Electron or Node imports, so the renderer can use it too.
+
+export type Grant = 'view' | 'interact' | 'terminal';
+export type Grants = Record<Grant, boolean>;
+
+export const NO_GRANTS: Grants = { view: false, interact: false, terminal: false };
+
+export type EngineRequest =
+  | { op: 'status' }
+  | { op: 'windows' }
+  | { op: 'snapshot'; windowId: string }
+  | { op: 'click'; ref: string }
+  | { op: 'setValue'; ref: string; text: string }
+  | { op: 'terminal'; command: string };
+
+export type Op = EngineRequest['op'];
+
+export type AgentResponse = { ok: true; result: unknown } | { ok: false; error: string };
+
+/** Which host grant each engine operation needs. */
+export const GRANT_FOR_OP: Record<Op, Grant> = {
+  status: 'view',
+  windows: 'view',
+  snapshot: 'view',
+  click: 'interact',
+  setValue: 'interact',
+  terminal: 'terminal',
+};
+
+export const LIMITS = {
+  id: 256,
+  text: 100_000,
+  command: 8_000,
+  name: 60,
+};
+
+export class ProtocolError extends Error {}
+
+function str(value: unknown, field: string, max: number, allowEmpty = false): string {
+  if (typeof value !== 'string') throw new ProtocolError(`"${field}" must be a string`);
+  if (!allowEmpty && value.length === 0) throw new ProtocolError(`"${field}" must not be empty`);
+  if (value.length > max) throw new ProtocolError(`"${field}" is longer than ${max} characters`);
+  return value;
+}
+
+/** Validates an untrusted request and returns a clean copy with only the known fields. */
+export function parseEngineRequest(input: unknown): EngineRequest {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ProtocolError('Request must be an object');
+  }
+  const r = input as Record<string, unknown>;
+  switch (r.op) {
+    case 'status':
+    case 'windows':
+      return { op: r.op };
+    case 'snapshot':
+      return { op: 'snapshot', windowId: str(r.windowId, 'windowId', LIMITS.id) };
+    case 'click':
+      return { op: 'click', ref: str(r.ref, 'ref', LIMITS.id) };
+    case 'setValue':
+      return { op: 'setValue', ref: str(r.ref, 'ref', LIMITS.id), text: str(r.text, 'text', LIMITS.text, true) };
+    case 'terminal':
+      return { op: 'terminal', command: str(r.command, 'command', LIMITS.command) };
+    default:
+      throw new ProtocolError(`Unknown op ${JSON.stringify(r.op)}`);
+  }
+}
+
+export function parseGrants(input: unknown): Grants {
+  const g = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const grants = { view: g.view === true, interact: g.interact === true, terminal: g.terminal === true };
+  // Interacting needs element refs, which only come from a snapshot.
+  if (grants.interact) grants.view = true;
+  return grants;
+}
+
+export function cleanName(input: unknown, fallback: string): string {
+  if (typeof input !== 'string') return fallback;
+  // Strip control and bidi-override characters so a peer cannot spoof the approval text.
+  const cleaned = input
+    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '')
+    .trim()
+    .slice(0, LIMITS.name);
+  return cleaned || fallback;
+}
+
+export function describeRequest(r: EngineRequest): string {
+  switch (r.op) {
+    case 'status':
+      return 'Checked desktop status';
+    case 'windows':
+      return 'Listed open windows';
+    case 'snapshot':
+      return `Read window ${r.windowId}`;
+    case 'click':
+      return `Clicked element ${r.ref}`;
+    case 'setValue':
+      return `Set text of element ${r.ref} (${r.text.length} characters)`;
+    case 'terminal':
+      return `Terminal: ${r.command}`;
+  }
+}
+
+// ---- Peer messages (sent over the encrypted WebRTC data channel) ----
+
+export const PROTOCOL_VERSION = 1;
+
+export type PeerMessage =
+  | { t: 'hello'; v: number; name: string; proof: string }
+  | { t: 'welcome'; name: string; grants: Grants; proof: string }
+  | { t: 'deny'; reason: string }
+  | { t: 'grants'; grants: Grants }
+  | { t: 'req'; id: number; request: EngineRequest }
+  | { t: 'res'; id: number; response: AgentResponse }
+  | { t: 'bye'; reason: string }
+  // Link-level liveness, handled inside Link and never passed to the session code.
+  | { t: 'ping' }
+  | { t: 'pong' };
+
+/**
+ * The transcript binds the shared invite secret to this exact pair of DTLS
+ * certificates, so a signaling server that relays a man-in-the-middle cannot
+ * reuse a proof from one leg on the other.
+ */
+export function transcriptFor(hostFingerprint: string, helperFingerprint: string): string {
+  return `WindowHarbor/v${PROTOCOL_VERSION}|host=${hostFingerprint}|helper=${helperFingerprint}`;
+}
+
+/** Pulls the sha-256 DTLS fingerprint out of an SDP blob, normalised to upper case. */
+export function sdpFingerprint(sdp: string | undefined | null): string {
+  const match = /^a=fingerprint:sha-256 ([0-9A-Fa-f:]+)\s*$/m.exec(sdp ?? '');
+  if (!match) throw new ProtocolError('Connection has no sha-256 DTLS fingerprint');
+  return match[1].toUpperCase();
+}
+
+// ---- Invites ----
+
+export const INVITE_PREFIX = 'WH1';
+
+export interface ParsedInvite {
+  peerId: string;
+  secretHex: string;
+}
+
+/** Invite format: WH1-<32 hex peer id>-<64 hex secret>. Whitespace is ignored so it survives chat apps. */
+export function parseInvite(input: string): ParsedInvite {
+  const compact = input.replace(/\s+/g, '').toLowerCase();
+  const match = /^wh1-([0-9a-f]{32})-([0-9a-f]{64})$/.exec(compact);
+  if (!match) throw new ProtocolError('That does not look like a WindowHarbor invite code.');
+  return { peerId: `td${match[1]}`, secretHex: match[2] };
+}
+
+export function formatInvite(peerIdHex: string, secretHex: string): string {
+  return `${INVITE_PREFIX}-${peerIdHex}-${secretHex}`;
+}
+
+// ---- Framing: large messages are split so they fit the data channel's message limit ----
+//
+// The data channel is reliable and ordered, and a sender writes every frame of a
+// message synchronously, so at most one multi-part message is ever in flight.
+// FRAME_CHUNK is a UTF-8 byte budget for a frame's payload: with the header
+// (under 40 bytes) every frame stays below the 64 KiB SCTP message limit.
+
+export const FRAME_CHUNK = 60_000;
+export const MAX_MESSAGE = 32 * 1024 * 1024;
+/** UTF-16 units per chunk are at least a third of the byte budget (3-byte characters), less one split character. */
+const MAX_PARTS = Math.ceil(MAX_MESSAGE / (FRAME_CHUNK / 3 - 1));
+
+/** Splits text into chunks of at most `budget` UTF-8 bytes without breaking a surrogate pair. */
+function utf8Chunks(text: string, budget: number): string[] {
+  const chunks: string[] = [];
+  let start = 0;
+  let bytes = 0;
+  for (let i = 0; i < text.length; ) {
+    const c = text.charCodeAt(i);
+    let units = 1;
+    let size: number;
+    if (c < 0x80) size = 1;
+    else if (c < 0x800) size = 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        size = 4;
+        units = 2;
+      } else size = 3;
+    } else size = 3;
+    if (bytes + size > budget) {
+      chunks.push(text.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += size;
+    i += units;
+  }
+  chunks.push(text.slice(start));
+  return chunks;
+}
+
+export function frameMessage(message: PeerMessage, messageId: number): string[] {
+  const chunks = utf8Chunks(JSON.stringify(message), FRAME_CHUNK);
+  if (chunks.length === 1) return [`m${chunks[0]}`];
+  return chunks.map((chunk, i) => `p${messageId}:${i}:${chunks.length}:${chunk}`);
+}
+
+export class FrameReader {
+  private partial: { id: number; count: number; parts: string[]; size: number } | undefined;
+
+  /** Returns a complete message, or undefined while a multi-part message is still arriving. */
+  push(frame: string): unknown {
+    // A valid payload has at most FRAME_CHUNK UTF-8 bytes, so at most that many UTF-16 units.
+    if (frame.length > FRAME_CHUNK + 64) throw new ProtocolError('Frame too large');
+    if (frame.startsWith('m')) {
+      if (this.partial) throw new ProtocolError('Message interleaved with a multi-part message');
+      return JSON.parse(frame.slice(1));
+    }
+    const match = /^p(\d{1,15}):(\d{1,7}):(\d{1,7}):/.exec(frame);
+    if (!match) throw new ProtocolError('Malformed frame');
+    const [header, idText, indexText, countText] = match;
+    const id = Number(idText);
+    const index = Number(indexText);
+    const count = Number(countText);
+    const data = frame.slice(header.length);
+    if (count < 2 || count > MAX_PARTS || index >= count || data.length === 0 || data.length > FRAME_CHUNK) {
+      throw new ProtocolError('Bad frame header');
+    }
+    const entry = this.partial ?? { id, count, parts: [], size: 0 };
+    if (entry.id !== id || entry.count !== count || index !== entry.parts.length) {
+      throw new ProtocolError('Frames arrived out of order');
+    }
+    entry.size += data.length;
+    if (entry.size > MAX_MESSAGE) throw new ProtocolError('Message too large');
+    entry.parts.push(data);
+    if (entry.parts.length < count) {
+      this.partial = entry;
+      return undefined;
+    }
+    this.partial = undefined;
+    return JSON.parse(entry.parts.join(''));
+  }
+}

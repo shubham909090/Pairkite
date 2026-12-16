@@ -1,0 +1,42 @@
+{
+  "name": "windowharbor",
+  "productName": "WindowHarbor",
+  "version": "0.1.0",
+  "description": "Attended remote help for AI agents: a person approves, an agent helps through a real terminal and semantic GUI control.",
+  "license": "MIT",
+  "private": true,
+  "author": "Shubham Temak",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/start.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "dist": "npm run build -- --production && electron-builder --publish never",
+    "dist:mac": "npm run build -- --production && electron-builder --mac --publish never",
+    "dist:win": "npm run build -- --production && electron-builder --win --publish never",
+    "pack:dir": "npm run build -- --production && electron-builder --dir --publish never"
+  },
+  "dependencies": {
+    "agent-desktop": "1.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "peerjs": "1.5.5",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "overrides": {
+    "tar": "8.1.9",
+    "app-builder-lib": {
+      "semver": "7.8.6"
+    }
+  }
+}

@@ -1,0 +1,424 @@
+// Electron main process. Two ways to start:
+//   WindowHarbor                  the window (get help / give help)
+//   WindowHarbor --mcp | --cli    agent entry points that talk to the running window over private local IPC
+
+import { BrowserWindow, app, clipboard, dialog, ipcMain, powerMonitor, screen, session, systemPreferences } from 'electron';
+import type { IpcMainInvokeEvent, WebContents } from 'electron';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseCliArgs } from '../agent/cli';
+import { serveStdio } from '../agent/mcpServer';
+import type { LocalRequest } from '../agent/tools';
+import { createEngine } from '../engine';
+import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, parseEngineRequest, parseGrants } from '../shared/protocol';
+import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
+import { HostInvite, InviteKey } from './auth';
+import { HostSession } from './hostSession';
+import { locateNativeBinary, nativeBinDir } from './nativeBinary';
+import { setupHandler } from './setupIpc';
+
+const argv = process.argv.slice(1);
+const agentMode = argv.includes('--mcp') ? 'mcp' : argv.includes('--cli') ? 'cli' : undefined;
+
+if (agentMode) runAgentEntry(agentMode);
+else runDesktopApp();
+
+// ---------------------------------------------------------------- agent entry
+
+function runAgentEntry(mode: 'mcp' | 'cli'): void {
+  app.dock?.hide();
+  // A headless agent process must never show Electron's modal error dialog (it
+  // blocks the CLI forever on macOS). Report on stderr and exit instead.
+  const fatal = (error: unknown) => {
+    const text = error instanceof Error ? error.message : String(error);
+    try {
+      process.stderr.write(`${text}\n`, () => app.exit(1));
+    } catch {
+      app.exit(1);
+    }
+  };
+  process.on('uncaughtException', fatal);
+  process.on('unhandledRejection', fatal);
+  const userData = app.getPath('userData');
+  // The endpoint is read per call so an agent started before the window still works.
+  // async: a missing endpoint becomes a rejected promise, never a synchronous throw.
+  const call = async (request: LocalRequest) => callAgentIpc(readEndpoint(userData), request);
+
+  if (mode === 'mcp') {
+    serveStdio(call, app.getVersion(), process.stdin, process.stdout).then(() => app.exit(0), fatal);
+    return;
+  }
+  const args = argv.slice(argv.indexOf('--cli') + 1);
+  let request: LocalRequest;
+  try {
+    request = parseCliArgs(args);
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    app.exit(args.length === 0 || args[0] === 'help' ? 0 : 2);
+    return;
+  }
+  call(request).then(
+    (result) => {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`, () => app.exit(0));
+    },
+    (error: unknown) => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`, () => app.exit(1));
+    },
+  );
+}
+
+// ---------------------------------------------------------------- desktop app
+
+interface NetworkConfig {
+  peerServer?: { host: string; port?: number; path?: string; secure?: boolean; key?: string };
+  iceServers?: RTCIceServer[];
+}
+
+function runDesktopApp(): void {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+
+  let mainWindow: BrowserWindow | undefined;
+  let banner: BrowserWindow | undefined;
+  let agentIpc: AgentIpcServer | undefined;
+
+  // ---- host state (this computer is being helped)
+  let hostInvite: HostInvite | undefined;
+  const hostSession = new HostSession({
+    createEngine: () => {
+      const native = locateNativeBinary({
+        platform: process.platform,
+        arch: process.arch,
+        binDir: nativeBinDir(app.isPackaged, process.resourcesPath, app.getAppPath()),
+      });
+      Object.assign(process.env, native.env);
+      // WindowHarbor's own windows (approval, permissions, banner) must never be driven remotely.
+      const protectedPids = app.getAppMetrics().map((metric) => metric.pid);
+      return createEngine({ binary: native.binary, confirmCommand, protectedPids });
+    },
+    onActivity: (activity) => send('host:activity', activity),
+  });
+
+  // ---- helper state (this computer gives help; its local agent drives the remote one)
+  let helperKey: InviteKey | undefined;
+  let helper: { connected: boolean; hostName: string; grants: Grants } = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
+  let requestSeq = 0;
+  const pending = new Map<number, { resolve: (r: AgentResponse) => void; timer: NodeJS.Timeout }>();
+
+  function send(channel: string, payload?: unknown): void {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  }
+
+  // Terminal consent: a native dialog that shows the full command, defaulting to "Don't Run".
+  async function confirmCommand(command: string): Promise<boolean> {
+    if (!hostSession.isActive || !hostSession.currentGrants.terminal) return false;
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    parent?.show();
+    const options: Electron.MessageBoxOptions = {
+      type: 'warning',
+      title: 'Run a command?',
+      message: `${hostSession.helperName} wants to run this command on your computer`,
+      detail: `${command}\n\nOnly click Run if you understand it and agree. You can end the session at any time.`,
+      buttons: ["Don't Run", 'Run'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    };
+    const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    return response === 1 && hostSession.isActive && hostSession.currentGrants.terminal;
+  }
+
+  function endHostSession(notifyRenderer: boolean): void {
+    const wasActive = hostSession.isActive;
+    hostSession.end();
+    hostInvite?.cancel();
+    hostInvite = undefined;
+    closeBanner();
+    if (wasActive && notifyRenderer) send('host:forceEnd');
+  }
+
+  function sessionInProgress(): boolean {
+    return hostSession.isActive || hostInvite !== undefined || helper.connected || helperKey !== undefined;
+  }
+
+  // Fail closed when the person can no longer see or stop the session (screen
+  // locked, computer suspended, main window's renderer gone): tear everything
+  // down right away, then quit cleanly. Nothing in progress: leave the app alone.
+  function interruptSessions(reason: string): void {
+    if (!sessionInProgress()) return;
+    console.error(`WindowHarbor: ending session (${reason}).`);
+    endHostSession(false);
+    endHelperSession();
+    app.quit();
+  }
+
+  function endHelperSession(): void {
+    helperKey = undefined;
+    helper = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
+    for (const [id, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.resolve({ ok: false, error: 'The session ended.' });
+      pending.delete(id);
+    }
+  }
+
+  // ---- requests arriving from the local agent (helper side)
+  async function handleLocalAgent(raw: unknown): Promise<unknown> {
+    const local = raw as LocalRequest;
+    if (local?.kind === 'session') {
+      return helper.connected
+        ? { connected: true, helping: helper.hostName, grants: helper.grants }
+        : { connected: false, hint: 'Ask the user to open WindowHarbor, choose "Give help" and paste the invite code they received.' };
+    }
+    if (local?.kind !== 'engine') throw new Error('Unknown request');
+    if (!helper.connected) throw new Error('WindowHarbor is not connected to anyone yet. Ask the user to join a session in the WindowHarbor window.');
+    const request = parseEngineRequest(local.request);
+    const id = ++requestSeq;
+    send('helper:activity', { at: Date.now(), summary: describeRequest(request), outcome: 'sent' });
+    const response = await new Promise<AgentResponse>((resolve) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        resolve({ ok: false, error: 'The remote computer did not answer in time.' });
+      }, 15 * 60 * 1000);
+      pending.set(id, { resolve, timer });
+      send('helper:request', { id, request });
+    });
+    if (!response.ok) throw new Error(response.error);
+    return response.result;
+  }
+
+  // ---- renderer IPC. Only the main window may call these.
+  function handle(channel: string, fn: (...args: any[]) => unknown, allowBanner = false): void {
+    ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+      const ok = event.sender === mainWindow?.webContents || (allowBanner && event.sender === banner?.webContents);
+      if (!ok) throw new Error('Not allowed');
+      return fn(...args);
+    });
+  }
+
+  handle('app:config', () => ({
+    platform: process.platform,
+    version: app.getVersion(),
+    network: loadNetworkConfig(),
+    agentCommand: agentCommand(),
+    accessibility: accessibilityTrusted(false),
+  }));
+  handle('app:copy', (text: unknown) => clipboard.writeText(String(text)));
+  handle('app:accessibility', () => accessibilityTrusted(true));
+  // Agent setup: read-only status, or an explicit, natively confirmed registration via the agent's official CLI.
+  // One-click registration only in the installed app, so a dev checkout never writes its own path into agent configs.
+  handle('app:setup', setupHandler(() => mainWindow, agentCommand, app.isPackaged));
+
+  handle('host:invite', () => {
+    endHostSession(false);
+    const { key, invite } = InviteKey.generate();
+    hostInvite = new HostInvite(key);
+    return { invite, peerId: key.peerId, expiresAt: hostInvite.expiresAt };
+  });
+  handle('host:cancel', () => endHostSession(false));
+  handle('host:check', (transcript: string, proof: unknown) => {
+    if (!hostInvite) return { ok: false, reason: 'Not sharing right now.', inviteClosed: true };
+    return hostInvite.checkHelper(String(transcript), proof);
+  });
+  handle('host:approve', (transcript: string, helperName: unknown, grants: unknown) => {
+    if (!hostInvite) throw new Error('Not sharing right now.');
+    const proof = hostInvite.approve(String(transcript));
+    hostInvite = undefined;
+    const granted = hostSession.start(cleanName(helperName, 'Helper'), grants);
+    showBanner();
+    return { proof, grants: granted };
+  });
+  handle('host:grants', (grants: unknown) => {
+    const updated = hostSession.setGrants(grants);
+    updateBanner();
+    return updated;
+  });
+  handle('host:end', () => endHostSession(false));
+  handle('host:request', (request: unknown) => hostSession.handle(request));
+  handle('banner:end', () => endHostSession(true), true);
+  handle('banner:focus', () => mainWindow?.show(), true);
+
+  handle('helper:join', (invite: unknown) => {
+    endHelperSession();
+    helperKey = InviteKey.fromInvite(String(invite));
+    return { peerId: helperKey.peerId };
+  });
+  handle('helper:proof', (transcript: string) => {
+    if (!helperKey) throw new Error('No invite');
+    return { proof: helperKey.proof('helper', String(transcript)), code: helperKey.verificationCode(String(transcript)) };
+  });
+  handle('helper:verifyHost', (transcript: string, proof: unknown, hostName: unknown, grants: unknown) => {
+    if (!helperKey || !helperKey.verify('host', String(transcript), proof)) {
+      endHelperSession();
+      return false;
+    }
+    helperKey = undefined;
+    helper = { connected: true, hostName: cleanName(hostName, 'Remote computer'), grants: parseGrants(grants) };
+    return true;
+  });
+  handle('helper:grants', (grants: unknown) => {
+    if (helper.connected) helper.grants = parseGrants(grants);
+  });
+  handle('helper:respond', (id: number, response: AgentResponse) => {
+    const entry = pending.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    pending.delete(id);
+    entry.resolve(response && typeof response === 'object' && 'ok' in response ? response : { ok: false, error: 'Malformed response' });
+  });
+  handle('helper:end', () => endHelperSession());
+
+  // ---- windows
+  function createMainWindow(): void {
+    mainWindow = new BrowserWindow({
+      width: 920,
+      height: 640,
+      minWidth: 760,
+      minHeight: 540,
+      show: false,
+      title: 'WindowHarbor',
+      backgroundColor: '#00000000',
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+      vibrancy: process.platform === 'darwin' ? 'sidebar' : undefined,
+      backgroundMaterial: process.platform === 'win32' ? 'mica' : undefined,
+      autoHideMenuBar: true,
+      webPreferences: secureWebPreferences(),
+    });
+    mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+    mainWindow.once('ready-to-show', () => mainWindow?.show());
+    mainWindow.on('closed', () => {
+      mainWindow = undefined;
+      app.quit();
+    });
+    // The renderer holds the peer connection and the consent UI; without it the person cannot see or stop anything.
+    mainWindow.webContents.on('render-process-gone', (_event, details) => interruptSessions(`window ${details.reason}`));
+  }
+
+  function showBanner(): void {
+    if (banner && !banner.isDestroyed()) {
+      updateBanner();
+      return;
+    }
+    const display = screen.getPrimaryDisplay().workArea;
+    const width = 560;
+    banner = new BrowserWindow({
+      width,
+      height: 52,
+      x: Math.round(display.x + (display.width - width) / 2),
+      y: display.y + 8,
+      frame: false,
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      transparent: true,
+      hasShadow: true,
+      webPreferences: secureWebPreferences(),
+    });
+    banner.setAlwaysOnTop(true, 'screen-saver');
+    banner.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    banner.loadFile(path.join(__dirname, 'renderer', 'banner.html'));
+    // showInactive: the banner must never take the keyboard away from the person.
+    banner.once('ready-to-show', () => {
+      banner?.showInactive();
+      updateBanner();
+    });
+    // A banner that cannot render is an invisible session: end it like a closed banner.
+    banner.webContents.on('render-process-gone', () => {
+      if (hostSession.isActive) endHostSession(true);
+    });
+    banner.on('closed', () => {
+      banner = undefined;
+      // Closing the banner any other way still ends the session: no invisible sessions.
+      if (hostSession.isActive) endHostSession(true);
+    });
+  }
+
+  function updateBanner(): void {
+    if (banner && !banner.isDestroyed()) {
+      banner.webContents.send('banner:state', { helperName: hostSession.helperName, grants: hostSession.currentGrants });
+    }
+  }
+
+  function closeBanner(): void {
+    const b = banner;
+    banner = undefined;
+    if (b && !b.isDestroyed()) b.destroy();
+  }
+
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.on('web-contents-created', (_event, contents: WebContents) => {
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-navigate', (event) => event.preventDefault());
+    contents.on('will-attach-webview', (event) => event.preventDefault());
+  });
+
+  app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', () => {
+    endHostSession(false);
+    endHelperSession();
+    agentIpc?.stop();
+  });
+
+  app.whenReady().then(async () => {
+    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
+    agentIpc = new AgentIpcServer(app.getPath('userData'), handleLocalAgent);
+    try {
+      await agentIpc.start();
+    } catch (error) {
+      console.error('WindowHarbor: local agent channel unavailable:', error);
+    }
+    createMainWindow();
+    powerMonitor.on('lock-screen', () => interruptSessions('screen locked'));
+    powerMonitor.on('suspend', () => interruptSessions('system suspend'));
+  });
+
+  function agentCommand(): { command: string; args: string[] } {
+    return app.isPackaged
+      ? { command: process.execPath, args: ['--mcp'] }
+      : { command: process.execPath, args: [app.getAppPath(), '--mcp'] };
+  }
+
+  function loadNetworkConfig(): NetworkConfig {
+    // Optional overrides for people who run their own PeerJS server or TURN relay.
+    const file = path.join(app.getPath('userData'), 'network.json');
+    let config: NetworkConfig = {};
+    try {
+      if (existsSync(file)) config = JSON.parse(readFileSync(file, 'utf8')) as NetworkConfig;
+    } catch (error) {
+      console.error('WindowHarbor: ignoring invalid network.json:', error);
+    }
+    return config;
+  }
+}
+
+function secureWebPreferences(): Electron.WebPreferences {
+  return {
+    preload: path.join(__dirname, 'preload.js'),
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    webSecurity: true,
+    spellcheck: false,
+    devTools: !app.isPackaged,
+  };
+}
+
+function accessibilityTrusted(prompt: boolean): boolean {
+  if (process.platform !== 'darwin') return true;
+  return systemPreferences.isTrustedAccessibilityClient(prompt);
+}

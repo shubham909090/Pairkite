@@ -1,0 +1,88 @@
+# Session rehearsal (manual, localhost only)
+
+An end-to-end run of a full WindowHarbor session between **two real app instances** on one machine:
+invite → matching verification codes → host approval → native status → shell refused/approved/denied →
+live revoke → stop from the banner. It checks the helper's agent entry points (`--cli` and `--mcp`) at each stage.
+
+This is a separate dev-only package. It is not part of the app bundle (`electron-builder.yml` ships only `dist/`
+and `package.json`), not part of `npm test` or `npm run check`, and runs as a separate CI step.
+
+## What is real, and what is simulated
+
+| Part | Real or simulated |
+| --- | --- |
+| Two Electron instances of the built app (`electron .` from the repo root, `dist/`) | **Real**. Each has its own throwaway `--user-data-dir`, a throwaway `HOME`, and `--use-mock-keychain`. |
+| Signaling | **Real** PeerJS against a **local** `PeerServer` on `127.0.0.1` with a random port. The public PeerJS cloud is never used. |
+| WebRTC media path | **Real** data channel. The only ICE server is a loopback TURN relay (`node-turn`, `127.0.0.1`, random UDP port, random credentials). |
+| Invite, codes, approval, grants, revoke, stop | **Real**, driven by clicks in the app's own windows (Playwright). |
+| Helper `--cli` and `--mcp` | **Real** child processes talking to the running helper window over its private local IPC. |
+| Native engine `status` | **Real**, read-only (`agent-desktop status` on the host side). |
+| Shell command | **Real**. The host runs `printf QA-approved` on macOS or `[Console]::Write('QA-approved')` on Windows. |
+| Host's native "Run a command?" dialog | **Simulated**. The stub answers *Run* only for the exact command for that platform (and the app's exact consent text after it). Anything else gets *Don't Run*. Every prompt is recorded, and the test checks the exact list. The helper's dialog stub always answers *Don't Run* and must never be called. |
+
+It never calls `windows`, `snapshot`, `click` or `set-value`, so it does not read or drive any real desktop window.
+Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devtools:` or loopback, and the run fails if one was attempted.
+
+## Prerequisites
+
+- macOS or Windows (the native `status` step needs one), Node 22 or later.
+- The repo's own dependencies are installed (`npm ci` in the repo root) and the app is built.
+- An unlocked desktop. Two WindowHarbor windows and a banner open for about 15–30 seconds. Don't click them.
+- Run it alone. Don't run a second copy or a normal WindowHarbor session at the same time.
+- No Accessibility permission is needed: `status` works without it, and the test never requests it.
+
+## Run
+
+Use the development runtime. The packaged builds disable the inspector this rehearsal requires.
+
+From the repo root:
+
+```sh
+npm run build                  # compile dist/ (the rehearsal runs `electron .` against it)
+npm ci --prefix qa/session     # once: installs only into qa/session/node_modules (scripts disabled by qa/session/.npmrc)
+node qa/session/rehearsal.mjs  # or: npm run rehearse --prefix qa/session
+```
+
+Options (environment variables):
+
+| Variable | Effect |
+| --- | --- |
+| `TD_QA_STOP` | Defaults to `button`. Set to `lock-screen`, `suspend` or `banner-loss` to simulate the matching Electron event in the test host instead of clicking End. This does not lock or suspend the machine. |
+| `TD_QA_VERBOSE=1` | Also print renderer console output, Electron stderr and TURN logs (each line truncated). |
+| `TD_QA_SHOTS=/abs/dir` | Save screenshots of the app's own windows (home, approve, connected, active, banner) to that folder. |
+| `TD_QA_TIMEOUT_MS=180000` | Overall time limit. Default 180 s. When it runs out, everything is shut down and the run fails. |
+
+## Results
+
+Each step prints `[session] PASS …`. By default only page errors and warnings are logged. The last line is one of:
+
+| Last line | Exit code | Meaning |
+| --- | --- | --- |
+| `RESULT: PASS` | 0 | Every check passed. |
+| `RESULT: FAIL — …` | 1 | A check failed or timed out. Before this line, it prints the visible view and notice text of each window. |
+| `RESULT: UNAVAILABLE — …` | 2 | A prerequisite is missing (no `dist/`, no Electron, unsupported OS). Nothing was tested. |
+
+## Steps checked
+
+1. Both instances load their own local `network.json` (port check through `window.harbor.config()`).
+2. Before the session: `--cli session` says not connected, and `--cli status` fails. MCP `initialize` works, `tools/list` returns exactly the 7 tools, `remote_session` says not connected, and `remote_status` is an error.
+3. The host invites and the helper joins. The verification codes on both sides are equal. Before approval, the helper is still not connected.
+4. The host approves with **view only**. `--cli session` reports `helping: "QA Host"` and `{view: true, interact: false, terminal: false}`.
+5. `--cli status` and MCP `remote_status` return the host's real native status, and the platform matches this OS.
+6. `terminal` without the grant is refused, and the host shows **no** prompt.
+7. The host grants terminal live. The approved command returns `stdout: "QA-approved"`, the other command is denied, and the prompt log is exactly those two commands.
+8. The host unchecks view live, and `status` is refused afterwards.
+9. *End* on the banner stops the session. The helper shows its notice, and CLI and MCP report not connected.
+10. Neither instance attempted a non-loopback request, and the helper showed no dialog.
+
+## Cleanup and isolation
+
+- Everything lives in one `td-session-*` folder under `/tmp` (or `%TEMP%` on Windows): both profiles, the throwaway `HOME`, and the agent IPC endpoints. The folder is deleted at exit, including after a failure, a timeout or Ctrl+C.
+- The test closes the apps (and kills them after 5 s if needed), kills any leftover CLI/MCP child, and stops `PeerServer` and TURN.
+- Each CLI call has a 10 s limit and each MCP process a 10 s limit. Both are killed with SIGKILL when the limit runs out.
+
+## Files
+
+- `rehearsal.mjs`: the runner.
+- `package.json`, `package-lock.json`: the dev-only dependencies `playwright-core@1.60.0`, `peer@1.0.2` and `node-turn@0.0.6`. `node-turn` is used only as a loopback relay. The test package pins patched versions of transitive dependencies.
+- `.npmrc`: exact versions, no install scripts.

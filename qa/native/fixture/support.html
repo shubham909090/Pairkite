@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>WindowHarbor QA Fixture</title>
+    <style>
+      body { font: 14px system-ui, sans-serif; margin: 20px; }
+      label, input, button, output { display: block; margin-bottom: 10px; }
+    </style>
+  </head>
+  <body data-clicks="0" data-focus-events="0">
+    <label for="qa-name">QA Name</label>
+    <input id="qa-name" type="text" aria-label="QA Name" autocomplete="off" />
+    <button id="qa-apply" type="button">QA Apply</button>
+    <output id="qa-status" aria-live="polite">idle</output>
+    <script src="support.js"></script>
+  </body>
+</html>

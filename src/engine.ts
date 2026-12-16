@@ -1,0 +1,809 @@
+// Host-side engine for attended remote support.
+//
+// Two capabilities, both local and bounded:
+//   - semantic, headless UI control through the bundled agent-desktop executable
+//     (window IDs and refs from this engine's own current snapshots only), and
+//   - one-shot shell commands, each approved locally (exact text) before it runs.
+//
+// This file itself opens no network connection, never adds `--headed`, never asks
+// the OS for permissions and never elevates. An approved shell command runs with
+// the signed-in user's rights and can do anything that user can, network included.
+// Grant checks and session prompts live outside this file.
+//
+// Process cleanup, honestly stated:
+//   - macOS/Linux: every child gets its own process group. When the direct child
+//     exits, times out or the engine closes, whatever is still in that group is
+//     killed. A descendant that calls setsid()/setpgid() (daemons, `nohup setsid`)
+//     leaves the group and cannot be found; the engine then stops reading its
+//     pipes 250 ms after the shell exits, so no call waits on it.
+//   - Windows: approved commands run inside a Job Object with KILL_ON_JOB_CLOSE,
+//     created by the PowerShell bootstrap through Add-Type/P-Invoke (standard
+//     .NET and kernel32 APIs, no service, no driver). When PowerShell exits or is
+//     killed, Windows ends every process still in the job. Work handed to a
+//     process outside the job (a document opened in an already-running app, a
+//     scheduled task, a service, WMI/COM activation) is not contained. If the job
+//     cannot be created (for example Constrained Language Mode), the command still
+//     runs, the result says so, and cleanup falls back to `taskkill /T` while the
+//     shell is alive. agent-desktop itself is stopped with `taskkill /T`.
+//   Every wait is bounded: a call settles at most a few seconds after its deadline
+//   or after close(), whatever its descendants do.
+
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { accessSync, constants as fsConstants, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+
+export type EngineRequest =
+  | { op: "status" }
+  | { op: "windows" }
+  | { op: "snapshot"; windowId: string }
+  | { op: "click"; ref: string }
+  | { op: "setValue"; ref: string; text: string }
+  | { op: "terminal"; command: string };
+
+export interface EngineOptions {
+  /** Absolute path to the bundled agent-desktop executable. */
+  binary: string;
+  /** Local approval of the exact command text. Anything but `true` denies. */
+  confirmCommand: (command: string) => Promise<boolean>;
+  /**
+   * Extra process IDs whose windows must never be listed, observed or acted on
+   * (for example an Electron helper that owns host UI). The engine always adds
+   * its own process ID and its parent's.
+   */
+  protectedPids?: readonly number[];
+  /** Shell command deadline. Default 60 s, clamped to 1 s .. 10 min. */
+  terminalTimeoutMs?: number;
+}
+
+export interface Engine {
+  run(request: unknown): Promise<unknown>;
+  close(): void;
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type Result = { ok: true; [key: string]: Json } | { ok: false; error: { code: string; message: string; [key: string]: Json } };
+
+export const LIMITS = Object.freeze({
+  commandChars: 8192,
+  textBytes: 128 * 1024, // agent-desktop's own --stdin cap
+  terminalStreamBytes: 64 * 1024,
+  desktopOutputBytes: 8 * 1024 * 1024,
+  windows: 100,
+  controls: 600,
+  stringChars: 300,
+  trackedWindows: 16,
+  snapshotDepth: 30,
+});
+
+const DESKTOP_DEADLINE_MS = { status: 15_000, windows: 15_000, snapshot: 25_000, action: 20_000 } as const;
+// IDs agent-desktop prints: snapshot ids are [A-Za-z0-9_-]{3,64}; refs are @<snapshot>:e<N>.
+const REF_RE = /^@([A-Za-z0-9_-]{3,64}):e(\d{1,7})$/;
+const WINDOW_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+
+class Refusal extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function refuse(code: string, message: string): never {
+  throw new Refusal(code, message);
+}
+
+// ---------- request validation (exact shapes, no extra fields) ----------
+
+function parseRequest(raw: unknown): EngineRequest {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) refuse("INVALID_REQUEST", "Request must be a plain object.");
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) refuse("INVALID_REQUEST", "Request must be a plain object.");
+  const r = raw as Record<string, unknown>;
+  const keys = Object.keys(r).sort().join(",");
+  const str = (k: string) => {
+    const v = r[k];
+    if (typeof v !== "string") refuse("INVALID_REQUEST", `Field "${k}" must be a string.`);
+    if (v.includes("\0")) refuse("INVALID_REQUEST", `Field "${k}" must not contain NUL.`);
+    return v;
+  };
+  const shape = (expected: string) => {
+    if (keys !== expected) refuse("INVALID_REQUEST", `Op "${String(r.op)}" takes exactly: ${expected}.`);
+  };
+  switch (r.op) {
+    case "status":
+    case "windows":
+      shape("op");
+      return { op: r.op };
+    case "snapshot":
+      shape("op,windowId");
+      return { op: "snapshot", windowId: str("windowId") };
+    case "click":
+      shape("op,ref");
+      return { op: "click", ref: str("ref") };
+    case "setValue":
+      shape("op,ref,text");
+      return { op: "setValue", ref: str("ref"), text: str("text") };
+    case "terminal":
+      shape("command,op");
+      return { op: "terminal", command: str("command") };
+    default:
+      refuse("INVALID_REQUEST", "Unknown op. Use status, windows, snapshot, click, setValue or terminal.");
+  }
+}
+
+// ---------- bounded process runner ----------
+
+const isWindows = process.platform === "win32";
+/** After the direct child exits, how long its pipes may stay open (held by an escaped descendant). */
+const PIPE_GRACE_MS = 250;
+/** After a kill (deadline or close), how long before the call settles regardless. */
+const KILL_GRACE_MS = 2000;
+
+interface RunOutcome {
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  killed: boolean;
+  /** POSIX: processes were still in the command's process group after it exited, and were killed. */
+  leftovers: boolean;
+  /** The direct child exited but something outside its reach still held its output pipes. */
+  pipesHeld: boolean;
+  stdout: Buffer;
+  stderr: Buffer;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  durationMs: number;
+  spawnError?: string;
+}
+
+interface Proc {
+  child: ChildProcess;
+  exited: boolean;
+  /** Engine close: stop it now and settle soon whatever its descendants do. */
+  abort(sync: boolean): void;
+}
+
+function systemRoot(): string {
+  const root = process.env.SystemRoot ?? process.env.windir;
+  return root && isAbsolute(root) ? root : "C:\\Windows";
+}
+
+/** Kill what is left in a POSIX process group. True if anything was there. */
+function sweepGroup(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+  } catch {
+    return false; // empty group (ESRCH)
+  }
+  try {
+    process.kill(-pgid, "SIGKILL");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function stopProcess(p: Proc, sync: boolean): void {
+  const pid = p.child.pid;
+  if (pid === undefined) return;
+  if (!isWindows) {
+    // While the leader is alive its pid is the group id. After it exits the
+    // exit handler has already swept the group once; never signal that id again,
+    // because a recycled pid could own it.
+    if (p.exited) return;
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try { p.child.kill("SIGKILL"); } catch { /* already gone */ }
+    }
+    return;
+  }
+  // Windows: parent links die with the parent, so `/T` only helps while the root
+  // is alive. Terminal commands are additionally held by their job object.
+  if (p.exited) return;
+  const taskkill = join(systemRoot(), "System32", "taskkill.exe");
+  const args = ["/pid", String(pid), "/T", "/F"];
+  const terminateRoot = () => {
+    if (!p.exited) try { p.child.kill("SIGKILL"); } catch { /* already gone */ }
+  };
+  if (sync) {
+    try { spawnSync(taskkill, args, { stdio: "ignore", windowsHide: true, timeout: 3000 }); } catch { /* fall through */ }
+    terminateRoot();
+    return;
+  }
+  try {
+    const tk = spawn(taskkill, args, { stdio: "ignore", windowsHide: true });
+    const guard = setTimeout(() => { try { tk.kill(); } catch { /* ignore */ } terminateRoot(); }, 3000);
+    guard.unref();
+    const done = () => { clearTimeout(guard); terminateRoot(); };
+    tk.once("error", done);
+    tk.once("exit", done);
+  } catch {
+    terminateRoot();
+  }
+}
+
+function runBounded(
+  file: string,
+  args: readonly string[],
+  opts: { env: NodeJS.ProcessEnv; cwd: string; input?: string; timeoutMs: number; maxBytes: number; track: Set<Proc> },
+): Promise<RunOutcome> {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(file, args as string[], {
+        cwd: opts.cwd,
+        env: opts.env,
+        shell: false,
+        windowsHide: true,
+        detached: !isWindows, // own process group on POSIX
+        stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      });
+    } catch (err) {
+      resolve({ exitCode: null, signal: null, timedOut: false, killed: false, leftovers: false, pipesHeld: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, durationMs: 0, spawnError: String((err as Error).message) });
+      return;
+    }
+    const out = { chunks: [] as Buffer[], bytes: 0, truncated: false };
+    const errOut = { chunks: [] as Buffer[], bytes: 0, truncated: false };
+    const collect = (sink: typeof out) => (chunk: Buffer) => {
+      const room = opts.maxBytes - sink.bytes;
+      if (room <= 0) { sink.truncated = true; return; }
+      const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
+      if (part.length < chunk.length) sink.truncated = true;
+      sink.chunks.push(part);
+      sink.bytes += part.length;
+    };
+    child.stdout?.on("data", collect(out));
+    child.stderr?.on("data", collect(errOut));
+
+    let timedOut = false;
+    let killed = false;
+    let leftovers = false;
+    let pipesHeld = false;
+    let spawnError: string | undefined;
+    let exitCode: number | null = null;
+    let exitSignal: string | null = null;
+    let settled = false;
+    const timers: NodeJS.Timeout[] = [];
+    const later = (ms: number, fn: () => void) => { timers.push(setTimeout(fn, ms)); };
+
+    const proc: Proc = {
+      child,
+      exited: false,
+      abort(sync: boolean) {
+        killed = true;
+        stopProcess(proc, sync);
+        if (!sync) later(KILL_GRACE_MS, finish);
+      },
+    };
+    opts.track.add(proc);
+
+    function finish(): void {
+      if (settled) return;
+      settled = true;
+      for (const t of timers) clearTimeout(t);
+      opts.track.delete(proc);
+      // Stop reading pipes an escaped descendant may still hold.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.stdin?.destroy();
+      resolve({
+        exitCode,
+        signal: exitSignal,
+        timedOut,
+        killed,
+        leftovers,
+        pipesHeld,
+        stdout: Buffer.concat(out.chunks),
+        stderr: Buffer.concat(errOut.chunks),
+        stdoutTruncated: out.truncated,
+        stderrTruncated: errOut.truncated,
+        durationMs: Date.now() - started,
+        spawnError,
+      });
+    }
+
+    later(opts.timeoutMs, () => {
+      timedOut = true;
+      stopProcess(proc, false);
+      later(KILL_GRACE_MS, finish);
+    });
+    child.on("error", (err) => {
+      spawnError = err.message;
+      if (child.pid === undefined) finish(); // never started
+    });
+    child.on("exit", (code, signal) => {
+      proc.exited = true;
+      exitCode = code;
+      exitSignal = signal;
+      // Same-group jobs the command left behind (`sleep 9 &`) die with it.
+      if (!isWindows && child.pid !== undefined) leftovers = sweepGroup(child.pid);
+      // Normally the pipes close at once; a setsid() escapee could hold them forever.
+      later(PIPE_GRACE_MS, () => { if (!settled) pipesHeld = true; finish(); });
+    });
+    child.on("close", (code, signal) => {
+      if (exitCode === null && code !== null) exitCode = code;
+      if (exitSignal === null && signal !== null) exitSignal = signal;
+      finish();
+    });
+    if (opts.input !== undefined && child.stdin) {
+      child.stdin.on("error", () => { /* child may exit before reading */ });
+      child.stdin.end(opts.input, "utf8");
+    }
+  });
+}
+
+// ---------- shaping output for the agent ----------
+
+function clip(value: unknown, max: number = LIMITS.stringChars): string | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+function pickError(env: Record<string, unknown>): Result {
+  const e = (env.error ?? {}) as Record<string, unknown>;
+  const disposition = (e.disposition ?? {}) as Record<string, unknown>;
+  const error: { code: string; message: string; [key: string]: Json } = {
+    code: typeof e.code === "string" ? e.code : "DESKTOP_ERROR",
+    message: clip(e.message, 1000) ?? "agent-desktop reported an error.",
+  };
+  const suggestion = clip(e.suggestion, 1000);
+  if (suggestion) error.suggestion = suggestion;
+  if (typeof disposition.delivery === "string") error.delivery = disposition.delivery;
+  // Only "safe" means nothing was sent; anything else must be re-observed first.
+  error.retry = disposition.retry === "safe" ? "safe" : "unsafe";
+  return { ok: false, error };
+}
+
+interface Control {
+  ref?: string;
+  role: string;
+  name?: string;
+  value?: string;
+  description?: string;
+  states?: string[];
+  actions?: string[];
+  depth: number;
+}
+
+function flattenTree(tree: unknown, refs: Set<string>): { controls: Control[]; omitted: number } {
+  const controls: Control[] = [];
+  let omitted = 0;
+  const walk = (node: unknown, depth: number) => {
+    if (node === null || typeof node !== "object") return;
+    const n = node as Record<string, unknown>;
+    const ref = typeof n.ref_id === "string" && REF_RE.test(n.ref_id) ? n.ref_id : undefined;
+    const name = clip(n.name);
+    const value = clip(n.value);
+    if (ref || name || value) {
+      if (controls.length >= LIMITS.controls) omitted++;
+      else {
+        const c: Control = { role: typeof n.role === "string" ? n.role : "unknown", depth };
+        if (ref) { c.ref = ref; refs.add(ref); }
+        if (name) c.name = name;
+        if (value) c.value = value;
+        const description = clip(n.description);
+        if (description) c.description = description;
+        const strs = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string").slice(0, 12) : []);
+        const states = strs(n.states);
+        if (states.length) c.states = states;
+        const actions = strs(n.available_actions);
+        if (actions.length) c.actions = actions;
+        controls.push(c);
+      }
+    }
+    if (Array.isArray(n.children)) for (const child of n.children) walk(child, depth + 1);
+  };
+  walk(tree, 0);
+  return { controls, omitted };
+}
+
+// ---------- engine ----------
+
+function cleanEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    // Inherited agent-desktop scope (session, home, agent id, helpers) is never reused.
+    if (k.toUpperCase().startsWith("AGENT_DESKTOP_")) continue;
+    if (k.toUpperCase() === "ELECTRON_RUN_AS_NODE") continue;
+    env[k] = v;
+  }
+  return { ...env, ...extra };
+}
+
+// ---------- command text the person approves ----------
+
+// Characters that render invisibly or reorder what is shown, so the approval
+// dialog could show something other than what runs: controls (C0/C1, CR),
+// format characters (bidi embeddings/overrides/isolates, LRM/RLM/ALM, zero-width
+// joiners and spaces, BOM, soft hyphen, tag characters), line/paragraph
+// separators, non-ASCII spaces, private-use, unassigned and lone surrogates,
+// plus blank-rendering letters and variation selectors.
+const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\p{Zs}͏ᅟᅠ឴឵᠋-᠏⠀ㅤ︀-️ﾠ\u{E0100}-\u{E01EF}]/u;
+
+/** Null when the text shows exactly what runs; otherwise why it is refused. */
+function unsafeCommandText(command: string): string | null {
+  let index = 0;
+  for (const ch of command) {
+    const cp = ch.codePointAt(0)!;
+    if (cp !== 0x09 && cp !== 0x0a && cp !== 0x20 && HIDDEN_RE.test(ch)) {
+      const hex = cp.toString(16).toUpperCase().padStart(4, "0");
+      return `The command contains U+${hex} at character ${index + 1}, which is invisible or reorders text, so the approval could show something other than what runs. Use plain text and \\n line breaks.`;
+    }
+    index += ch.length;
+  }
+  // Whitespace padding can push the real command out of the approval dialog's view.
+  if (/[ \t]{32,}/.test(command)) return "The command contains a run of 32 or more spaces or tabs, which can hide text in the approval dialog.";
+  if (/\n[ \t]*\n[ \t]*\n[ \t]*\n/.test(command)) return "The command contains three or more blank lines in a row, which can hide text in the approval dialog.";
+  return null;
+}
+
+// ---------- shells ----------
+
+// Windows PowerShell 5.1 bootstrap. The approved command arrives on stdin as UTF-8
+// (it never appears in a command line), output is UTF-8, the process joins a
+// kill-on-close job, and the exit code tells the truth.
+const POWERSHELL_BOOTSTRAP = String.raw`
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+$tdUtf8 = New-Object System.Text.UTF8Encoding $false
+try { [Console]::OutputEncoding = $tdUtf8 } catch { }
+$OutputEncoding = $tdUtf8
+$tdReader = New-Object System.IO.StreamReader -ArgumentList ([Console]::OpenStandardInput()), $tdUtf8
+$tdCommand = $tdReader.ReadToEnd()
+$tdReader.Dispose()
+try {
+  Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class WindowHarborJob {
+  [StructLayout(LayoutKind.Sequential)] struct Basic { public long A; public long B; public uint LimitFlags; public UIntPtr C; public UIntPtr D; public uint E; public UIntPtr F; public uint G; public uint H; }
+  [StructLayout(LayoutKind.Sequential)] struct Io { public ulong A, B, C, D, E, F; }
+  [StructLayout(LayoutKind.Sequential)] struct Extended { public Basic Basic; public Io Io; public UIntPtr A; public UIntPtr B; public UIntPtr C; public UIntPtr D; }
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref Extended info, int length);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  static IntPtr held;
+  public static void Contain() {
+    IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
+    if (job == IntPtr.Zero) throw new Win32Exception();
+    Extended info = new Extended();
+    info.Basic.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if (!SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(typeof(Extended)))) throw new Win32Exception();
+    if (!AssignProcessToJobObject(job, GetCurrentProcess())) throw new Win32Exception();
+    held = job; // never closed here: it closes when this process ends, ending the whole job
+  }
+}
+'@
+  [WindowHarborJob]::Contain()
+} catch {
+  [Console]::Error.WriteLine('WINDOWHARBOR_NO_JOB')
+}
+$Error.Clear()
+$global:LASTEXITCODE = 0
+try {
+  $tdBlock = [ScriptBlock]::Create($tdCommand)
+} catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
+  exit 1
+}
+$tdFailed = $false
+try {
+  & $tdBlock
+} catch {
+  $tdFailed = $true
+  [Console]::Error.WriteLine(($_ | Out-String).TrimEnd())
+}
+if ($tdFailed) { exit 1 }
+if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) { exit $global:LASTEXITCODE }
+# PowerShell 5.1 turns native stderr lines into NativeCommandError records when its
+# own stderr is redirected; those are output, not failures.
+if (@($Error | Where-Object { "$($_.FullyQualifiedErrorId)" -notlike 'NativeCommandError*' }).Count -gt 0) { exit 1 }
+exit 0
+`;
+const NO_JOB_MARKER = "WINDOWHARBOR_NO_JOB";
+
+function userShell(command: string): { file: string; args: string[]; input?: string } {
+  if (isWindows) {
+    return {
+      file: join(systemRoot(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(POWERSHELL_BOOTSTRAP, "utf16le").toString("base64")],
+      input: command,
+    };
+  }
+  const shell = process.env.SHELL;
+  const file = shell && isAbsolute(shell) && !/\s/.test(shell) ? shell : "/bin/sh";
+  return { file, args: ["-c", command] };
+}
+
+export function createEngine(options: EngineOptions): Engine {
+  if (!options || typeof options.confirmCommand !== "function") throw new TypeError("confirmCommand is required.");
+  const binary = options.binary;
+  if (typeof binary !== "string" || !isAbsolute(binary)) throw new TypeError("binary must be an absolute path.");
+  if (!statSync(binary).isFile()) throw new TypeError("binary must be a file.");
+  if (process.platform !== "win32") accessSync(binary, fsConstants.X_OK);
+
+  const protectedPids = new Set<number>([process.pid, process.ppid, ...(options.protectedPids ?? [])].filter((p) => Number.isInteger(p) && p > 0));
+  const terminalTimeoutMs = Math.min(600_000, Math.max(1000, Math.floor(options.terminalTimeoutMs ?? 60_000)));
+
+  // Private, per-engine agent-desktop state root: refmaps, sessions and traces never
+  // touch ~/.agent-desktop and are deleted on close.
+  const stateRoot = realpathSync(mkdtempSync(join(tmpdir(), "windowharbor-ad-")));
+  const desktopEnv = cleanEnv({ AGENT_DESKTOP_HOME: stateRoot });
+
+  const children = new Set<Proc>();
+  // windowId -> its current snapshot; snapshotId -> refs it returned.
+  const currentSnapshot = new Map<string, string>();
+  const snapshotRefs = new Map<string, { windowId: string; refs: Set<string> }>();
+  let closed = false;
+  let desktopQueue: Promise<unknown> = Promise.resolve();
+  let terminalBusy = false;
+
+  const killAll = () => { for (const p of [...children]) p.abort(false); };
+  // Host process exiting: only synchronous work runs now.
+  const killAllNow = () => { for (const p of [...children]) p.abort(true); };
+  process.once("exit", killAllNow);
+
+  async function desktop(args: string[], deadlineMs: number, input?: string): Promise<Record<string, unknown>> {
+    // Queued work that reaches this point after close() must not start a process.
+    if (closed) refuse("ENGINE_CLOSED", "The support session ended.");
+    const outcome = await runBounded(binary, args, {
+      env: desktopEnv,
+      cwd: stateRoot,
+      input,
+      timeoutMs: deadlineMs,
+      maxBytes: LIMITS.desktopOutputBytes,
+      track: children,
+    });
+    if (closed || outcome.killed) refuse("ENGINE_CLOSED", "The support session ended.");
+    if (outcome.spawnError) refuse("DESKTOP_UNAVAILABLE", `agent-desktop could not start: ${outcome.spawnError}`);
+    if (outcome.timedOut) refuse("DESKTOP_TIMEOUT", "agent-desktop did not answer in time; observe again before acting.");
+    if (outcome.stdoutTruncated) refuse("DESKTOP_OUTPUT_TOO_LARGE", "agent-desktop output exceeded the engine limit.");
+    try {
+      const parsed = JSON.parse(outcome.stdout.toString("utf8"));
+      if (parsed && typeof parsed === "object" && typeof parsed.ok === "boolean") return parsed;
+    } catch { /* fall through */ }
+    refuse("DESKTOP_BAD_OUTPUT", `agent-desktop returned no JSON envelope (exit ${outcome.exitCode}).`);
+  }
+
+  // Desktop calls run one at a time: actions on one window must not interleave.
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const guarded = () => {
+      if (closed) refuse("ENGINE_CLOSED", "The support session ended.");
+      return fn();
+    };
+    const next = desktopQueue.then(guarded, guarded);
+    desktopQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  async function listWindows(): Promise<{ visible: Record<string, Json>[]; hidden: number } | Result> {
+    const env = await desktop(["list-windows", "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.windows);
+    if (env.ok !== true) return pickError(env);
+    const data = Array.isArray(env.data) ? env.data : Array.isArray((env.data as Record<string, unknown>)?.windows) ? ((env.data as Record<string, unknown>).windows as unknown[]) : [];
+    const visible: Record<string, Json>[] = [];
+    let hidden = 0;
+    for (const w of data) {
+      if (!w || typeof w !== "object") continue;
+      const win = w as Record<string, unknown>;
+      const pid = typeof win.pid === "number" ? win.pid : NaN;
+      const id = typeof win.id === "string" ? win.id : "";
+      // A window with no provable owner is treated like the host's own.
+      if (!Number.isInteger(pid) || protectedPids.has(pid) || !WINDOW_ID_RE.test(id)) { hidden++; continue; }
+      if (visible.length >= LIMITS.windows) continue;
+      const entry: Record<string, Json> = { windowId: id, title: clip(win.title) ?? "", app: clip(win.app_name ?? win.app) ?? "", pid };
+      // agent-desktop reports WindowState { is_focused, minimized, accessible },
+      // nested as `state` or inline; older builds used `focused`.
+      const state = win.state && typeof win.state === "object" && !Array.isArray(win.state) ? (win.state as Record<string, unknown>) : win;
+      const flag = (...names: string[]) => {
+        for (const n of names) {
+          if (typeof state[n] === "boolean") return state[n] as boolean;
+          if (typeof win[n] === "boolean") return win[n] as boolean;
+        }
+        return undefined;
+      };
+      const focused = flag("is_focused", "focused");
+      const minimized = flag("minimized", "is_minimized");
+      const accessible = flag("accessible", "is_accessible");
+      if (focused !== undefined) entry.focused = focused;
+      if (minimized !== undefined) entry.minimized = minimized;
+      if (accessible !== undefined) entry.accessible = accessible;
+      visible.push(entry);
+    }
+    return { visible, hidden };
+  }
+
+  function ownedRef(ref: string): string {
+    const m = REF_RE.exec(ref);
+    if (!m) refuse("INVALID_REF", "Use a ref exactly as a snapshot returned it, like @s8f3k2p9:e12.");
+    const owner = snapshotRefs.get(m[1]);
+    if (!owner || currentSnapshot.get(owner.windowId) !== m[1]) refuse("STALE_REF", "That ref is not from the current snapshot of its window. Take a snapshot and use its refs.");
+    if (!owner.refs.has(ref)) refuse("UNKNOWN_REF", "That ref was not in the snapshot. Use a ref from its controls list.");
+    return ref;
+  }
+
+  function actionResult(env: Record<string, unknown>, extra: Record<string, Json>): Result {
+    if (env.ok !== true) return pickError(env);
+    const data = (env.data ?? {}) as Record<string, unknown>;
+    const disposition = (data.disposition ?? {}) as Record<string, unknown>;
+    const out: Result = { ok: true, ...extra, next: "Take a fresh snapshot to verify the result before the next step." };
+    if (typeof disposition.delivery === "string") out.delivery = disposition.delivery;
+    if (typeof data.effect === "string") out.effect = data.effect;
+    return out;
+  }
+
+  async function handle(req: EngineRequest): Promise<Result> {
+    switch (req.op) {
+      case "status":
+        return serial(async () => {
+          const env = await desktop(["status"], DESKTOP_DEADLINE_MS.status);
+          if (env.ok !== true) return pickError(env);
+          const d = (env.data ?? {}) as Record<string, unknown>;
+          const out: Result = { ok: true, platform: clip(d.platform) ?? process.platform, version: clip(d.version) ?? "unknown" };
+          if (d.permissions && typeof d.permissions === "object") out.permissions = JSON.parse(JSON.stringify(d.permissions)) as Json;
+          const session = d.session as Record<string, unknown> | undefined;
+          if (session && typeof session.state === "string") out.desktopSession = session.state;
+          return out;
+        });
+      case "windows":
+        return serial(async () => {
+          const listed = await listWindows();
+          if ("ok" in listed) return listed;
+          return { ok: true, windows: listed.visible, hiddenWindows: listed.hidden, next: "Snapshot a windowId to get its controls and refs." };
+        });
+      case "snapshot": {
+        const windowId = req.windowId;
+        if (!WINDOW_ID_RE.test(windowId)) refuse("INVALID_WINDOW_ID", "Use a windowId from the windows op.");
+        return serial(async () => {
+          // Re-list now: the window must exist and belong to an unprotected process.
+          const listed = await listWindows();
+          if ("ok" in listed) return listed;
+          const win = listed.visible.find((w) => w.windowId === windowId);
+          if (!win) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
+          const env = await desktop(
+            ["snapshot", `--window-id=${windowId}`, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"],
+            DESKTOP_DEADLINE_MS.snapshot,
+          );
+          if (env.ok !== true) return pickError(env);
+          const d = (env.data ?? {}) as Record<string, unknown>;
+          const snapshotId = typeof d.snapshot_id === "string" ? d.snapshot_id : "";
+          const window = (d.window ?? {}) as Record<string, unknown>;
+          if (!/^[A-Za-z0-9_-]{3,64}$/.test(snapshotId) || window.id !== windowId) refuse("DESKTOP_BAD_OUTPUT", "Snapshot did not match the requested window.");
+          const refs = new Set<string>();
+          const { controls, omitted } = flattenTree(d.tree, refs);
+          for (const r of refs) if (!r.startsWith(`@${snapshotId}:`)) refs.delete(r);
+          const previous = currentSnapshot.get(windowId);
+          if (previous) snapshotRefs.delete(previous);
+          currentSnapshot.delete(windowId);
+          currentSnapshot.set(windowId, snapshotId);
+          snapshotRefs.set(snapshotId, { windowId, refs });
+          while (currentSnapshot.size > LIMITS.trackedWindows) {
+            const [oldWindow, oldSnap] = currentSnapshot.entries().next().value as [string, string];
+            currentSnapshot.delete(oldWindow);
+            snapshotRefs.delete(oldSnap);
+          }
+          const out: Result = {
+            ok: true,
+            windowId,
+            title: clip(window.title) ?? "",
+            app: clip(d.app) ?? (win.app as string),
+            snapshotId,
+            complete: d.complete === true,
+            controls: controls as unknown as Json,
+            next: "Act with click or setValue on a ref from controls. Refs from earlier snapshots of this window no longer work.",
+          };
+          if (omitted) out.omittedControls = omitted;
+          if (d.complete !== true) out.note = "Snapshot is partial; missing controls are not proof of absence.";
+          return out;
+        });
+      }
+      case "click": {
+        return serial(async () => {
+          const ref = ownedRef(req.ref);
+          const env = await desktop(["click", ref, "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action);
+          return actionResult(env, { ref });
+        });
+      }
+      case "setValue": {
+        if (Buffer.byteLength(req.text, "utf8") > LIMITS.textBytes) refuse("TEXT_TOO_LARGE", `Text is limited to ${LIMITS.textBytes} bytes.`);
+        return serial(async () => {
+          const ref = ownedRef(req.ref);
+          // Text goes through stdin: never parsed as a flag, never visible in process arguments.
+          const env = await desktop(["set-value", ref, "--stdin", "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action, req.text);
+          return actionResult(env, { ref });
+        });
+      }
+      case "terminal":
+        return terminal(req.command);
+    }
+  }
+
+  async function terminal(command: string): Promise<Result> {
+    if (command.trim() === "") refuse("INVALID_REQUEST", "Command is empty.");
+    if (command.length > LIMITS.commandChars) refuse("COMMAND_TOO_LONG", `Commands are limited to ${LIMITS.commandChars} characters.`);
+    // Refused before the person is asked: the dialog must show exactly what would run.
+    const unsafe = unsafeCommandText(command);
+    if (unsafe) refuse("UNSAFE_COMMAND_TEXT", unsafe);
+    if (terminalBusy) refuse("TERMINAL_BUSY", "Another command is still running.");
+    terminalBusy = true;
+    try {
+      let approved = false;
+      try {
+        approved = (await options.confirmCommand(command)) === true;
+      } catch {
+        approved = false;
+      }
+      if (closed) refuse("ENGINE_CLOSED", "The support session ended. The command did not run.");
+      if (!approved) return { ok: false, error: { code: "COMMAND_DENIED", message: "The person at this computer did not approve the command. It did not run." } };
+      const { file, args, input } = userShell(command);
+      const outcome = await runBounded(file, args, {
+        env: cleanEnv({}),
+        cwd: homedir(),
+        input,
+        timeoutMs: terminalTimeoutMs,
+        maxBytes: LIMITS.terminalStreamBytes,
+        track: children,
+      });
+      if (outcome.spawnError && outcome.exitCode === null && !outcome.killed && !outcome.timedOut) {
+        return { ok: false, error: { code: "SHELL_UNAVAILABLE", message: `The shell did not start, so the command did not run: ${clip(outcome.spawnError, 400) ?? "unknown error"}` } };
+      }
+      if (outcome.killed || closed) {
+        return { ok: false, error: { code: "ENGINE_CLOSED", message: "The support session ended while the command was running. It was stopped and may have partly run." } };
+      }
+      let stderr = outcome.stderr.toString("utf8");
+      const notes: string[] = [];
+      if (isWindows) {
+        const marker = new RegExp(`^${NO_JOB_MARKER}\\r?\\n`);
+        if (marker.test(stderr)) {
+          stderr = stderr.replace(marker, "");
+          notes.push("Windows could not place this command in a job object, so processes it started in the background may still be running.");
+        }
+      }
+      if (outcome.timedOut) notes.push(`The command did not finish within ${Math.round(terminalTimeoutMs / 1000)} s and was stopped; it may have partly run.`);
+      if (outcome.leftovers) notes.push("The command left background processes running; they were stopped when it ended.");
+      if (outcome.pipesHeld) notes.push("A process the command started is outside its process group or job and may still be running; output it writes from now on is not collected.");
+      const result: Result = {
+        ok: true,
+        exitCode: outcome.exitCode,
+        signal: outcome.signal,
+        timedOut: outcome.timedOut,
+        durationMs: outcome.durationMs,
+        stdout: outcome.stdout.toString("utf8"),
+        stderr,
+        stdoutTruncated: outcome.stdoutTruncated,
+        stderrTruncated: outcome.stderrTruncated,
+      };
+      if (notes.length) result.note = notes.join(" ");
+      return result;
+    } finally {
+      terminalBusy = false;
+    }
+  }
+
+  return {
+    async run(request: unknown): Promise<unknown> {
+      if (closed) return { ok: false, error: { code: "ENGINE_CLOSED", message: "The support session ended." } };
+      try {
+        return await handle(parseRequest(request));
+      } catch (err) {
+        if (err instanceof Refusal) return { ok: false, error: { code: closed ? "ENGINE_CLOSED" : err.code, message: err.message } };
+        return { ok: false, error: { code: "ENGINE_ERROR", message: clip((err as Error)?.message, 500) ?? "Unexpected engine error." } };
+      }
+    },
+    close(): void {
+      if (closed) return;
+      closed = true;
+      killAll();
+      process.removeListener("exit", killAllNow);
+      currentSnapshot.clear();
+      snapshotRefs.clear();
+      try {
+        rmSync(stateRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+      } catch { /* best effort; next start uses a new directory */ }
+    },
+  };
+}

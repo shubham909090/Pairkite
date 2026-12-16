@@ -1,0 +1,181 @@
+// Host-side gatekeeper. Every request from the remote helper passes through here:
+// it must parse, the session must be live, and the host must have granted the
+// matching permission. Only then does it reach the engine. Requests run one at a
+// time so the host never faces two prompts at once. Ending the session or
+// withdrawing a permission cancels older work; it never reaches a later session.
+
+import {
+  type AgentResponse,
+  type EngineRequest,
+  GRANT_FOR_OP,
+  type Grants,
+  NO_GRANTS,
+  ProtocolError,
+  describeRequest,
+  parseEngineRequest,
+  parseGrants,
+} from '../shared/protocol';
+
+export interface Engine {
+  run(request: unknown): Promise<unknown>;
+  close(): void;
+}
+
+export interface Activity {
+  at: number;
+  summary: string;
+  outcome: 'done' | 'refused' | 'failed';
+  detail?: string;
+}
+
+export interface HostSessionDeps {
+  createEngine(): Engine;
+  onActivity(activity: Activity): void;
+}
+
+const GRANT_NAMES = Object.keys(NO_GRANTS) as (keyof Grants)[];
+const MAX_ERROR_TEXT = 500;
+
+/** Engines report failures as `{ ok: false, error: { code, message } }` instead of throwing. */
+function engineFailure(result: unknown): string | undefined {
+  if (!result || typeof result !== 'object' || (result as { ok?: unknown }).ok !== false) return undefined;
+  const error = (result as { error?: unknown }).error;
+  if (typeof error === 'string') return error.slice(0, MAX_ERROR_TEXT) || 'The request failed.';
+  const e = (error && typeof error === 'object' ? error : {}) as { code?: unknown; message?: unknown };
+  const message = typeof e.message === 'string' && e.message ? e.message.slice(0, MAX_ERROR_TEXT) : 'The request failed.';
+  const code = typeof e.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(e.code) ? e.code : undefined;
+  return code ? `${message} (${code})` : message;
+}
+
+interface Cancellation {
+  promise: Promise<'cancelled'>;
+  cancel(): void;
+}
+
+function newCancellation(): Cancellation {
+  let cancel!: () => void;
+  const promise = new Promise<'cancelled'>((resolve) => {
+    cancel = () => resolve('cancelled');
+  });
+  return { promise, cancel };
+}
+
+export class HostSession {
+  private grants: Grants = { ...NO_GRANTS };
+  private engine: Engine | undefined;
+  private queue: Promise<unknown> = Promise.resolve();
+  private active = false;
+  // Every request belongs to the generation it arrived in. Ending, restarting or
+  // narrowing a session starts a new generation; older requests can then never
+  // run, act or deliver a result.
+  private generation = 0;
+  private cancellation = newCancellation();
+  // Counts ended sessions, to tell "session over" from "permissions narrowed".
+  private sessionSerial = 0;
+  helperName = '';
+
+  constructor(private readonly deps: HostSessionDeps) {}
+
+  get isActive(): boolean {
+    return this.active;
+  }
+
+  get currentGrants(): Grants {
+    return { ...this.grants };
+  }
+
+  start(helperName: string, grants: unknown): Grants {
+    this.end();
+    this.helperName = helperName;
+    this.grants = parseGrants(grants);
+    this.active = true;
+    return this.currentGrants;
+  }
+
+  setGrants(grants: unknown): Grants {
+    if (!this.active) throw new Error('No active session');
+    const next = parseGrants(grants);
+    const reduced = GRANT_NAMES.some((name) => this.grants[name] && !next[name]);
+    this.grants = next;
+    // Fail closed: any withdrawn permission stops in-flight work (including
+    // running commands), drops queued requests and forgets snapshot refs.
+    if (reduced) this.invalidate();
+    return this.currentGrants;
+  }
+
+  end(): void {
+    this.sessionSerial += 1;
+    this.active = false;
+    this.grants = { ...NO_GRANTS };
+    this.invalidate();
+  }
+
+  /** Starts a new generation: cancels queued and running requests and closes the engine. */
+  private invalidate(): void {
+    this.generation += 1;
+    const engine = this.engine;
+    this.engine = undefined;
+    const cancellation = this.cancellation;
+    this.cancellation = newCancellation();
+    // Requests of the old generation refuse themselves; new ones never wait behind them.
+    this.queue = Promise.resolve();
+    cancellation.cancel();
+    try {
+      engine?.close();
+    } catch {
+      // Closing is best effort; the engine is discarded either way.
+    }
+  }
+
+  handle(raw: unknown): Promise<AgentResponse> {
+    const generation = this.generation;
+    const serial = this.sessionSerial;
+    const run = this.queue.then(() => this.process(raw, generation, serial));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async process(raw: unknown, generation: number, serial: number): Promise<AgentResponse> {
+    let request: EngineRequest;
+    try {
+      request = parseEngineRequest(raw);
+    } catch (error) {
+      return { ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' };
+    }
+    const summary = describeRequest(request);
+    const refuse = (error: string): AgentResponse => {
+      this.deps.onActivity({ at: Date.now(), summary, outcome: 'refused', detail: error });
+      return { ok: false, error };
+    };
+    const grant = GRANT_FOR_OP[request.op];
+    const stale = () => generation !== this.generation || !this.active;
+    if (!this.active || serial !== this.sessionSerial) return refuse('The session has ended.');
+    if (generation !== this.generation) return refuse('The session changed before this could run. Nothing was done.');
+    if (!this.grants[grant]) return refuse(`The person you are helping has not allowed "${grant}".`);
+
+    const cancelled = this.cancellation.promise;
+    try {
+      const engine = (this.engine ??= this.deps.createEngine());
+      const outcome = await Promise.race([engine.run(request), cancelled]);
+      if (outcome === 'cancelled' || stale() || !this.grants[grant]) {
+        return refuse(
+          this.active && serial === this.sessionSerial
+            ? 'The person you are helping changed permissions while this was running; it was stopped.'
+            : 'The session ended while this was running.',
+        );
+      }
+      const failure = engineFailure(outcome);
+      if (failure !== undefined) {
+        this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: failure });
+        return { ok: false, error: failure };
+      }
+      this.deps.onActivity({ at: Date.now(), summary, outcome: 'done' });
+      return { ok: true, result: outcome };
+    } catch (error) {
+      if (stale()) return refuse('The session ended while this was running.');
+      const message = (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR_TEXT);
+      this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: message });
+      return { ok: false, error: message };
+    }
+  }
+}

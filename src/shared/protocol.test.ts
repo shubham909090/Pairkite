@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  FRAME_CHUNK,
+  FrameReader,
+  cleanName,
+  frameMessage,
+  parseEngineRequest,
+  parseGrants,
+  parseInvite,
+  sdpFingerprint,
+} from './protocol';
+
+test('parseEngineRequest keeps only known fields and rejects bad input', () => {
+  assert.deepEqual(parseEngineRequest({ op: 'click', ref: '@e1', extra: 'x' }), { op: 'click', ref: '@e1' });
+  assert.deepEqual(parseEngineRequest({ op: 'setValue', ref: 'r', text: '' }), { op: 'setValue', ref: 'r', text: '' });
+  assert.throws(() => parseEngineRequest({ op: 'terminal', command: '' }));
+  assert.throws(() => parseEngineRequest({ op: 'terminal', command: 'x'.repeat(9000) }));
+  assert.throws(() => parseEngineRequest({ op: 'exec', command: 'ls' }));
+  assert.throws(() => parseEngineRequest(['status']));
+  assert.throws(() => parseEngineRequest(null));
+});
+
+test('interact implies view; unknown values are false', () => {
+  assert.deepEqual(parseGrants({ interact: true }), { view: true, interact: true, terminal: false });
+  assert.deepEqual(parseGrants({ view: 'yes', terminal: 1 }), { view: false, interact: false, terminal: false });
+});
+
+test('cleanName strips control and bidi characters', () => {
+  assert.equal(cleanName('Sam‮\u0007 ', 'x'), 'Sam');
+  assert.equal(cleanName('', 'Helper'), 'Helper');
+  assert.equal(cleanName(42, 'Helper'), 'Helper');
+});
+
+test('invite parsing tolerates whitespace and rejects junk', () => {
+  const id = 'a'.repeat(32);
+  const secret = 'b'.repeat(64);
+  assert.deepEqual(parseInvite(` WH1-${id}-\n${secret} `), { peerId: `td${id}`, secretHex: secret });
+  assert.throws(() => parseInvite(`WH1-${id}-${secret.slice(1)}`));
+  assert.throws(() => parseInvite('hello'));
+});
+
+test('sdpFingerprint extracts the sha-256 fingerprint', () => {
+  const sdp = 'v=0\r\na=fingerprint:sha-256 ab:CD:01\r\na=setup:actpass\r\n';
+  assert.equal(sdpFingerprint(sdp), 'AB:CD:01');
+  assert.throws(() => sdpFingerprint('v=0\r\n'));
+});
+
+test('large messages are framed and reassembled', () => {
+  const big = { t: 'res' as const, id: 1, response: { ok: true as const, result: 'x'.repeat(FRAME_CHUNK * 2.5) } };
+  const frames = frameMessage(big, 7);
+  assert.equal(frames.length, 3);
+  const reader = new FrameReader();
+  assert.equal(reader.push(frames[0]), undefined);
+  assert.equal(reader.push(frames[1]), undefined);
+  assert.deepEqual(reader.push(frames[2]), big);
+  assert.deepEqual(new FrameReader().push(frameMessage({ t: 'bye', reason: 'x' }, 1)[0]), { t: 'bye', reason: 'x' });
+});
+
+test('frame reader rejects out-of-order and oversized frames', () => {
+  const frames = frameMessage({ t: 'bye', reason: 'y'.repeat(FRAME_CHUNK * 2) }, 3);
+  assert.throws(() => new FrameReader().push(frames[1]));
+  assert.throws(() => new FrameReader().push('p1:0:99999:x'));
+  assert.throws(() => new FrameReader().push('zzz'));
+});
+
+test('unicode survives framing across real UTF-8 and every frame fits 64 KiB', () => {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const texts = [
+    `"${'😀'.repeat(40_000)}`, // odd offset puts pair boundaries on every old slice edge
+    '漢'.repeat(FRAME_CHUNK), // a single UTF-16 chunk that used to be 180 KB on the wire
+    `a${'é漢😀'.repeat(30_000)}\u{10FFFF}`,
+    '\ud800 lone surrogate',
+  ];
+  for (const text of texts) {
+    const message = { t: 'res' as const, id: 9, response: { ok: true as const, result: text } };
+    const reader = new FrameReader();
+    let out: unknown;
+    for (const frame of frameMessage(message, 42)) {
+      const wire = encoder.encode(frame);
+      assert.ok(wire.length < 65_536, `frame is ${wire.length} bytes`);
+      out = reader.push(decoder.decode(wire));
+    }
+    assert.deepEqual(out, message);
+  }
+});
+
+test('frame reader bounds untrusted input', () => {
+  const frames = frameMessage({ t: 'bye', reason: 'z'.repeat(FRAME_CHUNK * 2) }, 5);
+  const other = frameMessage({ t: 'bye', reason: 'w'.repeat(FRAME_CHUNK * 2) }, 6);
+  // Only one partial message may be pending: a second id or a whole message in between is rejected.
+  let reader = new FrameReader();
+  reader.push(frames[0]);
+  assert.throws(() => reader.push(other[0]));
+  reader = new FrameReader();
+  reader.push(frames[0]);
+  assert.throws(() => reader.push('m{}'));
+  reader = new FrameReader();
+  reader.push(frames[0]);
+  assert.throws(() => reader.push(`p5:1:4:${'z'.repeat(10)}`)); // count changed mid-message
+  assert.throws(() => new FrameReader().push(`m${'x'.repeat(FRAME_CHUNK * 2)}`));
+  assert.throws(() => new FrameReader().push(`p1:0:2:${'x'.repeat(FRAME_CHUNK + 1)}`));
+  assert.throws(() => new FrameReader().push('p1:0:2:'));
+  assert.throws(() => new FrameReader().push('p1:0:1:{}'));
+  assert.throws(() => new FrameReader().push('p99999999999999999999:0:2:x'));
+  // Many tiny parts cannot exceed the reassembled size cap.
+  reader = new FrameReader();
+  const chunk = 'x'.repeat(FRAME_CHUNK);
+  assert.throws(() => {
+    for (let i = 0; i < 1_600; i++) reader.push(`p1:${i}:1600:${chunk}`);
+  }, /too large/);
+});

@@ -1,0 +1,327 @@
+// One focused proof per risk. A fake agent-desktop stands in for the real binary,
+// so these tests never read or change this machine's desktop or permissions.
+import { after, before, describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createEngine, type Engine } from "./engine.js";
+
+const posix = process.platform !== "win32";
+const windows = process.platform === "win32";
+const work = mkdtempSync(join(tmpdir(), "engine-test-"));
+const log = join(work, "calls.jsonl");
+const fake = join(work, "fake-agent-desktop");
+
+// The fake records every call (argv, state root, inherited session, stdin) and
+// answers with agent-desktop 1.4.1 envelope shapes.
+const FAKE_SOURCE = `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const argv = process.argv.slice(2);
+const home = process.env.AGENT_DESKTOP_HOME || "";
+let stdin = null;
+if (argv.includes("--stdin")) stdin = fs.readFileSync(0, "utf8");
+fs.appendFileSync(process.env.FAKE_AD_LOG, JSON.stringify({ argv, home, session: process.env.AGENT_DESKTOP_SESSION ?? null, stdin, pid: process.pid }) + "\\n");
+if (home) fs.writeFileSync(path.join(home, "last_refmap.json"), "{}");
+const out = (data) => process.stdout.write(JSON.stringify({ version: "2.7", ok: true, command: argv[0], data }));
+const mode = process.env.FAKE_AD_MODE || "";
+if (mode === "hang") { setInterval(() => {}, 1000); return; }
+if (mode === "huge") { process.stdout.write("x".repeat(9 * 1024 * 1024)); return; }
+switch (argv[0]) {
+  case "status": out({ platform: "macos", version: "1.4.1", permissions: { accessibility: "granted" } }); break;
+  case "list-windows": out([
+    { id: "w-host", title: "WindowHarbor", app_name: "WindowHarbor", pid: Number(process.env.FAKE_HOST_PID) },
+    { id: "w-pos", title: "Register", app_name: "POS", pid: 4242, state: { is_focused: true, minimized: false, accessible: true } },
+  ]); break;
+  case "snapshot": {
+    const counter = path.join(home, "counter");
+    const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) + 1 : 1;
+    fs.writeFileSync(counter, String(n));
+    const id = "snap" + n;
+    out({ app: "POS", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Register" },
+      tree: { role: "window", name: "Register", children: [
+        { ref_id: "@" + id + ":e1", role: "button", name: "Pay", available_actions: ["Click"] },
+        { ref_id: "@" + id + ":e2", role: "textfield", name: "Amount", value: "0" },
+      ] } });
+    break;
+  }
+  case "click":
+  case "set-value": out({ action: argv[0], disposition: { delivery: "delivered_verified", retry: "unsafe" } }); break;
+  default: process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: argv[0], error: { code: "INVALID_ARGS", message: "unexpected", disposition: { delivery: "not_delivered", retry: "safe" } } }));
+}
+`;
+
+const calls = (): { argv: string[]; home: string; session: string | null; stdin: string | null; pid: number }[] =>
+  existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+
+const waitFor = async (check: () => boolean, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("condition not met");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+const engines: Engine[] = [];
+function engine(confirm: (c: string) => Promise<boolean> = async () => false, extra: { terminalTimeoutMs?: number } = {}) {
+  const e = createEngine({ binary: fake, confirmCommand: confirm, ...extra });
+  engines.push(e);
+  return e;
+}
+
+before(() => {
+  writeFileSync(fake, FAKE_SOURCE);
+  chmodSync(fake, 0o700);
+  process.env.FAKE_AD_LOG = log;
+  process.env.FAKE_HOST_PID = String(process.pid);
+});
+after(() => {
+  for (const e of engines) e.close();
+  delete process.env.FAKE_AD_MODE;
+  rmSync(work, { recursive: true, force: true });
+});
+
+describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
+  test("host windows are hidden and cannot be observed", async () => {
+    rmSync(log, { force: true });
+    const e = engine();
+    const listed = (await e.run({ op: "windows" })) as { ok: boolean; windows: Record<string, unknown>[]; hiddenWindows: number };
+    assert.equal(listed.ok, true);
+    assert.deepEqual(listed.windows.map((w) => w.windowId), ["w-pos"]);
+    // agent-desktop's WindowState { is_focused, minimized, accessible } surfaces as plain flags.
+    assert.equal(listed.windows[0].focused, true);
+    assert.equal(listed.windows[0].minimized, false);
+    assert.equal(listed.windows[0].accessible, true);
+    assert.equal(listed.hiddenWindows, 1);
+    const snap = (await e.run({ op: "snapshot", windowId: "w-host" })) as { ok: boolean; error: { code: string } };
+    assert.equal(snap.error.code, "WINDOW_NOT_AVAILABLE");
+    assert.ok(!calls().some((c) => c.argv[0] === "snapshot"), "no snapshot of the host window reached agent-desktop");
+  });
+
+  test("only current-snapshot refs act; injected or old refs never reach the binary", async () => {
+    rmSync(log, { force: true });
+    const e = engine();
+    const first = (await e.run({ op: "snapshot", windowId: "w-pos" })) as { controls: { ref?: string; name?: string }[] };
+    const pay = first.controls.find((c) => c.name === "Pay")!.ref!;
+    assert.match(pay, /^@snap\d+:e1$/);
+    assert.equal(((await e.run({ op: "click", ref: pay })) as { ok: boolean }).ok, true);
+
+    const second = (await e.run({ op: "snapshot", windowId: "w-pos" })) as { snapshotId: string }; // supersedes the first
+    for (const ref of [pay, "--headed", "@snapX:e1 --headed", "@nosuch:e1", `@${second.snapshotId}:e99`]) {
+      const r = (await e.run({ op: "click", ref })) as { ok: boolean };
+      assert.equal(r.ok, false, ref);
+    }
+    assert.equal(((await e.run({ op: "snapshot", windowId: "--headed" })) as { error: { code: string } }).error.code, "INVALID_WINDOW_ID");
+    const clicks = calls().filter((c) => c.argv[0] === "click");
+    assert.equal(clicks.length, 1);
+    assert.ok(calls().every((c) => !c.argv.includes("--headed")));
+  });
+
+  test("setValue text travels on stdin, never as an argument", async () => {
+    rmSync(log, { force: true });
+    const e = engine();
+    const snap = (await e.run({ op: "snapshot", windowId: "w-pos" })) as { controls: { ref?: string; name?: string }[] };
+    const field = snap.controls.find((c) => c.name === "Amount")!.ref!;
+    const text = "--headed --force 12.50";
+    assert.equal(((await e.run({ op: "setValue", ref: field, text })) as { ok: boolean }).ok, true);
+    const call = calls().find((c) => c.argv[0] === "set-value")!;
+    assert.equal(call.stdin, text);
+    assert.deepEqual(call.argv, ["set-value", field, "--stdin", "--timeout-ms=5000"]);
+  });
+
+  test("agent-desktop state is private, unshared and removed on close", async () => {
+    rmSync(log, { force: true });
+    process.env.AGENT_DESKTOP_SESSION = "inherited-session";
+    const e = engine();
+    delete process.env.AGENT_DESKTOP_SESSION;
+    await e.run({ op: "status" });
+    const [call] = calls();
+    assert.equal(call.session, null);
+    assert.ok(call.home.length > 0 && existsSync(join(call.home, "last_refmap.json")));
+    assert.equal(statSync(call.home).mode & 0o077, 0, "state root is owner-only");
+    e.close();
+    assert.equal(existsSync(call.home), false);
+  });
+
+  test("oversized agent-desktop output is refused", async () => {
+    process.env.FAKE_AD_MODE = "huge";
+    const e = engine();
+    delete process.env.FAKE_AD_MODE;
+    const r = (await e.run({ op: "windows" })) as { error: { code: string } };
+    assert.equal(r.error.code, "DESKTOP_OUTPUT_TOO_LARGE");
+  });
+
+  test("close ends an in-flight agent-desktop call", async () => {
+    rmSync(log, { force: true });
+    process.env.FAKE_AD_MODE = "hang";
+    const e = engine();
+    delete process.env.FAKE_AD_MODE;
+    const pending = e.run({ op: "status" });
+    await waitFor(() => calls().length === 1);
+    const { pid } = calls()[0];
+    e.close();
+    assert.equal(((await pending) as { error: { code: string } }).error.code, "ENGINE_CLOSED");
+    await waitFor(() => !alive(pid));
+    assert.equal(((await e.run({ op: "windows" })) as { error: { code: string } }).error.code, "ENGINE_CLOSED");
+  });
+
+  test("close never launches queued desktop work", async () => {
+    rmSync(log, { force: true });
+    process.env.FAKE_AD_MODE = "hang";
+    const e = engine();
+    delete process.env.FAKE_AD_MODE;
+    const first = e.run({ op: "status" });
+    await waitFor(() => calls().length === 1);
+    const queued = [e.run({ op: "windows" }), e.run({ op: "snapshot", windowId: "w-pos" }), e.run({ op: "status" })];
+    e.close();
+    const results = (await Promise.all([first, ...queued])) as { error: { code: string } }[];
+    assert.deepEqual(results.map((r) => r.error.code), ["ENGINE_CLOSED", "ENGINE_CLOSED", "ENGINE_CLOSED", "ENGINE_CLOSED"]);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(calls().length, 1, "nothing queued started after close");
+  });
+});
+
+describe("terminal", { skip: !posix && "POSIX shell commands" }, () => {
+  test("denied by default: false, throw or a truthy non-true answer never runs", async () => {
+    const marker = join(work, "should-not-exist");
+    for (const confirm of [async () => false, async () => { throw new Error("ui gone"); }, async () => "yes" as unknown as boolean]) {
+      const r = (await engine(confirm).run({ op: "terminal", command: `touch '${marker}'` })) as { error: { code: string } };
+      assert.equal(r.error.code, "COMMAND_DENIED");
+    }
+    assert.equal(existsSync(marker), false);
+  });
+
+  test("approved command: exact text confirmed, exit status and bounded output returned", async () => {
+    const seen: string[] = [];
+    const e = engine(async (c) => { seen.push(c); return true; });
+    const command = `printf 'a%.0s' $(seq 1 100000); echo oops >&2; exit 3`;
+    const r = (await e.run({ op: "terminal", command })) as Record<string, unknown>;
+    assert.deepEqual(seen, [command]);
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.stderr, "oops\n");
+    assert.equal((r.stdout as string).length, 64 * 1024);
+    assert.equal(r.stdoutTruncated, true);
+  });
+
+  test("timeout kills the command", async () => {
+    const e = engine(async () => true, { terminalTimeoutMs: 1000 });
+    const r = (await e.run({ op: "terminal", command: "sleep 30" })) as Record<string, unknown>;
+    assert.equal(r.timedOut, true);
+    assert.ok((r.durationMs as number) < 5000);
+  });
+
+  test("a command that exits returns at once and its background jobs die with it", async () => {
+    const pidFile = join(work, "late.pid");
+    const marker = join(work, "late-marker");
+    const e = engine(async () => true, { terminalTimeoutMs: 1000 });
+    // Regression: the shell exited at once but a background job held the pipes, so the
+    // call waited for it (2 s) and the job survived the call.
+    const r = (await e.run({ op: "terminal", command: `(sleep 2 && printf late; touch '${marker}') & echo $! > '${pidFile}'; exit 0` })) as Record<string, unknown>;
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.stdout, "");
+    assert.ok((r.durationMs as number) < 900, `returned in ${r.durationMs} ms`);
+    assert.match(r.note as string, /background processes/);
+    const bg = Number(readFileSync(pidFile, "utf8"));
+    await waitFor(() => !alive(bg), 1000);
+    await new Promise((res) => setTimeout(res, 2300));
+    assert.equal(existsSync(marker), false, "the background job never finished");
+  });
+
+  test("close kills the running command and its background children", async () => {
+    const pidFile = join(work, "bg.pid");
+    const e = engine(async () => true);
+    const pending = e.run({ op: "terminal", command: `sleep 30 & echo $! > '${pidFile}'; wait` });
+    await waitFor(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() !== "");
+    const bg = Number(readFileSync(pidFile, "utf8"));
+    e.close();
+    await waitFor(() => !alive(bg));
+    assert.equal(((await pending) as { error: { code: string } }).error.code, "ENGINE_CLOSED");
+  });
+});
+
+test("commands that could look different in the approval dialog are refused before it opens", async () => {
+  let asked = 0;
+  const e = engine(async () => { asked++; return true; });
+  const spoofs = [
+    "echo safe \u202E;txt.exe",   // RLO override
+    "echo \u2066safe\u2069",      // isolates
+    "rm\u200B -rf x",              // zero-width space
+    "echo ok\rrm -rf x",           // carriage return overprint
+    "echo \u001b[2Kok",            // terminal escape
+    "echo a\u00A0b",               // no-break space
+    "echo a\u2028rm x",            // line separator
+    "echo \u{E0041}",              // tag character
+    `echo ok${" ".repeat(40)}; rm x`,
+    "echo ok\n\n\n\nrm x",
+  ];
+  for (const command of spoofs) {
+    const r = (await e.run({ op: "terminal", command })) as { error: { code: string } };
+    assert.equal(r.error.code, "UNSAFE_COMMAND_TEXT", JSON.stringify(command));
+  }
+  assert.equal(asked, 0);
+});
+
+describe("terminal on Windows", { skip: !windows && "Windows PowerShell" }, () => {
+  const run = async (command: string, extra: { terminalTimeoutMs?: number } = {}) =>
+    (await engine(async () => true, extra).run({ op: "terminal", command })) as Record<string, unknown>;
+
+  test("denied commands never start PowerShell", async () => {
+    const marker = join(work, "win-should-not-exist");
+    const r = (await engine(async () => false).run({ op: "terminal", command: `New-Item -ItemType File -Path '${marker}'` })) as { error: { code: string } };
+    assert.equal(r.error.code, "COMMAND_DENIED");
+    assert.equal(existsSync(marker), false);
+  });
+
+  test("output is UTF-8 and exit codes are truthful", { timeout: 120_000 }, async () => {
+    const text = "h\u00e9llo \u2713 \u65e5\u672c";
+    const r = await run(`Write-Output '${text}'`);
+    assert.equal((r.stdout as string).trim(), text);
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.note, undefined, "the job object was created");
+    assert.equal((await run("cmd.exe /d /c exit 7")).exitCode, 7);
+    assert.equal((await run("exit 4")).exitCode, 4);
+    assert.equal((await run("Write-Error boom")).exitCode, 1);
+    assert.equal((await run("throw 'boom'")).exitCode, 1);
+    assert.equal((await run("cmd.exe /d /c \"echo warn 1>&2\"")).exitCode, 0, "native stderr alone is not a failure");
+  });
+
+  test("processes started in the background end with the command", { timeout: 60_000 }, async () => {
+    const pidFile = join(work, "win-bg.pid");
+    const r = await run(
+      `$p = Start-Process -PassThru -WindowStyle Hidden -FilePath powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 120'; Set-Content -LiteralPath '${pidFile}' -Value $p.Id`,
+    );
+    assert.equal(r.exitCode, 0);
+    const bg = Number(readFileSync(pidFile, "utf8").trim());
+    assert.ok(bg > 0);
+    await waitFor(() => !alive(bg), 10_000);
+  });
+
+  test("timeout stops the command within a bounded time", { timeout: 60_000 }, async () => {
+    const r = await run("Start-Sleep 120", { terminalTimeoutMs: 10_000 });
+    assert.equal(r.timedOut, true);
+    assert.ok((r.durationMs as number) < 15_000);
+  });
+});
+
+test("requests must match one exact shape", async () => {
+  const e = engine(async () => true);
+  const bad: unknown[] = [
+    null,
+    "status",
+    { op: "launch", app: "Terminal" },
+    { op: "click", ref: "@snap1:e1", headed: true },
+    { op: "terminal", command: "echo hi", cwd: "/" },
+    { op: "setValue", ref: "@snap1:e1", text: 5 },
+    Object.assign(Object.create({ inherited: 1 }), { op: "status" }),
+  ];
+  for (const request of bad) {
+    const r = (await e.run(request)) as { ok: boolean; error: { code: string } };
+    assert.equal(r.ok, false);
+    assert.equal(r.error.code, "INVALID_REQUEST", JSON.stringify(request));
+  }
+});

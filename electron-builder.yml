@@ -1,0 +1,95 @@
+# Packaging for macOS (.dmg/.zip) and Windows (NSIS .exe). Free and open source (MIT).
+# Default builds are unsigned and local: signing only happens when the usual
+# electron-builder environment (CSC_LINK / CSC_NAME, APPLE_ID, ...) is provided, and
+# nothing is ever published (publish: null here, --publish never in every npm script).
+appId: app.windowharbor.desktop
+productName: WindowHarbor
+copyright: Copyright © 2026 Shubham Temak
+directories:
+  output: release
+  buildResources: build # icon.icns / icon.ico are picked up from here automatically
+
+# Everything the app runs is bundled into dist/ by esbuild, so no node_modules ship in app.asar.
+files:
+  - dist/**/*
+  - "!dist/**/*.map"
+  - package.json
+  - "!node_modules/**"
+
+asar: true
+toolsets:
+  nsis: "1.2.1"
+electronLanguages: [en]
+
+# Electron fuses, flipped in the packaged binary right before signing.
+# runAsNode off: an inherited ELECTRON_RUN_AS_NODE=1 (set by some agent hosts) cannot turn
+# `WindowHarbor --cli/--mcp` into a plain Node runtime. NODE_OPTIONS and --inspect are
+# ignored, and only the integrity-checked app.asar can be loaded.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  # Unsigned local arm64 builds need a fresh ad-hoc signature after the binary is patched.
+  resetAdHocDarwinSignature: true
+
+# Checks <resources>/agent-desktop holds exactly this target's executables and that each
+# matches the sha256 sidecar from the npm package; signs them on Windows when a
+# certificate is configured (see scripts/after-pack.cjs).
+afterPack: ./scripts/after-pack.cjs
+
+# Only this target's agent-desktop executable (and the macOS helper) is copied out of the
+# npm package into <resources>/agent-desktop, together with the sha256 sidecars that the
+# app verifies before every session. Nothing is downloaded at build or run time.
+extraResources:
+  - from: LICENSE
+    to: LICENSE
+  - from: THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+
+mac:
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+    - target: zip
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # Signs the agent-desktop executables first and reseals their sidecars, then signs the
+  # app (only runs when a signing identity exists).
+  sign: ./scripts/mac-sign.cjs
+  extraResources:
+    - from: node_modules/agent-desktop/bin
+      to: agent-desktop
+      filter:
+        - agent-desktop-darwin-${arch}
+        - agent-desktop-darwin-${arch}.sha256
+        - agent-desktop-macos-helper-darwin-${arch}
+        - agent-desktop-macos-helper-darwin-${arch}.sha256
+
+dmg:
+  title: WindowHarbor
+
+win:
+  target:
+    - target: nsis
+  # Not signed while being copied: scripts/after-pack.cjs verifies, then signs them.
+  signExts:
+    - "!agent-desktop-win32-x64.exe"
+    - "!agent-desktop-win32-arm64.exe"
+  extraResources:
+    - from: node_modules/agent-desktop/bin
+      to: agent-desktop
+      filter:
+        - agent-desktop-win32-${arch}.exe
+        - agent-desktop-win32-${arch}.exe.sha256
+
+nsis:
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: true
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+
+publish: null

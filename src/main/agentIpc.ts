@@ -1,0 +1,207 @@
+// Private local channel between the running WindowHarbor window and the agent
+// entry point (`WindowHarbor --mcp` / `--cli`). It is a Unix domain socket
+// (macOS/Linux) or a named pipe (Windows), never a TCP port, so web pages cannot
+// reach it. Each run uses a fresh random endpoint and token that are written to
+// a file only the current user can read.
+
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+export interface Endpoint {
+  path: string;
+  token: string;
+  pid: number;
+}
+
+export type IpcHandler = (request: unknown) => Promise<unknown>;
+
+const MAX_LINE = 1024 * 1024;
+const ENDPOINT_FILE = 'agent-endpoint.json';
+
+export function endpointFile(userDataDir: string): string {
+  return path.join(userDataDir, ENDPOINT_FILE);
+}
+
+function newEndpointPath(userDataDir: string): string {
+  const id = randomBytes(8).toString('hex');
+  if (process.platform === 'win32') return `\\\\.\\pipe\\windowharbor-${id}`;
+  const preferred = path.join(userDataDir, `agent-${id}.sock`);
+  // Unix socket paths are limited to ~104 bytes.
+  return preferred.length < 100 ? preferred : path.join(os.tmpdir(), `windowharbor-${id}.sock`);
+}
+
+function lines(socket: net.Socket, onLine: (line: string) => void): void {
+  let buffer = '';
+  socket.setEncoding('utf8');
+  socket.on('data', (chunk: string) => {
+    buffer += chunk;
+    if (buffer.length > MAX_LINE && !buffer.includes('\n')) {
+      socket.destroy();
+      return;
+    }
+    let index: number;
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index);
+      buffer = buffer.slice(index + 1);
+      if (!line.trim()) continue;
+      try {
+        onLine(line);
+      } catch {
+        socket.destroy();
+        return;
+      }
+    }
+  });
+}
+
+/**
+ * Constant-time token check. Both sides are hashed first so inputs of any length
+ * or encoding (including multi-byte Unicode) compare safely and reveal nothing.
+ */
+export function sameToken(a: unknown, b: string): boolean {
+  if (typeof a !== 'string' || a.length > MAX_LINE) return false;
+  const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest();
+  return timingSafeEqual(digest(a), digest(b));
+}
+
+/** A JSON-safe request id: echoed back only when it is a small number or string. */
+function replyId(id: unknown): number | string | null {
+  if (typeof id === 'number' && Number.isFinite(id)) return id;
+  if (typeof id === 'string' && id.length <= 64) return id;
+  return null;
+}
+
+function safeWrite(socket: net.Socket, payload: Record<string, unknown>, end = false): void {
+  let line: string;
+  try {
+    line = `${JSON.stringify(payload)}\n`;
+  } catch {
+    line = `${JSON.stringify({ id: payload.id ?? null, ok: false, error: 'WindowHarbor could not encode the reply.' })}\n`;
+  }
+  if (socket.destroyed || !socket.writable) return;
+  if (end) socket.end(line);
+  else socket.write(line);
+}
+
+export class AgentIpcServer {
+  private server: net.Server | undefined;
+  private endpoint: Endpoint | undefined;
+
+  constructor(
+    private readonly userDataDir: string,
+    private readonly handler: IpcHandler,
+  ) {}
+
+  async start(): Promise<Endpoint> {
+    mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
+    const endpoint: Endpoint = {
+      path: newEndpointPath(this.userDataDir),
+      token: randomBytes(32).toString('hex'),
+      pid: process.pid,
+    };
+    const server = net.createServer((socket) => this.accept(socket, endpoint.token));
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(endpoint.path, () => resolve());
+    });
+    if (process.platform !== 'win32') chmodSync(endpoint.path, 0o600);
+    writeFileSync(endpointFile(this.userDataDir), JSON.stringify(endpoint), { mode: 0o600 });
+    this.server = server;
+    this.endpoint = endpoint;
+    return endpoint;
+  }
+
+  stop(): void {
+    this.server?.close();
+    this.server = undefined;
+    if (!this.endpoint) return;
+    try {
+      const current = JSON.parse(readFileSync(endpointFile(this.userDataDir), 'utf8')) as Endpoint;
+      if (current.path === this.endpoint.path) rmSync(endpointFile(this.userDataDir), { force: true });
+    } catch {
+      // Already gone.
+    }
+    if (process.platform !== 'win32') rmSync(this.endpoint.path, { force: true });
+    this.endpoint = undefined;
+  }
+
+  private accept(socket: net.Socket, token: string): void {
+    socket.on('error', () => socket.destroy());
+    lines(socket, (line) => {
+      // Nothing a local client sends may crash this process.
+      let message: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+        message = parsed as Record<string, unknown>;
+      } catch {
+        socket.destroy();
+        return;
+      }
+      const id = replyId(message.id);
+      if (!sameToken(message.token, token)) {
+        safeWrite(socket, { id, ok: false, error: 'Unauthorized' }, true);
+        return;
+      }
+      let pending: Promise<unknown>;
+      try {
+        pending = Promise.resolve(this.handler(message.request));
+      } catch (error) {
+        pending = Promise.reject(error);
+      }
+      pending.then(
+        (result) => safeWrite(socket, { id, ok: true, result }),
+        (error: unknown) => safeWrite(socket, { id, ok: false, error: error instanceof Error ? error.message : String(error) }),
+      );
+    });
+  }
+}
+
+export class IpcUnavailableError extends Error {}
+
+const NOT_RUNNING =
+  'WindowHarbor is not running on this computer. Ask the user to open WindowHarbor, choose "Give help", and join the session.';
+
+export function readEndpoint(userDataDir: string): Endpoint {
+  try {
+    const parsed = JSON.parse(readFileSync(endpointFile(userDataDir), 'utf8')) as Endpoint;
+    if (!parsed || typeof parsed.path !== 'string' || typeof parsed.token !== 'string') throw new Error('bad file');
+    return parsed;
+  } catch {
+    throw new IpcUnavailableError(NOT_RUNNING);
+  }
+}
+
+/** One request per connection keeps the client trivial and failure modes obvious. */
+export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs = 15 * 60 * 1000): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(endpoint.path);
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error('Timed out waiting for WindowHarbor.'));
+    }, timeoutMs);
+    const finish = (fn: () => void) => {
+      clearTimeout(timer);
+      socket.destroy();
+      fn();
+    };
+    socket.on('error', (error: NodeJS.ErrnoException) =>
+      finish(() => reject(['ENOENT', 'ECONNREFUSED'].includes(error.code ?? '') ? new IpcUnavailableError(NOT_RUNNING) : error)),
+    );
+    socket.on('connect', () => socket.write(`${JSON.stringify({ id: 1, token: endpoint.token, request })}\n`));
+    lines(socket, (line) => {
+      try {
+        const reply = JSON.parse(line) as { ok?: unknown; result?: unknown; error?: unknown } | null;
+        if (!reply || typeof reply !== 'object') throw new Error('WindowHarbor sent an unreadable reply.');
+        const error = typeof reply.error === 'string' && reply.error ? reply.error : 'Request failed';
+        finish(() => (reply.ok === true ? resolve(reply.result) : reject(new Error(error))));
+      } catch (error) {
+        finish(() => reject(error));
+      }
+    });
+    socket.on('close', () => finish(() => reject(new Error('WindowHarbor closed the connection.'))));
+  });
+}

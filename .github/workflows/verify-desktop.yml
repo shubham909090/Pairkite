@@ -1,0 +1,108 @@
+name: verify-desktop
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-15          # Apple silicon runner
+            builder: --mac --arm64
+            expect: darwin-arm64
+          - name: windows-x64
+            os: windows-2025
+            builder: --win --x64
+            expect: win32-x64
+    env:
+      # No signing, notarization or publishing in this gate.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      ELECTRON_BUILDER_PUBLISH: never
+      npm_config_audit: 'false'
+      npm_config_fund: 'false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Check runner platform
+        shell: bash
+        run: |
+          actual="$(node -p 'process.platform + "-" + process.arch')"
+          echo "runner: $actual"
+          test "$actual" = "${{ matrix.expect }}"
+
+      - name: Install (lockfile)
+        run: npm ci
+
+      - name: Build
+        run: npm run build -- --production
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Install local rehearsal dependencies
+        run: npm ci --prefix qa/session --ignore-scripts
+
+      - name: Test local session, grants, CLI and MCP
+        timeout-minutes: 4
+        run: node qa/session/rehearsal.mjs
+
+      - name: Test unexpected host disconnect
+        timeout-minutes: 4
+        env:
+          TD_QA_STOP: lock-screen
+        run: node qa/session/rehearsal.mjs
+
+      - name: Package (unsigned, never published)
+        shell: bash
+        run: npx --no-install electron-builder ${{ matrix.builder }} --publish never
+
+      - name: Verify packaged app and engine
+        id: packaged
+        run: node qa/packaged/verify-packaged.mjs
+
+      # Windows needs no OS permission grants, so the real native smoke test runs here
+      # against the engine binary shipped inside the packaged app.
+      - name: Native smoke test (packaged engine)
+        if: runner.os == 'Windows' && hashFiles('qa/native/smoke.mts') != ''
+        timeout-minutes: 10
+        env:
+          AGENT_DESKTOP_BIN: ${{ steps.packaged.outputs.engine_bin }}
+        run: npx --no-install tsx qa/native/smoke.mts
+
+      - name: Upload unsigned build (workflow artifact only)
+        if: success() && steps.packaged.outputs.out_dir != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windowharbor-${{ matrix.name }}-unsigned
+          path: |
+            ${{ steps.packaged.outputs.out_dir }}/*.dmg
+            ${{ steps.packaged.outputs.out_dir }}/*.zip
+            ${{ steps.packaged.outputs.out_dir }}/*.exe
+          if-no-files-found: warn
+          retention-days: 7
