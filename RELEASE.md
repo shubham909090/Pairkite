@@ -10,6 +10,8 @@ The [Windows x64 job](https://github.com/shubham909090/Pairkite/actions/runs/499
 
 The initial Mac test mistook a new window for a command review after two commands had completed. The [follow-up checks](https://github.com/shubham909090/Pairkite/actions/runs/49922253994) distinguish the control tint and live strip from permission prompts and check that approved media can be retrieved after restart and deleted. Both Apple silicon and Windows x64 passed. Only the rehearsal script changed between the two runs.
 
+The [Windows upgrade test](https://github.com/shubham909090/Pairkite/actions/runs/49923360977) installed the public 0.4.0 build, updated through the installed UI and verified version 0.5.1, a new window and a responding CLI. On Mac the downloaded archive was checked against the build before release. The active support session was left running on 0.5.0.
+
 These tests use disposable local sessions. Full capture on a physical Mac and multiple physical displays remain unverified. The preview has a signed update manifest. Trusted publisher signing, Apple notarization and a managed relay remain outstanding.
 
 ## Pairkite 0.5.0 preview
