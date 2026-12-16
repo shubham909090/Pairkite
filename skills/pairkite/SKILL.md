@@ -20,11 +20,18 @@ If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands fo
 | `remote_snapshot` | `snapshot <windowId>` | View |
 | `remote_click` | `click <ref>` | Interact |
 | `remote_set_value` | `set-value <ref> <text>` | Interact |
+| `remote_launch` | `launch "Gaurav POS Hub"` | Interact |
+| `remote_surface` | `surface start-menu` | Interact |
+| `remote_press` | `press <windowId> ctrl+f` | Interact |
+| `remote_scroll` | `scroll <ref> down 3` | Interact |
+| `remote_right_click` | `right-click <ref>` | Interact |
 | `remote_terminal` | `terminal <command>` | Terminal with session or per-command approval |
 
 ## Find and use controls
 
+- **Open apps.** Use launch with the exact installed name, then check windows. Opening apps and system panels may take focus. Use control refs for precise work. Press targets a single app instance. Avoid shortcuts when it has several windows. Check the result before repeating any input. Older hosts may require an update.
 - **Find windows.** `remote_windows({group:true})` groups them by app. Narrow by `app` or `title`. For a known target, skip listing and call `remote_snapshot({app:"Calculator", interactive:true})`. App and title matches ignore case and accept substrings. If several match, use the returned candidates to identify the intended window. Never guess.
+- **Working with another agent.** Assign each agent a different window ID. Clients on the helper share grants and per-window refs. A new snapshot from either client invalidates the previous refs for that window. Coordinate writes, including shell commands affecting shared data.
 - **Compare views.** Pass `windowIds` with up to five explicit IDs to `remote_snapshot`. Check each result separately. Add `query` for text, `role` for a control type, or `interactive:true` for controls with refs. Use the returned refs directly. A new snapshot replaces refs only for that window. Inspect each `ok` flag. A refusal can include candidates in the MCP error or CLI stderr.
 - **Check the outcome.** Add `verify:true` to `remote_click` or `remote_set_value` for one action and a fresh snapshot of its window. Use `expect:"Saved"` to check for specific text in that snapshot. A delivery report alone cannot prove an effect. `verified: null` means the expected text was not checked. Text may predate an action. Verify the actual change before proceeding. If the action opened a different window, list windows again.
 - **CLI equivalents.** Try `windows --group`, `snapshot --app Calculator --interactive`, `snapshot <id1> <id2> --query Total`, `set-value --verify <ref> <text>` or `click --expect Saved <ref>` after `--cli`. Keep set-value options before the ref.

@@ -8,6 +8,11 @@ export type CliCommand = LocalRequest | { kind: 'guide' };
 
 export const CLI_USAGE = `Pairkite agent CLI
 
+  --cli launch <installed app name>  open an app, then list windows
+  --cli surface <name>              open start-menu, taskbar or notification-center
+  --cli press <windowId> <combo>    send a shortcut to one app instance
+  --cli scroll <ref> <direction> [amount]   up/down/left/right, 1–30
+  --cli right-click <ref>           open a control's context menu
   --cli guide                       how to use Pairkite safely (markdown; offline)
   --cli session                     connection, remote person and granted permissions
   --cli status                      remote desktop status              (view)
@@ -83,6 +88,21 @@ export function parseCliArgs(args: string[]): CliCommand {
     if (rest.length < count) throw new Error(`Missing arguments.\n\n${CLI_USAGE}`);
   };
   switch (command) {
+    case 'launch':
+      need(1);
+      return {kind:'engine',request:{op:'launch',app:rest.join(' ')}};
+    case 'surface':
+      need(1);
+      return {kind:'engine',request:{op:'surface',surface:rest[0]}};
+    case 'press':
+      need(2);
+      return {kind:'engine',request:{op:'press',windowId:rest[0],key:rest[1]}};
+    case 'right-click':
+      need(1);
+      return {kind:'engine',request:{op:'rightClick',ref:rest[0]}};
+    case 'scroll':
+      need(2);
+      return {kind:'engine',request:{op:'scroll',ref:rest[0],direction:rest[1],amount:Number(rest[2] ?? 3)}};
     case 'guide':
       return { kind: 'guide' };
     case 'session':

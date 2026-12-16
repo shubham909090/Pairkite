@@ -20,7 +20,7 @@ export const WORKSPACE_LIMITS = { windowIds: 5, candidates: 20, apps: 30, knownS
 const EXTRA_FIELDS = ['app', 'title', 'group', 'windowIds', 'interactive', 'query', 'role', 'verify', 'expect'];
 const REF_SNAPSHOT = /^@([A-Za-z0-9_-]{3,64}):e\d{1,7}$/;
 // Engine refusals raised before anything reaches the app (src/engine.ts).
-const NOT_SENT_CODES = new Set(['INVALID_REQUEST', 'INVALID_REF', 'STALE_REF', 'UNKNOWN_REF', 'TEXT_TOO_LARGE']);
+const NOT_SENT_CODES = new Set(['INVALID_REQUEST', 'INVALID_REF', 'STALE_REF', 'UNKNOWN_REF', 'TEXT_TOO_LARGE', 'DESKTOP_BUSY']);
 // The helper's send throws Error('message (CODE)') when the host engine answered with a failure
 // (src/main/hostSession.ts). Errors without a code come from the connection or session layer
 // (ended, reconnecting, permissions changed, timed out): after those nothing more is read.
@@ -159,6 +159,8 @@ export class AgentWorkspace {
           return await this.windows(raw, step);
         case 'snapshot':
           return await this.snapshot(raw, step);
+        case 'rightClick':
+        case 'scroll':
         case 'click':
         case 'setValue':
           return await this.act(raw, step);

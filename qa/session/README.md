@@ -69,7 +69,7 @@ Each step prints `[session] PASS …`. By default only page errors and warnings 
 ## Steps checked
 
 1. Both instances load their own local `network.json` (port check through `window.harbor.config()`).
-2. Before the session: `--cli session` says not connected, and `--cli status` fails. MCP `initialize` works, `tools/list` returns exactly the 7 tools, `remote_session` says not connected, and `remote_status` is an error.
+2. Before the session: `--cli session` says not connected, and `--cli status` fails. MCP `initialize` works, `tools/list` returns exactly the 12 tools, `remote_session` says not connected, and `remote_status` is an error.
 3. The host invites and the helper joins. The verification codes on both sides are equal. Before approval, the helper is still not connected.
 4. The host approves with **view only**. `--cli session` reports `helping: "Studio Mac"` and `{view: true, interact: false, terminal: false}`.
 5. `--cli status` and MCP `remote_status` return the host's real native status, and the platform matches this OS.
@@ -121,3 +121,11 @@ The script sends a fresh **public** key to the workflow. Only the Mac holds the 
 If a direct connection cannot be established, the test fails. You can set `WH_QA_ICE_FILE` to the absolute path of a private [network configuration](../../docs/guide.md#networking) with an `iceServers` list for an authorized TURN relay. The Mac copies only that list into its temporary profile. The workflow receives no relay credentials. This test does not change either installed application or any personal agent settings.
 
 With an authorized relay configuration, set `WH_QA_FORCE_RELAY=1` alongside `WH_QA_ICE_FILE` to require an actual relayed connection. Omit the force flag to check automatic selection. Use a file with an `iceServers` array as described in the [network guide](../../docs/guide.md#networking). The helper reports only the selected candidate types and relay protocol.
+
+### Concurrent reads on an attended connection
+
+With the remote owner's approval, open 2–5 disposable test windows. Obtain their IDs with the helper's CLI and pass only those IDs to the script. It starts a separate MCP process per window, checks the session and View grant in each, then runs five rounds of simultaneous accessibility reads. It verifies window IDs and control references and prints timings only. It makes no clicks or edits. Take new snapshots afterward because each read replaces that window's refs.
+
+```sh
+node qa/session/parallel-read.mjs /Applications/Pairkite.app/Contents/MacOS/Pairkite w-123 w-456
+```

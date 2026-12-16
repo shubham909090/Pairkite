@@ -1,8 +1,8 @@
 // Host-side gatekeeper. Every request from the remote helper passes through here:
 // it must parse, the session must be live, and the host must have granted the
-// matching permission. Only then does it reach the engine. Requests run one at a
-// time so the host never faces two prompts at once. Ending the session or
-// withdrawing a permission cancels older work; it never reaches a later session.
+// matching permission. Only shell commands queue here. The engine orders desktop
+// operations per window. Ending a session or withdrawing a permission cancels
+// older work before it can reach a later session.
 
 import {
   type AgentResponse,
@@ -63,7 +63,7 @@ function newCancellation(): Cancellation {
 export class HostSession {
   private grants: Grants = { ...NO_GRANTS };
   private engine: Engine | undefined;
-  private queue: Promise<unknown> = Promise.resolve();
+  private terminalQueue: Promise<unknown> = Promise.resolve();
   private active = false;
   // The connection to the helper is interrupted: nothing runs until it is proven live again.
   private paused = false;
@@ -145,7 +145,7 @@ export class HostSession {
     const cancellation = this.cancellation;
     this.cancellation = newCancellation();
     // Requests of the old generation refuse themselves; new ones never wait behind them.
-    this.queue = Promise.resolve();
+    this.terminalQueue = Promise.resolve();
     cancellation.cancel();
     try {
       engine?.close();
@@ -157,18 +157,19 @@ export class HostSession {
   handle(raw: unknown): Promise<AgentResponse> {
     const generation = this.generation;
     const serial = this.sessionSerial;
-    const run = this.queue.then(() => this.process(raw, generation, serial));
-    this.queue = run.catch(() => undefined);
-    return run;
-  }
-
-  private async process(raw: unknown, generation: number, serial: number): Promise<AgentResponse> {
     let request: EngineRequest;
     try {
       request = parseEngineRequest(raw);
     } catch (error) {
-      return { ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' };
+      return Promise.resolve({ ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' });
     }
+    if (request.op !== 'terminal') return this.process(request, generation, serial);
+    const run = this.terminalQueue.then(() => this.process(request, generation, serial));
+    this.terminalQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async process(request: EngineRequest, generation: number, serial: number): Promise<AgentResponse> {
     const summary = describeRequest(request);
     const refuse = (error: string): AgentResponse => {
       this.deps.onActivity({ at: Date.now(), summary, outcome: 'refused', detail: error });

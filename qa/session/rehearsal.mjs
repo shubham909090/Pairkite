@@ -387,20 +387,21 @@ async function pairedDesktop(host, helper) {
     const field = controls.find(c => c.ref && c.name === 'QA Name' && /field|edit|text/i.test(c.role));
     const confirm = snapshots[1].controls.find(c => c.ref && c.name === 'QA Confirm');
     assert.ok(field && confirm, 'both processes must supply real actionable refs');
-    // Refreshing window A must not break window B's refs. Switch interfaces
-    // and processes without using the global foreground window as a target.
-    const edited = await call('remote_set_value', { ref: field.ref, text: nonce, verify: true });
+    // Separate agent processes issue actions against two apps at the same time.
+    const [edited, confirmed] = await Promise.all([
+      call('remote_set_value', { ref: field.ref, text: nonce, verify: true }),
+      cli(helper, 'click', '--expect', 'Applied 1', confirm.ref),
+    ]);
     assert.equal(edited.snapshot?.windowId, target.windowId);
     const button = edited.snapshot.controls.find(c => c.ref && c.name === 'QA Apply' && /button/i.test(c.role));
     assert.ok(button, 'missing refreshed Apply ref');
-    const confirmed = await cli(helper, 'click', '--expect', 'Applied 1', confirm.ref);
     assert.equal(confirmed.snapshot?.windowId, companion.windowId);
     assert.equal(confirmed.verified, true);
     other.assertClickedOnce();
     await call('remote_click', { ref: button.ref });
     await eventually('background action', async () => assert.equal((await checkState()).focused, 'decoy'));
     other.assertClickedOnce();
-    pass('two apps, one multi-window read, interleaved MCP/CLI actions and fresh verification without focus');
+    pass('two apps, one multi-window read, concurrent MCP/CLI actions and fresh verification without focus');
     await setWorkspacesMinimized(false);
     await host.page.uncheck('#a-interact');
     await eventually('interact revoke', async () => assert.equal((await cli(helper, 'session')).grants.interact, false));
@@ -682,7 +683,7 @@ async function rehearse() {
     const [init, list, sess, status] = await mcp(helper, mcpCalls);
     assert.equal(init.serverInfo.name, 'pairkite');
     assert.deepEqual(list.tools.map((t) => t.name).sort(), [
-      'remote_click', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_terminal', 'remote_windows',
+      'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_windows',
     ]);
     assert.equal(toolJson(sess).connected, false);
     assert.equal(status.isError, true);

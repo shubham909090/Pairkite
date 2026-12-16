@@ -65,7 +65,7 @@ test('ending the session closes the engine and refuses in-flight results', async
   assert.equal(session.isActive, false);
 });
 
-test('requests run one at a time', async () => {
+test('only one terminal command runs at a time', async () => {
   let running = 0;
   let maxRunning = 0;
   const { session } = setup(async () => {
@@ -75,8 +75,8 @@ test('requests run one at a time', async () => {
     running--;
     return { ok: true };
   });
-  session.start('Sam', { view: true });
-  await Promise.all([session.handle({ op: 'status' }), session.handle({ op: 'windows' }), session.handle({ op: 'status' })]);
+  session.start('Sam', { terminal: true });
+  await Promise.all(['a','b','c'].map(command => session.handle({ op: 'terminal', command })));
   assert.equal(maxRunning, 1);
 });
 
@@ -138,12 +138,14 @@ test('pausing for a connection drop stops running work, refuses new work, keeps 
   );
   session.start('Sam', { view: true, terminal: true, terminalSession: true });
   const running = session.handle({ op: 'terminal', command: 'make' });
-  const queued = session.handle({ op: 'windows' });
+  const concurrent = session.handle({ op: 'windows' });
+  const queued = session.handle({ op: 'terminal', command: 'later' });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(session.pause(), true);
   assert.equal(session.pause(), false, 'already paused');
   assert.equal(closed(), 1, 'engine closed at once');
   assert.match((await running as { error: string }).error, /interrupted while this was running/);
+  assert.equal((await concurrent).ok, false);
   assert.equal((await queued).ok, false);
   release();
   assert.equal(session.isActive, true);
@@ -151,7 +153,7 @@ test('pausing for a connection drop stops running work, refuses new work, keeps 
   assert.deepEqual(session.currentGrants, { view: true, interact: false, terminal: true, terminalSession: true });
   const refused = await session.handle({ op: 'windows' });
   assert.deepEqual(refused, { ok: false, error: 'The connection was interrupted. Nothing was done.' });
-  assert.equal(calls.length, 1, 'nothing new reached the engine while paused');
+  assert.equal(calls.length, 2, 'only the first terminal and the concurrent desktop request started');
 
   block = false;
   assert.deepEqual(session.resume(), { view: true, interact: false, terminal: true, terminalSession: true });
@@ -168,4 +170,31 @@ test('a paused session can still be narrowed or ended; resume after end throws',
   assert.equal(session.isPaused, false);
   assert.equal(session.pause(), false);
   assert.throws(() => session.resume(), /No active session/);
+});
+
+test('a pending shell prompt cannot stall Windows or Mac desktop reads', async () => {
+  let finish!: () => void;
+  const { session } = setup(async req => {
+    if ((req as {op: string}).op === 'terminal') await new Promise<void>(resolve => { finish = resolve; });
+    return { ok: true };
+  });
+  session.start('Sam', { view: true, terminal: true });
+  const command = session.handle({op: 'terminal', command: 'echo test'});
+  await new Promise(resolve => setImmediate(resolve));
+  const completed: boolean[] = [];
+  const reads = ['one','two'].map(windowId =>
+    session.handle({op: 'snapshot', windowId}).then(r => completed.push(r.ok)));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(completed, [true, true]);
+  finish();
+  await Promise.all([command, ...reads]);
+});
+
+test('all navigation requires app control, even with session terminal access', async () => {
+  const {session,calls}=setup();
+  session.start('Sam',{view:true,terminal:true,terminalSession:true});
+  for (const request of [{op:'press',windowId:'w1',key:'escape'},{op:'scroll',direction:'up',ref:'r'},{op:'rightClick',ref:'r'},{op:'launch',app:'Calculator'},{op:'surface',surface:'taskbar'}]) {
+    assert.equal((await session.handle(request)).ok,false);
+  }
+  assert.equal(calls.length,0);
 });

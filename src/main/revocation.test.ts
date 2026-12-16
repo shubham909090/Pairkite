@@ -100,7 +100,8 @@ describe('HostSession grant reductions', () => {
     const { host, engines, activity } = session();
     host.start('A', ALL);
     const running = host.handle({ op: 'terminal', command: 'make' });
-    const queued = host.handle({ op: 'snapshot', windowId: 'w1' });
+    const concurrent = host.handle({ op: 'snapshot', windowId: 'w1' });
+    const queued = host.handle({ op: 'terminal', command: 'echo never' });
     await tick();
     host.setGrants({ view: true, interact: true, terminal: false });
     assert.equal(engines[0].closed, true, 'closing the engine kills running processes and forgets refs');
@@ -109,9 +110,10 @@ describe('HostSession grant reductions', () => {
     assert.equal(r.ok, false);
     assert.match((r as { error: string }).error, /permissions/);
     engines[0].calls[0].resolve({ ok: true, stdout: 'secret' });
+    assert.equal((await concurrent).ok, false);
     const q = await queued;
     assert.equal(q.ok, false, 'queued requests from before the reduction are dropped');
-    assert.equal(engines[0].calls.length, 1);
+    assert.equal(engines[0].calls.length, 2);
     assert.ok(activity.every((a) => a.outcome !== 'done'));
   });
 

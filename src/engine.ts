@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { navigation, type Navigation } from './shared/navigation';
 // Host-side engine for attended remote support.
 //
 // Two capabilities, both local and bounded:
@@ -33,7 +36,7 @@ import { accessSync, constants as fsConstants, mkdtempSync, realpathSync, rmSync
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-export type EngineRequest =
+export type EngineRequest = Navigation
   | { op: "status" }
   | { op: "windows" }
   | { op: "snapshot"; windowId: string }
@@ -44,6 +47,7 @@ export type EngineRequest =
 export interface EngineOptions {
   /** Absolute path to the bundled agent-desktop executable. */
   binary: string;
+  launchInstalled?: (name: string) => Promise<string>;
   /** Local approval of the exact command text. Anything but `true` denies. */
   confirmCommand: (command: string) => Promise<boolean>;
   /**
@@ -73,6 +77,8 @@ export const LIMITS = Object.freeze({
   controls: 600,
   stringChars: 300,
   trackedWindows: 16,
+  parallelWindows: 3,
+  queuedDesktop: 48,
   snapshotDepth: 30,
 });
 
@@ -111,6 +117,12 @@ function parseRequest(raw: unknown): EngineRequest {
     if (keys !== expected) refuse("INVALID_REQUEST", `Op "${String(r.op)}" takes exactly: ${expected}.`);
   };
   switch (r.op) {
+    case "launch": case "surface": case "press": case "rightClick": case "scroll": {
+      let action: Navigation;
+      try { action = navigation(r); } catch (err) { refuse("INVALID_REQUEST", (err as Error).message); }
+      shape(Object.keys(action).sort().join(","));
+      return action;
+    }
     case "status":
     case "windows":
       shape("op");
@@ -531,11 +543,25 @@ exit 0
 `;
 const NO_JOB_MARKER = "WINDOWHARBOR_NO_JOB";
 
+// The Windows build compiles the same kill-on-close Job Object once. The
+// digest is part of main.js inside the integrity-checked application archive.
+declare const WINDOWS_JOB_HASH: string;
+function windowsBootstrap(): string {
+  if (typeof WINDOWS_JOB_HASH === 'undefined' || !WINDOWS_JOB_HASH) return POWERSHELL_BOOTSTRAP;
+  const file = join(__dirname.includes('app.asar') ? process.resourcesPath : __dirname, 'Pairkite.Job.dll');
+  if (createHash('sha256').update(readFileSync(file)).digest('hex') !== WINDOWS_JOB_HASH)
+    refuse('SHELL_UNAVAILABLE', 'The Windows process helper failed verification. Reinstall Pairkite.');
+  const source = POWERSHELL_BOOTSTRAP;
+  const begin = source.indexOf('  Add-Type');
+  const end = source.indexOf('  [WindowHarborJob]::Contain()');
+  return source.slice(0, begin) + "  Add-Type -ErrorAction Stop -LiteralPath '" + file.replaceAll("'", "''") + "'\n" + source.slice(end);
+}
+
 function userShell(command: string): { file: string; args: string[]; input?: string } {
   if (isWindows) {
     return {
       file: join(systemRoot(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(POWERSHELL_BOOTSTRAP, "utf16le").toString("base64")],
+      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(windowsBootstrap(), "utf16le").toString("base64")],
       input: command,
     };
   }
@@ -564,7 +590,10 @@ export function createEngine(options: EngineOptions): Engine {
   const currentSnapshot = new Map<string, string>();
   const snapshotRefs = new Map<string, { windowId: string; refs: Set<string> }>();
   let closed = false;
-  let desktopQueue: Promise<unknown> = Promise.resolve();
+  // Each window has its own native refmap. Never use an untrusted window ID as a path.
+  const homes = new Map<string, string>();
+  const active = new Set<string>();
+  const waiting: { key: string; start: () => void; cancel: () => void }[] = [];
   let terminalBusy = false;
 
   const killAll = () => { for (const p of [...children]) p.abort(false); };
@@ -572,12 +601,12 @@ export function createEngine(options: EngineOptions): Engine {
   const killAllNow = () => { for (const p of [...children]) p.abort(true); };
   process.once("exit", killAllNow);
 
-  async function desktop(args: string[], deadlineMs: number, input?: string): Promise<Record<string, unknown>> {
+  async function desktop(args: string[], deadlineMs: number, input?: string, home = stateRoot): Promise<Record<string, unknown>> {
     // Queued work that reaches this point after close() must not start a process.
     if (closed) refuse("ENGINE_CLOSED", "The support session ended.");
     const outcome = await runBounded(binary, args, {
-      env: desktopEnv,
-      cwd: stateRoot,
+      env: { ...desktopEnv, AGENT_DESKTOP_HOME: home },
+      cwd: home,
       input,
       timeoutMs: deadlineMs,
       maxBytes: LIMITS.desktopOutputBytes,
@@ -594,19 +623,50 @@ export function createEngine(options: EngineOptions): Engine {
     refuse("DESKTOP_BAD_OUTPUT", `agent-desktop returned no JSON envelope (exit ${outcome.exitCode}).`);
   }
 
-  // Desktop calls run one at a time: actions on one window must not interleave.
-  function serial<T>(fn: () => Promise<T>): Promise<T> {
-    const guarded = () => {
-      if (closed) refuse("ENGINE_CLOSED", "The support session ended.");
-      return fn();
-    };
-    const next = desktopQueue.then(guarded, guarded);
-    desktopQueue = next.catch(() => undefined);
-    return next;
+  function releaseHome(key: string): void {
+    const home = homes.get(key);
+    if (!home) return;
+    homes.delete(key);
+    try { rmSync(home, { recursive: true, force: true }); } catch { /* retried on engine close */ }
   }
 
-  async function listWindows(): Promise<{ visible: Record<string, Json>[]; hidden: number } | Result> {
-    const env = await desktop(["list-windows", "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.windows);
+  // FIFO within one window. A busy window never occupies a second slot.
+  // The empty key is reserved for status and window enumeration.
+  function pump(): void {
+    while (!closed && active.size < LIMITS.parallelWindows) {
+      const i = waiting.findIndex(item => !active.has(item.key));
+      if (i < 0) return;
+      const [job] = waiting.splice(i, 1);
+      active.add(job.key);
+      job.start();
+    }
+  }
+
+  function schedule(key: string, fn: (home: string) => Promise<Result>): Promise<Result> {
+    if (closed) refuse("ENGINE_CLOSED", "The support session ended.");
+    if (waiting.length >= LIMITS.queuedDesktop) refuse("DESKTOP_BUSY", "Desktop queue full. Nothing was sent.");
+    return new Promise<Result>((resolve, reject) => {
+      waiting.push({
+        key,
+        cancel: () => reject(new Refusal("ENGINE_CLOSED", "The support session ended.")),
+        start: () => {
+          Promise.resolve().then(() => {
+            if (closed) refuse("ENGINE_CLOSED", "The support session ended.");
+            if (key && !homes.has(key)) homes.set(key, mkdtempSync(join(stateRoot, "win-")));
+            return fn(homes.get(key) ?? stateRoot);
+          }).finally(() => {
+            active.delete(key);
+            if (!currentSnapshot.has(key)) releaseHome(key);
+            pump();
+          }).then(resolve, reject);
+        },
+      });
+      pump();
+    });
+  }
+
+  async function listWindows(home = stateRoot): Promise<{ visible: Record<string, Json>[]; hidden: number } | Result> {
+    const env = await desktop(["list-windows", "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.windows, undefined, home);
     if (env.ok !== true) return pickError(env);
     const data = Array.isArray(env.data) ? env.data : Array.isArray((env.data as Record<string, unknown>)?.windows) ? ((env.data as Record<string, unknown>).windows as unknown[]) : [];
     const visible: Record<string, Json>[] = [];
@@ -641,13 +701,13 @@ export function createEngine(options: EngineOptions): Engine {
     return { visible, hidden };
   }
 
-  function ownedRef(ref: string): string {
+  function refWindow(ref: string): string {
     const m = REF_RE.exec(ref);
     if (!m) refuse("INVALID_REF", "Use a ref exactly as a snapshot returned it, like @s8f3k2p9:e12.");
     const owner = snapshotRefs.get(m[1]);
     if (!owner || currentSnapshot.get(owner.windowId) !== m[1]) refuse("STALE_REF", "That ref is not from the current snapshot of its window. Take a snapshot and use its refs.");
     if (!owner.refs.has(ref)) refuse("UNKNOWN_REF", "That ref was not in the snapshot. Use a ref from its controls list.");
-    return ref;
+    return owner.windowId;
   }
 
   function actionResult(env: Record<string, unknown>, extra: Record<string, Json>): Result {
@@ -662,8 +722,40 @@ export function createEngine(options: EngineOptions): Engine {
 
   async function handle(req: EngineRequest): Promise<Result> {
     switch (req.op) {
+      case "launch":
+        return schedule("", async () => {
+          if (!options.launchInstalled) refuse("UNAVAILABLE", "Launching applications requires the desktop host.");
+          const error = await options.launchInstalled(req.app);
+          if (error) refuse("LAUNCH_FAILED", error);
+          return {ok:true, app:req.app, next:"Launch requested. List windows to verify startup before interacting."};
+        });
+      case "surface":
+        return schedule("", async () => {
+          if (!isWindows && req.surface !== "notification-center") refuse("UNAVAILABLE", "This surface is available on Windows.");
+          const env = await desktop(["open-system-surface", "--surface", req.surface], DESKTOP_DEADLINE_MS.action);
+          return actionResult(env, {surface:req.surface, next:"List windows again to find the new surface."});
+        });
+      case "press":
+        if (!WINDOW_ID_RE.test(req.windowId)) refuse("INVALID_WINDOW_ID", "Use an id from windows.");
+        return schedule(req.windowId, async home => {
+          const listed = await listWindows(home);
+          if ("ok" in listed) return listed;
+          const win = listed.visible.find(w => w.windowId === req.windowId);
+          if (!win) refuse("WINDOW_NOT_AVAILABLE", "List windows again.");
+          // The OS shortcut backend targets an app instance, not an individual control.
+          if (listed.visible.some(w => w.pid === win.pid && w.windowId !== req.windowId))
+            refuse("AMBIGUOUS_WINDOW", "Multiple windows share this process. Use a specific control instead.");
+          const env = await desktop(["press", req.key, "--window-id=" + req.windowId], DESKTOP_DEADLINE_MS.action, undefined, home);
+          return actionResult(env, {windowId:req.windowId});
+        });
+      case "scroll": case "rightClick":
+        return schedule(refWindow(req.ref), async home => {
+          refWindow(req.ref);
+          const args = req.op === "scroll" ? ["scroll", req.ref, "--direction", req.direction, "--amount", String(req.amount)] : ["right-click", req.ref];
+          return actionResult(await desktop(args, DESKTOP_DEADLINE_MS.action, undefined, home), {ref:req.ref});
+        });
       case "status":
-        return serial(async () => {
+        return schedule("", async () => {
           const env = await desktop(["status"], DESKTOP_DEADLINE_MS.status);
           if (env.ok !== true) return pickError(env);
           const d = (env.data ?? {}) as Record<string, unknown>;
@@ -674,7 +766,7 @@ export function createEngine(options: EngineOptions): Engine {
           return out;
         });
       case "windows":
-        return serial(async () => {
+        return schedule("", async () => {
           const listed = await listWindows();
           if ("ok" in listed) return listed;
           return { ok: true, windows: listed.visible, hiddenWindows: listed.hidden, next: "Snapshot a windowId to get its controls and refs." };
@@ -682,21 +774,21 @@ export function createEngine(options: EngineOptions): Engine {
       case "snapshot": {
         const windowId = req.windowId;
         if (!WINDOW_ID_RE.test(windowId)) refuse("INVALID_WINDOW_ID", "Use a windowId from the windows op.");
-        return serial(async () => {
+        return schedule(windowId, async (home) => {
           // Re-list now: the window must exist and belong to an unprotected process.
-          const listed = await listWindows();
+          const listed = await listWindows(home);
           if ("ok" in listed) return listed;
           const win = listed.visible.find((w) => w.windowId === windowId);
           if (!win) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
           const snapshotArgs = ["snapshot", `--window-id=${windowId}`, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"];
           // The normal snapshot runs first so apps that need renderer activation still get it.
-          let env = await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot);
+          let env = await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
           if (env.ok !== true && isStillThinAfterSettle(env)) {
             // agent-desktop's Windows heuristic can call an already-accessible Chromium/Electron
             // tree thin. One bounded re-read with its documented --force-electron-a11y (skips only
             // that heuristic: no focus, input or permission change) is accepted only if it shows
             // real rendered content; a truly empty shell keeps the original error.
-            const forced = await desktop([...snapshotArgs, "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot);
+            const forced = await desktop([...snapshotArgs, "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot, undefined, home);
             if (forced.ok === true && hasRenderedContent((forced.data as Record<string, unknown> | undefined)?.tree)) env = forced;
           }
           if (env.ok !== true) return pickError(env);
@@ -707,13 +799,16 @@ export function createEngine(options: EngineOptions): Engine {
           const refs = new Set<string>();
           const { controls, omitted } = flattenTree(d.tree, refs);
           for (const r of refs) if (!r.startsWith(`@${snapshotId}:`)) refs.delete(r);
+          if (snapshotRefs.has(snapshotId)) refuse("DESKTOP_BAD_OUTPUT", "The native snapshot ID is already in use.");
           const previous = currentSnapshot.get(windowId);
           if (previous) snapshotRefs.delete(previous);
           currentSnapshot.delete(windowId);
           currentSnapshot.set(windowId, snapshotId);
           snapshotRefs.set(snapshotId, { windowId, refs });
           while (currentSnapshot.size > LIMITS.trackedWindows) {
-            const [oldWindow, oldSnap] = currentSnapshot.entries().next().value as [string, string];
+            // Never remove a refmap from underneath a running action.
+            const [oldWindow, oldSnap] = [...currentSnapshot].find(([id]) => !active.has(id))!;
+            releaseHome(oldWindow);
             currentSnapshot.delete(oldWindow);
             snapshotRefs.delete(oldSnap);
           }
@@ -733,18 +828,20 @@ export function createEngine(options: EngineOptions): Engine {
         });
       }
       case "click": {
-        return serial(async () => {
-          const ref = ownedRef(req.ref);
-          const env = await desktop(["click", ref, "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action);
+        return schedule(refWindow(req.ref), async (home) => {
+          const ref = req.ref;
+          refWindow(ref); // A queued snapshot may have replaced it.
+          const env = await desktop(["click", ref, "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action, undefined, home);
           return actionResult(env, { ref });
         });
       }
       case "setValue": {
         if (Buffer.byteLength(req.text, "utf8") > LIMITS.textBytes) refuse("TEXT_TOO_LARGE", `Text is limited to ${LIMITS.textBytes} bytes.`);
-        return serial(async () => {
-          const ref = ownedRef(req.ref);
+        return schedule(refWindow(req.ref), async (home) => {
+          const ref = req.ref;
+          refWindow(ref); // A queued snapshot may have replaced it.
           // Text goes through stdin: never parsed as a flag, never visible in process arguments.
-          const env = await desktop(["set-value", ref, "--stdin", "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action, req.text);
+          const env = await desktop(["set-value", ref, "--stdin", "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action, req.text, home);
           return actionResult(env, { ref });
         });
       }
@@ -828,6 +925,8 @@ export function createEngine(options: EngineOptions): Engine {
     close(): void {
       if (closed) return;
       closed = true;
+      for (const job of waiting.splice(0)) job.cancel();
+      homes.clear();
       killAll();
       process.removeListener("exit", killAllNow);
       currentSnapshot.clear();

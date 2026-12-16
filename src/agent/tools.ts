@@ -1,3 +1,4 @@
+import { directions, surfaces } from '../shared/navigation';
 // Agent-facing tools, shared by the stdio MCP server and the CLI. Each tool maps
 // to one local IPC request; the helper's Pairkite window forwards it to the
 // remote host, where the person's grants and terminal prompts apply.
@@ -127,6 +128,31 @@ export const TOOLS: ToolSpec[] = [
       additionalProperties: false,
     },
     toRequest: (a) => ({ kind: 'engine', request: { op: 'terminal', command: a.command } }),
+  },
+  {
+    name: 'remote_launch', description: 'Open a locally installed app by display name. No paths or arguments. Needs interact. May take focus. Check remote_windows for the result.',
+    inputSchema: {type:'object', properties:{app:s('Example: Gaurav POS Hub or Calculator')}, required:['app'], additionalProperties:false},
+    toRequest: a => pick('launch', a, ['app']),
+  },
+  {
+    name: 'remote_surface', description: 'Open a system UI on Windows, or notification-center on macOS. Needs interact. May take focus. List windows again to see what is exposed.',
+    inputSchema: {type:'object', properties:{surface:{type:'string',enum:surfaces}}, required:['surface'], additionalProperties:false},
+    toRequest: a => pick('surface', a, ['surface']),
+  },
+  {
+    name: 'remote_press', description: 'Send one shortcut to the app owning an explicit window. Needs interact. Multiple windows in that process are refused. Snapshot again before repeating.',
+    inputSchema: {type:'object', properties:{windowId:s('ID from remote_windows'),key:s('ctrl+f, cmd+f, escape or return')},required:['windowId','key'],additionalProperties:false},
+    toRequest: a => pick('press', a, ['windowId','key']),
+  },
+  {
+    name: 'remote_scroll', description: 'Scroll a control from the latest snapshot. Needs interact. Defaults to three units.',
+    inputSchema:{type:'object',properties:{ref:s('Snapshot ref'),direction:{type:'string',enum:directions},amount:{type:'integer',minimum:1,maximum:30},...VERIFY},required:['ref','direction'],additionalProperties:false},
+    toRequest: a => pick('scroll', a, ['ref','direction','amount',...Object.keys(VERIFY)]),
+  },
+  {
+    name: 'remote_right_click', description: 'Request the context menu for a current control ref. Needs interact. Inspect the resulting window or menu.',
+    inputSchema:{type:'object',properties:{ref:s('Snapshot ref'),...VERIFY},required:['ref'],additionalProperties:false},
+    toRequest: a => pick('rightClick', a, ['ref',...Object.keys(VERIFY)]),
   },
 ];
 

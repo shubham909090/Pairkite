@@ -1,3 +1,5 @@
+import {previewUpdater} from './preview';
+import {replaceMacBundle} from './installUpdate';
 // Electron glue for updates.ts: reads the packaged facts, wires electron-updater for signed
 // release builds and Electron's net for the read-only GitHub Releases check.
 import { app, net, shell } from 'electron';
@@ -6,8 +8,6 @@ import path from 'node:path';
 import type { UpdateStatus } from '../shared/updates';
 import {
   CancelledError,
-  RELEASES_API,
-  RELEASES_URL,
   type SignedUpdater,
   UPDATE_OWNER,
   UPDATE_REPO,
@@ -41,18 +41,22 @@ export function createAppUpdates(options: {
     currentVersion: app.getVersion(),
     busy: options.busy,
     emit: options.emit,
-    openReleases: () => shell.openExternal(RELEASES_URL),
-    fetchReleases: async () => {
-      const response = await net.fetch(RELEASES_API, {
-        headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-        signal: AbortSignal.timeout(20_000),
-        credentials: 'omit',
-        cache: 'no-store',
-      });
-      if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-      return response.json();
-    },
-    createSigned,
+    createSigned: async () => mode.kind === 'signed' ? createSigned() : previewUpdater({
+      current:app.getVersion(),target:process.platform+'-'+process.arch,root:app.getPath('temp'),
+      busy:options.busy,
+      get:(url, signal)=>net.fetch(url,{credentials:'omit',cache:'no-store',signal}),
+      async install(file,version) {
+        if (process.platform === 'win32') {
+          // Normal ShellExecute honors Windows' launch policy and the one-click installer.
+          const error = await shell.openPath(file);
+          if (error) throw new Error(error);
+        } else {
+          const bundle = path.resolve(process.execPath,'../../..');
+          await replaceMacBundle(file,version,bundle,()=>app.relaunch({execPath:process.execPath}));
+        }
+        app.quit();
+      }
+    }),
     log: (message, error) => console.error(message, error),
   });
 }

@@ -1,0 +1,46 @@
+// App names are labels, never a path, URL, command or argument list.
+export type Navigation =
+  | { op: 'launch'; app: string }
+  | { op: 'surface'; surface: string }
+  | { op: 'rightClick'; ref: string }
+  | { op: 'scroll'; ref: string; direction: string; amount: number }
+  | { op: 'press'; windowId: string; key: string };
+
+export const surfaces = ['start-menu', 'taskbar', 'system-tray', 'system-tray-overflow', 'action-center', 'notification-center'];
+export const directions = ['up', 'down', 'left', 'right'];
+
+export function navigation(r: Record<string, unknown>): Navigation {
+  function field(k: string): string {
+    const value = r[k];
+    if (typeof value !== 'string' || value.length > 256 || !value || /[\p{Cc}\p{Cf}]/u.test(value)) throw new Error('Invalid ' + k);
+    return value;
+  }
+  switch (r.op) {
+    case 'launch': {
+      const app = field('app').trim();
+      if (!/^[\p{L}\p{N}][\p{L}\p{N} ._+&()'-]{0,95}$/u.test(app) || /\.\.|\.(exe|com|lnk|bat|cmd|ps1|app)$|^(pairkite|windowharbor)$/i.test(app))
+        throw new Error('Use an installed application name without a path or arguments.');
+      return { op: 'launch', app };
+    }
+    case 'surface': {
+      const surface = field('surface');
+      if (!surfaces.includes(surface)) throw new Error('Unsupported system surface.');
+      return { op: 'surface', surface };
+    }
+    case 'rightClick': return { op: 'rightClick', ref: field('ref') };
+    case 'scroll': {
+      const direction = field('direction');
+      const amount = r.amount === undefined ? 3 : r.amount;
+      if (!directions.includes(direction) || typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 30)
+        throw new Error('Use up, down, left or right and 1 to 30 units.');
+      return { op: 'scroll', ref: field('ref'), direction, amount };
+    }
+    case 'press': {
+      const key = field('key').toLowerCase();
+      if (!/^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$/.test(key))
+        throw new Error('Give a single shortcut such as ctrl+f, cmd+f or escape.');
+      return { op: 'press', windowId: field('windowId'), key };
+    }
+    default: throw new Error('Unknown navigation action.');
+  }
+}

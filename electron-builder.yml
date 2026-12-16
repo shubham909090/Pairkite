@@ -16,6 +16,7 @@ directories:
 files:
   - dist/**/*
   - "!dist/**/*.map"
+  - "!dist/Pairkite.Job.dll"
   - package.json
   - "!node_modules/**"
 
@@ -88,6 +89,8 @@ win:
     - "!agent-desktop-win32-x64.exe"
     - "!agent-desktop-win32-arm64.exe"
   extraResources:
+    - from: dist/Pairkite.Job.dll
+      to: Pairkite.Job.dll
     - from: node_modules/agent-desktop/bin
       to: agent-desktop
       filter:

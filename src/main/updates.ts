@@ -1,13 +1,5 @@
-// App updates, kept apart from Electron so every decision is testable.
-//
-// Two modes, chosen once at startup from facts about the packaged app:
-//   signed  release builds marked windowHarborSignedUpdates in their packaged package.json, with a
-//           matching app-update.yml (and a publisherName on Windows). electron-updater fetches the
-//           stable GitHub release in the background; the person restarts into it with one click.
-//           Signatures are enforced by electron-updater (Windows publisher) and Squirrel.Mac.
-//   manual  every other packaged build. A newer GitHub release (previews included) is announced,
-//           and the click opens the fixed Releases page. Nothing is ever downloaded or run.
-// No network at all in development, with a custom network.json, or while a session is in progress.
+// Both feeds require package authentication. Stable builds use native publisher
+// checks. Previews use the update public key embedded in this application.
 import type { UpdateStatus } from '../shared/updates';
 
 export const UPDATE_OWNER = 'shubham909090';
@@ -18,7 +10,7 @@ export const LEGACY_UPDATE_REPO = 'WindowHarbor';
 export const RELEASES_URL = `https://github.com/${UPDATE_OWNER}/${UPDATE_REPO}/releases`;
 export const RELEASES_API = `https://api.github.com/repos/${UPDATE_OWNER}/${UPDATE_REPO}/releases?per_page=20`;
 
-export type UpdateMode = { kind: 'disabled'; reason: string } | { kind: 'signed' } | { kind: 'manual' };
+export type UpdateMode = { kind: 'disabled'; reason: string } | { kind: 'signed' } | { kind: 'preview' };
 
 export interface ModeFacts {
   packaged: boolean;
@@ -35,7 +27,7 @@ export function decideMode(facts: ModeFacts): UpdateMode {
   if (!facts.packaged) return { kind: 'disabled', reason: 'Updates are off in development builds.' };
   if (facts.platform !== 'darwin' && facts.platform !== 'win32') return { kind: 'disabled', reason: 'Updates are not available on this system.' };
   if (facts.customNetwork) return { kind: 'disabled', reason: 'Update checks are off while a custom network.json is in use.' };
-  return signedReleaseBuild(facts) ? { kind: 'signed' } : { kind: 'manual' };
+  return signedReleaseBuild(facts) ? { kind: 'signed' } : { kind: 'preview' };
 }
 
 function signedReleaseBuild(facts: ModeFacts): boolean {
@@ -127,7 +119,7 @@ export interface SignedUpdater {
   /** Downloads and verifies the version found by check(). */
   download(onProgress: (percent: number) => void): { done: Promise<void>; cancel(): void };
   /** Quits and installs the downloaded update, then relaunches. */
-  install(): void;
+  install(): void | Promise<void>;
 }
 
 export class CancelledError extends Error {}
@@ -137,11 +129,6 @@ export interface UpdateDeps {
   currentVersion: string;
   busy(): boolean;
   emit(status: UpdateStatus): void;
-  /** Opens RELEASES_URL. No other URL is ever opened. */
-  openReleases(): Promise<void> | void;
-  /** GET RELEASES_API, parsed JSON (manual mode). */
-  fetchReleases(): Promise<unknown>;
-  /** Created lazily, on the first signed check. */
   createSigned(): Promise<SignedUpdater>;
   log?(message: string, error?: unknown): void;
   setTimer?(fn: () => void, ms: number): unknown;
@@ -199,22 +186,28 @@ export class UpdateController {
   /** A person asked to check now. */
   async check(): Promise<UpdateStatus> {
     if (this.deps.mode.kind === 'disabled' || this.deps.busy()) return this.status();
-    if (this.state.phase === 'ready') return this.status();
+    if (this.state.phase === 'ready' || this.installing || this.stopped) return this.status();
     await this.run();
     return this.status();
   }
 
-  /** 'available' opens the fixed Releases page; 'ready' restarts into the update. Nothing else. */
+  get installing(): boolean { return this.state.phase === 'installing'; }
+
   async apply(): Promise<UpdateStatus> {
-    if (this.deps.mode.kind === 'disabled' || this.deps.busy()) return this.status();
-    if (this.state.phase === 'available') {
-      await this.deps.openReleases();
-    } else if (this.state.phase === 'ready' && this.signed) {
+    if (this.stopped || this.deps.mode.kind === 'disabled' || this.deps.busy() || this.installing) return this.status();
+    if (this.state.phase === 'available') return this.check();
+    if (this.state.phase !== 'ready' || !this.signed) return this.status();
+    const version = this.state.version;
+    this.set({phase:'installing', version});
+    this.clear();
+    try {
       const updater = await this.signed;
-      if (this.deps.busy()) return this.status();
-      this.set({ phase: 'ready', version: this.state.version, message: 'Restarting to update…' });
-      this.clear();
-      updater.install();
+      if (this.stopped || this.deps.busy()) throw new CancelledError();
+      await updater.install();
+    } catch (error) {
+      this.deps.log?.('Update installation failed',error);
+      this.set({phase:'error',version,message:/Move Pairkite/.test(String(error)) ? 'Move Pairkite to Applications first.' : 'Update failed. Your current version is unchanged.'});
+      if (!this.stopped) this.schedule(this.deps.intervalMs ?? 6 * HOUR);
     }
     return this.status();
   }
@@ -231,18 +224,8 @@ export class UpdateController {
   }
 
   private async checkOnce(): Promise<void> {
-    const { mode } = this.deps;
     this.set({ phase: 'checking', version: this.state.version });
     try {
-      if (mode.kind === 'manual') {
-        const version = newestRelease(this.deps.currentVersion, await this.deps.fetchReleases());
-        this.set(
-          version
-            ? { phase: 'available', version, message: `Pairkite ${version} is out. Download it from GitHub Releases.` }
-            : { phase: 'current', message: 'Pairkite is up to date.' },
-        );
-        return;
-      }
       this.signed ??= this.deps.createSigned();
       const updater = await this.signed;
       const version = await updater.check();
@@ -256,6 +239,7 @@ export class UpdateController {
       }
       await this.fetchSigned(updater, version);
     } catch (error) {
+      this.signed = undefined;
       this.deps.log?.('Pairkite: update check failed:', error);
       this.set({ phase: 'error', version: this.state.version, message: describeError(error) });
     }
@@ -303,7 +287,7 @@ export class UpdateController {
     }
     await this.run();
     // An interrupted download retries soon after the session; otherwise check a few times a day.
-    this.schedule(this.state.phase === 'available' && this.deps.mode.kind === 'signed' ? (this.deps.busyRetryMs ?? 10 * 60 * 1000) : (this.deps.intervalMs ?? 6 * HOUR));
+    this.schedule(this.state.phase === 'available' ? (this.deps.busyRetryMs ?? 10 * 60 * 1000) : (this.deps.intervalMs ?? 6 * HOUR));
   }
 
   private set(next: UpdateStatus): void {

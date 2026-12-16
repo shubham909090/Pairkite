@@ -1,3 +1,7 @@
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {writeFileSync} from 'node:fs';
 // Bundles main, preload and renderer with esbuild and copies static files into dist/.
 import { build } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -14,6 +18,16 @@ mkdirSync('dist/command', { recursive: true });
 const guide = readFileSync('skills/pairkite/SKILL.md', 'utf8');
 if (!/^---\r?\nname: pairkite\r?\n/.test(guide)) throw new Error('skills/pairkite/SKILL.md must start with its frontmatter');
 
+let jobHash = '';
+if (process.platform === 'win32' && production) {
+  const cs = readFileSync('src/engine.ts','utf8').split("Add-Type -ErrorAction Stop -TypeDefinition @'")[1].split("'@")[0];
+  writeFileSync('dist/Pairkite.Job.cs',cs);
+  execFileSync(join(process.env.SystemRoot, 'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
+    ['/nologo','/target:library','/optimize+','/out:dist/Pairkite.Job.dll','dist/Pairkite.Job.cs']);
+  rmSync('dist/Pairkite.Job.cs');
+  jobHash = createHash('sha256').update(readFileSync('dist/Pairkite.Job.dll')).digest('hex');
+}
+
 const common = { bundle: true, sourcemap: !production, minify: production, logLevel: 'info', target: 'es2023' };
 
 await Promise.all([
@@ -24,7 +38,7 @@ await Promise.all([
     platform: 'node',
     format: 'cjs',
     external: ['electron'],
-    define: { PAIRKITE_GUIDE: JSON.stringify(guide) },
+    define: { WINDOWS_JOB_HASH: JSON.stringify(jobHash), PAIRKITE_GUIDE: JSON.stringify(guide) },
   }),
   build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/command/preload.ts'], outfile: 'dist/commandPreload.js', platform: 'node', format: 'cjs', external: ['electron'] }),

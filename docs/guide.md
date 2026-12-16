@@ -93,6 +93,11 @@ The executable supports a stdio MCP server with `--mcp` and a JSON CLI with `--c
 | `remote_snapshot` | `snapshot <windowId>` | Accessible controls and current references |
 | `remote_click` | `click <ref>` | Activation attempt |
 | `remote_set_value` | `set-value <ref> <text>` | Field update attempt |
+| `remote_launch` | `launch "Gaurav POS Hub"` | Open an installed application by name |
+| `remote_surface` | `surface start-menu` | Open a supported system panel |
+| `remote_scroll` | `scroll <ref> down 4` | Scroll an element |
+| `remote_press` | `press <windowId> ctrl+f` | App shortcut |
+| `remote_right_click` | `right-click <ref>` | Open a context menu |
 | `remote_terminal` | `terminal <command>` | stdout, stderr, exit code, timeout and truncation flags |
 
 ### Work across apps
@@ -108,6 +113,8 @@ Use **Copy for agent** on the helper computer. You can ask “Compare the total 
 | Press once and look for text | `remote_click` with `{"ref":"@xyz:e2","expect":"Saved"}` | `click --expect Saved @xyz:e2` |
 
 Use real window IDs and refs from the current session. App and title filters match parts of names without regard to case. If several windows match, the agent gets candidates to choose from. A multi-window read returns separate results in sequence. Use `role`, `query` and `interactive` to trim large views. A missing item in a partial view may still be present in the app.
+
+Several agent clients can share one approved connection. Assign each a separate window ID. The host can run up to three desktop operations at once across distinct windows. Older hosts queue all requests. Each window runs one operation at a time, and shell commands have their own single queue. Clients share permissions, so this is not isolation between users.
 
 Each new snapshot replaces that window's previous refs. Verification reads the same window once after the action. Seeing expected text helps check the result, but the text might already have been there. If a dialog opens, list windows again. Never repeat a write on the assumption that a timeout means nothing happened.
 
@@ -153,8 +160,8 @@ Treat this file as sensitive. Enforce egress restrictions separately if your env
 
 ### Updates
 
-Choose **Check for updates** or **Check again** beside the version on the home screen. If you have WindowHarbor 0.2.1 or earlier, [download Pairkite](../README.md#downloads) manually. The app checks GitHub for newer releases about 30 seconds after startup and every six hours after that. GitHub receives an ordinary release-list request. No invite or session contents are included. The download button opens GitHub Releases. Download the installer for your computer, end your session, quit Pairkite and install the new version. Unsigned previews never install updates themselves.
+From 0.4.0, choose **Check for updates** beside the version. Pairkite checks GitHub about 30 seconds after startup and every six hours while idle. It downloads a newer preview inside the app, verifies a signed manifest and package hash, then offers **Restart to update**. An ordinary quit never installs it. Starting a session cancels an active download. The earlier 0.3.1 app needs one manual installation to get this updater.
 
-A build explicitly configured for signed updates can download a stable release and offer **Restart to update**. Starting a session cancels an active update download. An ordinary quit will not trigger installation. This path is disabled in the current preview and still needs testing with real certificates.
+The preview update key authenticates package bytes. The installers still lack Apple Developer ID, notarization and Microsoft publisher signatures. OS prompts can appear. Keep Pairkite in Applications on Mac. macOS may ask you to enable Accessibility for a new preview build.
 
 Development builds and CLI or MCP processes make no update checks. A custom or invalid network configuration disables checks. A pending invite or active session pauses new checks.

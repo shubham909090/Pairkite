@@ -3,8 +3,6 @@ import { test } from 'node:test';
 import type { UpdateStatus } from '../shared/updates';
 import {
   CancelledError,
-  RELEASES_API,
-  RELEASES_URL,
   type SignedUpdater,
   type UpdateDeps,
   UpdateController,
@@ -32,14 +30,14 @@ test('mode: signed only with the metadata flag and a matching app-update.yml (+ 
   assert.equal(decideMode({ ...base, platform: 'win32', appUpdateYml: YML_WIN }).kind, 'signed');
   assert.equal(decideMode({ ...base, platform: 'win32', appUpdateYml: `${YML_MAC}publisherName: "Shubham Temak"\n` }).kind, 'signed');
   // Anything less falls back to notify-only.
-  assert.equal(decideMode({ ...base, platform: 'win32' }).kind, 'manual');
-  assert.equal(decideMode({ ...base, packageJson: '{"windowHarborSignedUpdates":"true"}' }).kind, 'manual');
-  assert.equal(decideMode({ ...base, packageJson: '{' }).kind, 'manual');
-  assert.equal(decideMode({ ...base, packageJson: undefined }).kind, 'manual');
-  assert.equal(decideMode({ ...base, appUpdateYml: undefined }).kind, 'manual');
-  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('shubham909090', 'someone-else') }).kind, 'manual');
-  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('github', 'generic') }).kind, 'manual');
-  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Pairkite', 'SomethingElse') }).kind, 'manual');
+  assert.equal(decideMode({ ...base, platform: 'win32' }).kind, 'preview');
+  assert.equal(decideMode({ ...base, packageJson: '{"windowHarborSignedUpdates":"true"}' }).kind, 'preview');
+  assert.equal(decideMode({ ...base, packageJson: '{' }).kind, 'preview');
+  assert.equal(decideMode({ ...base, packageJson: undefined }).kind, 'preview');
+  assert.equal(decideMode({ ...base, appUpdateYml: undefined }).kind, 'preview');
+  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('shubham909090', 'someone-else') }).kind, 'preview');
+  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('github', 'generic') }).kind, 'preview');
+  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Pairkite', 'SomethingElse') }).kind, 'preview');
   // A build whose app-update.yml still names the pre-rename repository (GitHub redirects it) stays signed.
   assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Pairkite', 'WindowHarbor') }).kind, 'signed');
 });
@@ -117,13 +115,6 @@ function harness(over: Partial<UpdateDeps> & { signed?: Partial<SignedUpdater> }
     currentVersion: '0.3.0',
     busy: () => busy,
     emit: (s) => emitted.push(s),
-    openReleases: () => {
-      calls.open++;
-    },
-    fetchReleases: async () => {
-      calls.fetch++;
-      return [{ tag_name: 'v0.3.1-preview.1', prerelease: true }];
-    },
     createSigned: async () => {
       calls.create++;
       return signed;
@@ -170,40 +161,16 @@ test('disabled mode: no timers, no network, apply does nothing', async () => {
   assert.deepEqual(h.calls, { fetch: 0, open: 0, install: 0, create: 0, cancel: 0, check: 0 });
 });
 
-test('manual mode: announces newer previews and only opens the fixed Releases page', async () => {
-  const h = harness({ mode: { kind: 'manual' } });
-  h.controller.start();
-  h.controller.start(); // idempotent: one timer
-  assert.equal(h.live().length, 1);
-  h.live()[0].fn();
+test('preview uses the authenticated in-app path and installs once', async () => {
+  const h = harness({mode:{kind:'preview'}});
+  const checking = h.controller.check();
   await tick();
-  assert.equal(h.controller.status().phase, 'available');
-  assert.equal(h.controller.status().version, '0.3.1-preview.1');
-  assert.equal(h.calls.create, 0, 'never loads electron-updater');
-  await h.controller.apply();
-  assert.equal(h.calls.open, 1);
-  assert.equal(h.calls.install, 0);
-  assert.ok(RELEASES_URL.startsWith('https://github.com/shubham909090/Pairkite/'));
-  assert.equal(RELEASES_API, 'https://api.github.com/repos/shubham909090/Pairkite/releases?per_page=20');
-  // Rescheduled once, for later.
-  assert.equal(h.live().length, 1);
-  assert.equal(h.live()[0].ms, 6 * 60 * 60 * 1000);
-});
-
-test('manual mode: up to date and offline are graceful', async () => {
-  const h = harness({ mode: { kind: 'manual' }, fetchReleases: async () => [] });
-  assert.equal((await h.controller.check()).phase, 'current');
-  const off = harness({
-    mode: { kind: 'manual' },
-    fetchReleases: async () => {
-      throw new TypeError('fetch failed');
-    },
-  });
-  const s = await off.controller.check();
-  assert.equal(s.phase, 'error');
-  assert.match(s.message!, /reach GitHub/);
-  await off.controller.apply();
-  assert.equal(off.calls.open, 0);
+  assert.equal(h.controller.status().phase,'downloading');
+  h.finishDownload();
+  assert.equal((await checking).phase,'ready');
+  await Promise.all([h.controller.apply(),h.controller.apply()]);
+  assert.equal(h.calls.install,1);
+  assert.equal(h.controller.installing,true);
 });
 
 test('signed mode: check → download with progress → ready → explicit restart', async () => {
@@ -300,4 +267,14 @@ test('stop clears the timer and cancels a running download', async () => {
   await p;
   h.controller.start();
   assert.equal(h.live().length, 0, 'no restart after stop');
+});
+
+test('failed installer handoff leaves controls available for retry', async () => {
+  const h=harness({signed:{install:()=>{throw new Error('cannot start')}}});
+  const check=h.controller.check();
+  await tick();
+  h.finishDownload();
+  await check;
+  assert.equal((await h.controller.apply()).phase,'error');
+  assert.equal(h.controller.installing,false);
 });

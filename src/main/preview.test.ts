@@ -1,0 +1,58 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
+import {mkdtempSync,rmSync,writeFileSync,readFileSync,readdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {manifest,previewUpdater} from './preview';
+import {RELEASES_API,RELEASES_URL,CancelledError} from './updates';
+
+const {publicKey,privateKey} = generateKeyPairSync('ed25519');
+const pem = publicKey.export({format:'pem',type:'spki'}).toString();
+const version='0.4.0';
+const file='Pairkite-Setup-0.4.0-x64.exe';
+const bytes=Buffer.alloc(10000000, 17);
+const sha256=createHash('sha256').update(bytes).digest('hex');
+const payload=JSON.stringify({product:'app.windowharbor.desktop',version,files:{[file]:{size:bytes.length,sha256}}});
+const signed=JSON.stringify({payload,signature:sign(null,Buffer.from(payload),privateKey).toString('base64')});
+test('manifest binds update to signer, version, platform and package',()=>{
+  assert.equal(manifest(signed,version,'win32-x64',pem).file,file);
+  assert.throws(()=>manifest(signed,version,'win32-x64'),/signature/);
+  assert.throws(()=>manifest(signed.replace(sha256,'0'.repeat(64)),version,'win32-x64',pem),/signature/);
+  assert.throws(()=>manifest(signed,version,'darwin-arm64',pem),/package/);
+  assert.throws(()=>manifest(signed,'0.5.0','win32-x64',pem),/version/);
+});
+
+for (const outcome of ['verified','modified','truncated','cancelled','changed on disk','busy']) {
+  test('preview download and restart: '+outcome, async t=>{
+    const root=mkdtempSync(join(tmpdir(),'pairkite-updates-'));
+    t.after(()=>rmSync(root,{recursive:true,force:true}));
+    let installed=0, busy=false;
+    const u=previewUpdater({current:'0.3.1',target:'win32-x64',root,busy:()=>busy,
+      async get(url) {
+        if(url===RELEASES_API) return Response.json([{tag_name:'v0.4.0'},{tag_name:'v0.5.0',draft:true}]);
+        if(url===RELEASES_URL+'/download/v0.4.0/pairkite-update.json') return new Response(signed);
+        assert.equal(url,RELEASES_URL+'/download/v0.4.0/'+file);
+        return new Response(outcome==='modified'?Buffer.alloc(bytes.length):outcome==='truncated'?bytes.subarray(0,5):bytes);
+      },
+      async install(path,v){assert.equal(v,version);assert.ok(readFileSync(path).equals(bytes));installed++;}
+    },pem);
+    assert.equal(await u.check(),version);
+    const job=u.download(()=>{});
+    if(outcome==='cancelled')job.cancel();
+    if(['modified','truncated','cancelled'].includes(outcome)){
+      await assert.rejects(job.done);
+      assert.deepEqual(readdirSync(root),[]);
+    } else {
+      await job.done;
+      if(outcome==='changed on disk'){
+        writeFileSync(join(root,readdirSync(root)[0],file),'changed');
+        await assert.rejects(async()=>u.install(),/checksum/);
+      } else if(outcome==='busy'){
+        busy=true;
+        await assert.rejects(async()=>u.install(),CancelledError);
+      } else await u.install();
+    }
+    assert.equal(installed,Number(outcome==='verified'));
+  });
+}

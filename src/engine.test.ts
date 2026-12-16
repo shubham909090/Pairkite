@@ -31,6 +31,7 @@ if (mode === "huge") { process.stdout.write("x".repeat(9 * 1024 * 1024)); return
 switch (argv[0]) {
   case "status": out({ platform: "macos", version: "1.4.1", permissions: { accessibility: "granted" } }); break;
   case "list-windows": out([
+    ...(mode === "parallel" ? ["a","b","c","d"].map(id => ({id, pid: 4444, title: id, app_name: id})) : []),
     { id: "w-host", title: "WindowHarbor", app_name: "WindowHarbor", pid: Number(process.env.FAKE_HOST_PID) },
     { id: "w-pos", title: "Register", app_name: "POS", pid: 4242, state: { is_focused: true, minimized: false, accessible: true } },
   ]); break;
@@ -38,7 +39,13 @@ switch (argv[0]) {
     const counter = path.join(home, "counter");
     const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) + 1 : 1;
     fs.writeFileSync(counter, String(n));
-    const id = "snap" + n;
+    const target = argv.find(a => a.startsWith("--window-id=")).slice(12);
+    const id = "snap" + (mode === "parallel" ? target : "") + n;
+    if (mode === "parallel" && n === 1) {
+      const gate = process.env.FAKE_AD_LOG + ".release";
+      const until = Date.now() + 5000;
+      while (!fs.existsSync(gate) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
     const forced = argv.includes("--force-electron-a11y");
     if (mode.startsWith("thin") && !forced) {
       process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: "snapshot", error: { code: "ACTION_FAILED", message: "The Chromium tree is still thin after its accessibility build settled", suggestion: "Pass --force-electron-a11y to read the tree as the application publishes it, or raise --timeout-ms if the application is still building it" } }));
@@ -67,7 +74,7 @@ switch (argv[0]) {
       ] } });
     break;
   }
-  case "click":
+  case "press": case "right-click": case "scroll": case "click":
   case "set-value": out({ action: argv[0], disposition: { delivery: "delivered_verified", retry: "unsafe" } }); break;
   default: process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: argv[0], error: { code: "INVALID_ARGS", message: "unexpected", disposition: { delivery: "not_delivered", retry: "safe" } } }));
 }
@@ -204,6 +211,49 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     delete process.env.FAKE_AD_MODE;
     const r = (await e.run({ op: "windows" })) as { error: { code: string } };
     assert.equal(r.error.code, "DESKTOP_OUTPUT_TOO_LARGE");
+  });
+
+  test("navigation targets the selected window or current ref without physical input", async () => {
+    rmSync(log,{force:true});
+    const e=engine();
+    await e.run({op:"snapshot",windowId:"w-pos"});
+    for(const request of [{op:"press",windowId:"w-pos",key:"ctrl+f"},{op:"rightClick",ref:"@snap1:e1"},{op:"scroll",ref:"@snap1:e1",direction:"down",amount:4}]) {
+      assert.equal((await e.run(request) as {ok:boolean}).ok,true);
+    }
+    await e.run({op:"press",windowId:"w-host",key:"return"});
+    assert.deepEqual(calls().filter(c=>["press","right-click","scroll"].includes(c.argv[0])).map(c=>c.argv),[
+      ["press","ctrl+f","--window-id=w-pos"],["right-click","@snap1:e1"],["scroll","@snap1:e1","--direction","down","--amount","4"]
+    ]);
+    e.close();
+  });
+
+  test("three distinct windows run together, share no refmaps and preserve same-window order", async () => {
+    rmSync(log, { force: true });
+    const gate = log + ".release";
+    process.env.FAKE_AD_MODE = "parallel";
+    const e = engine();
+    delete process.env.FAKE_AD_MODE;
+    const launched = () => calls().filter(c => c.argv[0] === "snapshot");
+    try {
+      const work = ["a", "a", "b", "c", "d"].map(windowId => e.run({ op: "snapshot", windowId }));
+      await waitFor(() => launched().length >= 3);
+      assert.deepEqual(launched().map(c => c.argv[1]).sort(), ["--window-id=a", "--window-id=b", "--window-id=c"]);
+      assert.equal(new Set(launched().map(c => c.home)).size, 3);
+      writeFileSync(gate, "ok");
+      const results = await Promise.all(work) as { snapshotId: string }[];
+      assert.deepEqual(results.map(r => r.snapshotId), ["snapa1", "snapa2", "snapb1", "snapc1", "snapd1"]);
+      const refresh = e.run({ op: "snapshot", windowId: "a" });
+      const old = e.run({ op: "click", ref: "@snapa2:e1" });
+      const other = e.run({ op: "click", ref: "@snapb1:e1" });
+      await refresh;
+      assert.equal((await old as {error: {code: string}}).error.code, "STALE_REF");
+      assert.equal((await other as {ok: boolean}).ok, true);
+      assert.deepEqual(calls().filter(c => c.argv[0] === "click").map(c => c.home),
+        [launched().find(c => c.argv[1] === "--window-id=b")!.home]);
+    } finally {
+      e.close();
+      rmSync(gate, { force: true });
+    }
   });
 
   test("close ends an in-flight agent-desktop call", async () => {
@@ -363,7 +413,12 @@ test("requests must match one exact shape", async () => {
   const bad: unknown[] = [
     null,
     "status",
-    { op: "launch", app: "Terminal" },
+    { op: "launch", app: "Terminal", args: ["-c"] },
+    { op: "launch", app: "../bad" },
+    { op: "launch", app: "Pairkite" },
+    { op: "press", windowId: "w1", key: "--headed" },
+    { op: "scroll", ref: "@snap1:e1", direction: "down", amount: -1 },
+    { op: "surface", surface: "all" },
     { op: "click", ref: "@snap1:e1", headed: true },
     { op: "terminal", command: "echo hi", cwd: "/" },
     { op: "setValue", ref: "@snap1:e1", text: 5 },

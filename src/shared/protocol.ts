@@ -1,3 +1,4 @@
+import { navigation, type Navigation } from './navigation';
 // Wire protocol shared by the host, the helper, the local agent IPC and the tests.
 // Pure TypeScript: no Electron or Node imports, so the renderer can use it too.
 
@@ -11,7 +12,7 @@ export type Grants = Record<Grant, boolean> & { terminalSession?: true };
 
 export const NO_GRANTS: Grants = { view: false, interact: false, terminal: false };
 
-export type EngineRequest =
+export type EngineRequest = Navigation
   | { op: 'status' }
   | { op: 'windows' }
   | { op: 'snapshot'; windowId: string }
@@ -29,6 +30,7 @@ export const GRANT_FOR_OP: Record<Op, Grant> = {
   windows: 'view',
   snapshot: 'view',
   click: 'interact',
+  launch: 'interact', surface: 'interact', rightClick: 'interact', scroll: 'interact', press: 'interact',
   setValue: 'interact',
   terminal: 'terminal',
 };
@@ -56,6 +58,8 @@ export function parseEngineRequest(input: unknown): EngineRequest {
   }
   const r = input as Record<string, unknown>;
   switch (r.op) {
+    case 'launch': case 'surface': case 'press': case 'rightClick': case 'scroll':
+      try { return navigation(r); } catch (err) { throw new ProtocolError((err as Error).message); }
     case 'status':
     case 'windows':
       return { op: r.op };
@@ -106,6 +110,11 @@ export function cleanName(input: unknown, fallback: string): string {
 
 export function describeRequest(r: EngineRequest): string {
   switch (r.op) {
+    case 'launch': return 'Open ' + r.app;
+    case 'surface': return 'Open ' + r.surface;
+    case 'press': return 'Sent a key to window ' + r.windowId;
+    case 'rightClick': return 'Opened context menu for ' + r.ref;
+    case 'scroll': return 'Scrolled ' + r.direction + ' on ' + r.ref;
     case 'status':
       return 'Checked desktop status';
     case 'windows':

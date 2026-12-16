@@ -15,7 +15,7 @@
     3. Agent CLI with the app closed: "--cli session" fails with "not running".
     4. App launch: main window appears, the private agent endpoint file is written by the launched pid.
     5. CLI disconnected: "--cli session" reports connected=false, "--cli status" fails with "not connected".
-    6. Private stdio MCP: initialize, tools/list (exactly the 7 tools), remote_session (connected=false),
+    6. Private stdio MCP: initialize, tools/list (exactly the 12 tools), remote_session (connected=false),
        remote_status (isError, "not connected"); the server exits after stdin closes.
     7. Graceful close: the app exits, the endpoint file is removed, the CLI reports "not running" again.
     8. Silent uninstall: "Uninstall Pairkite.exe /currentuser /S". Install dir, profile
@@ -54,7 +54,7 @@ $Product = 'Pairkite'
 # shortcuts and processes must count as existing state too.
 $PackageName = 'windowharbor'
 $LegacyProduct = 'WindowHarbor'
-$ExpectedTools = @('remote_click', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_terminal', 'remote_windows')
+$ExpectedTools = @('remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_windows')
 $UninstallRoots = @(
   'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',

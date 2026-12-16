@@ -1,3 +1,4 @@
+import { launchInstalled } from './launch';
 // Electron main process. Two ways to start:
 //   Pairkite                      the window (get help / give help)
 //   Pairkite --mcp | --cli        agent entry points that talk to the running window over private local IPC
@@ -176,7 +177,7 @@ function runDesktopApp(): void {
       Object.assign(process.env, native.env);
       // Pairkite's own windows (approval, permissions, banner) must never be driven remotely.
       const protectedPids = app.getAppMetrics().map((metric) => metric.pid);
-      return createEngine({ binary: native.binary, confirmCommand, protectedPids });
+      return createEngine({ launchInstalled, binary: native.binary, confirmCommand, protectedPids });
     },
     onActivity: (activity) => send('host:activity', activity),
   });
@@ -342,6 +343,8 @@ function runDesktopApp(): void {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       const ok = from(event, mainWindow, mainPage) || (allowBanner && from(event, banner, bannerPage));
       if (!ok) throw new Error('Not allowed');
+      if (updates.installing && (channel === 'host:invite' || channel === 'helper:join'))
+        throw new Error('Pairkite is restarting to update.');
       try {
         return fn(...args);
       } finally {

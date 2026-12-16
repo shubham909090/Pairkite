@@ -15,7 +15,7 @@ export interface UpdateLine {
   busy: boolean;
 }
 
-const PHASES: readonly UpdatePhase[] = ['idle', 'checking', 'current', 'available', 'downloading', 'ready', 'error', 'disabled'];
+const PHASES: readonly UpdatePhase[] = ['installing', 'idle', 'checking', 'current', 'available', 'downloading', 'ready', 'error', 'disabled'];
 
 const clean = (value: unknown, max: number): string =>
   typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max) : '';
@@ -32,6 +32,8 @@ export function updateLine(status: UpdateStatus | undefined | null): UpdateLine 
   const message = clean(status?.message, 160);
   const check = (label: string) => ({ kind: 'check' as const, label });
   switch (phase) {
+    case 'installing':
+      return {phase, text:'Installing update…',busy:true};
     case 'checking':
       return { phase, text: 'Checking for updates…', busy: true };
     case 'current':
