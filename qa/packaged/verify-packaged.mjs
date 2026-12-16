@@ -245,9 +245,16 @@ try {
     const unpacked=path.join(resources,'app.asar.unpacked','dist');
     const binaries=platform==='darwin'?['PairkitePoint','pty.node','spawn-helper']:['PairkitePoint.exe','conpty.node','conpty/OpenConsole.exe','conpty/conpty.dll'];
     for(const name of binaries){
-      const file=name.startsWith('Pairkite')?path.join(unpacked,name):path.join(unpacked,'pty','prebuilds',platform+'-'+arch,name);
+      const file=name.startsWith('Pairkite')?path.join(unpacked,name):path.join(resources,'pty','prebuilds',platform+'-'+arch,name);
       if(!existsSync(file)||statSync(file).size===0)fail('Missing native component '+name);
     }
+    // Test the actual archive layout. A copied spawn-helper can exist and
+    // have execute permission but still be unreachable by the PTY module.
+    const test=spawnSync(process.execPath,[path.join(REPO,'qa','packaged','terminal.cjs'),path.join(resources,'pty')],{
+      encoding:'utf8',timeout:12000,windowsHide:true
+    });
+    if(test.status!==0)fail('Packaged terminal failed: '+(test.error?.message || test.stderr?.slice(0,300) || test.status));
+    log('packaged terminal retained state and closed');
     checkOfflineGuide(app, resources);
     const bin = checkEngine(resources, version);
     engineBin ??= bin; appDir ??= app;

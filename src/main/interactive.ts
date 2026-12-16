@@ -8,7 +8,8 @@ import {stripVTControlCharacters} from 'node:util';
 const MAX = 65536;
 function createPty():IPty {
   // The matching prebuild, spawn helper and Windows worker ship together.
-  const pty = require(join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'), 'pty','lib','index.js')) as typeof import('node-pty');
+  const dir=/[\\/]app\.asar[\\/]dist$/.test(__dirname)?process.resourcesPath:__dirname;
+  const pty = require(join(dir, 'pty','lib','index.js')) as typeof import('node-pty');
   const win=process.platform==='win32';
   const program=win?join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'):'/bin/zsh';
   const env:Record<string,string>={};

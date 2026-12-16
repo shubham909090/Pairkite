@@ -17,12 +17,12 @@ files:
   - dist/**/*
   - "!dist/**/*.map"
   - "!dist/Pairkite.Job.dll"
+  - "!dist/pty/**/*"
   - package.json
   - "!node_modules/**"
 
 asar: true
 asarUnpack:
-  - dist/pty/**/*
   - dist/PairkitePoint*
 # No toolsets.nsis pin: on Windows the native default (0.0.0) is required, because the
 # 1.2.1 bundle's makensis.cmd breaks cmd quoting ("unterminated string parsing line at
@@ -52,6 +52,10 @@ afterPack: ./scripts/after-pack.cjs
 # npm package into <resources>/agent-desktop, together with the sha256 sidecars that the
 # app verifies before every session. Nothing is downloaded at build or run time.
 extraResources:
+  # node-pty rewrites app.asar in paths itself. A real resource folder keeps
+  # its helper and worker paths stable on both platforms.
+  - from: dist/pty
+    to: pty
   - from: LICENSE
     to: LICENSE
   - from: THIRD_PARTY_NOTICES.md

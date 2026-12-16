@@ -436,11 +436,22 @@ async function pairedDesktop(host, helper) {
       assert.ok(photo.width>50 && photo.height>50);
       const targetPoint={action:'point',text:'Pairkite QA 42',frame:photo.frame,x:Math.floor(photo.width/2),y:Math.floor(photo.height/2)};
       await call('remote_visual',targetPoint);
-      fixture.stdin.write('{"type":"pointCount"}\n');
-      assert.equal((await receive('pointCount')).value,'1');
-      fixture.stdin.write('{"type":"pointText"}\n');
-      assert.equal((await receive('pointText')).value,'Pairkite QA 42');
+      const verifyTyped=async()=>{
+        fixture.stdin.write('{"type":"pointCount"}\n');
+        assert.equal((await receive('pointCount')).value,'1');
+        fixture.stdin.write('{"type":"pointText"}\n');
+        assert.equal((await receive('pointText')).value,'Pairkite QA 42');
+      };
+      // SendInput queues events. Chrome can still be processing the line when
+      // the native helper exits. Only reread the fixture, never send twice.
+      await eventually('complete input delivered once',verifyTyped,3000);
       await cliFails(helper,/fresh photo/i,'point',photo.frame,String(targetPoint.x),String(targetPoint.y));
+      const fresh=await call('remote_visual',{action:'photo'});
+      fixture.stdin.write('{"type":"focusSupport"}\n');
+      assert.equal((await receive('frontChanged')).value,'support');
+      await cliFails(helper,/front|target changed|focus/i,'point',fresh.frame,String(targetPoint.x),String(targetPoint.y),'must not arrive');
+      await verifyTyped();
+      pass('changing foreground between photo and action blocks physical input');
       const clip=await call('remote_visual',{action:'clip',seconds:2});
       verifyFile(clip.path,'1a45dfa3');
       await host.page.click('#pick-stop');

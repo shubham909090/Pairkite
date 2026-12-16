@@ -108,6 +108,10 @@ app.whenReady().then(async () => {
       decoy.show();
       decoy.focus();
       send({type:'focused'});
+    }else if(req.type==='focusSupport'){
+      support.show();
+      support.focus();
+      send({type:'frontChanged',value:whichFocused()});
     }else if(req.type==='pointText'){
       send({type:'pointText',value:await decoy.webContents.executeJavaScript("document.querySelector('input').value")});
     }else if(req.type==='pointCount'){
