@@ -5,7 +5,7 @@
 // a file only the current user can read.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +23,72 @@ const ENDPOINT_FILE = 'agent-endpoint.json';
 
 export function endpointFile(userDataDir: string): string {
   return path.join(userDataDir, ENDPOINT_FILE);
+}
+
+// Not defined on Windows, where the user-data folder's inherited ACL keeps the file private.
+const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+
+/**
+ * Writes the endpoint file atomically and private to the current user: a fresh temp file
+ * (created exclusively, never through a symlink, chmod 0600 whatever the umask) is renamed
+ * over the target. rename replaces whatever sits at the target, a stale file with loose
+ * permissions or a planted symlink, without following it, and readers never see a partial file.
+ */
+export function writePrivateFileAtomic(file: string, contents: string): void {
+  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(8).toString('hex')}.tmp`);
+  let fd: number | undefined;
+  try {
+    fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW, 0o600);
+    if (process.platform !== 'win32') fchmodSync(fd, 0o600);
+    writeFileSync(fd, contents);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(temp, file);
+  } catch (error) {
+    if (fd !== undefined) closeSync(fd);
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * Reads a file this user wrote for this user only. Refuses a symlink, anything but a regular
+ * file, and (outside Windows) a file owned by someone else or readable/writable by others.
+ */
+export function readPrivateFile(file: string): string {
+  const fd = openSync(file, constants.O_RDONLY | O_NOFOLLOW);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error('not a regular file');
+    if (process.platform !== 'win32') {
+      if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) throw new Error('not owned by this user');
+      if (stat.mode & 0o077) throw new Error('not private to this user');
+    }
+    return readFileSync(fd, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Removes temp files a crashed earlier run left behind (unlinks; never follows a link). */
+function removeStaleTemps(file: string): void {
+  const dir = path.dirname(file);
+  const prefix = `.${path.basename(file)}.`;
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !/^[0-9a-f]{16}\.tmp$/.test(name.slice(prefix.length))) continue;
+    try {
+      rmSync(path.join(dir, name), { force: true });
+    } catch {
+      // Not a file (e.g. a directory someone made): leave it; the write uses a fresh name.
+    }
+  }
 }
 
 function newEndpointPath(userDataDir: string): string {
@@ -108,7 +174,14 @@ export class AgentIpcServer {
       server.listen(endpoint.path, () => resolve());
     });
     if (process.platform !== 'win32') chmodSync(endpoint.path, 0o600);
-    writeFileSync(endpointFile(this.userDataDir), JSON.stringify(endpoint), { mode: 0o600 });
+    try {
+      removeStaleTemps(endpointFile(this.userDataDir));
+      writePrivateFileAtomic(endpointFile(this.userDataDir), JSON.stringify(endpoint));
+    } catch (error) {
+      server.close();
+      if (process.platform !== 'win32') rmSync(endpoint.path, { force: true });
+      throw error;
+    }
     this.server = server;
     this.endpoint = endpoint;
     return endpoint;
@@ -119,7 +192,7 @@ export class AgentIpcServer {
     this.server = undefined;
     if (!this.endpoint) return;
     try {
-      const current = JSON.parse(readFileSync(endpointFile(this.userDataDir), 'utf8')) as Endpoint;
+      const current = JSON.parse(readPrivateFile(endpointFile(this.userDataDir))) as Endpoint;
       if (current.path === this.endpoint.path) rmSync(endpointFile(this.userDataDir), { force: true });
     } catch {
       // Already gone.
@@ -167,7 +240,7 @@ const NOT_RUNNING =
 
 export function readEndpoint(userDataDir: string): Endpoint {
   try {
-    const parsed = JSON.parse(readFileSync(endpointFile(userDataDir), 'utf8')) as Endpoint;
+    const parsed = JSON.parse(readPrivateFile(endpointFile(userDataDir))) as Endpoint;
     if (!parsed || typeof parsed.path !== 'string' || typeof parsed.token !== 'string') throw new Error('bad file');
     return parsed;
   } catch {

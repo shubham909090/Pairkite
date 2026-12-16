@@ -1,0 +1,14 @@
+{
+  "_comment": "Pinned upstream (unsigned) bytes of the agent-desktop executables WindowHarbor packages. Computed from `npm pack agent-desktop@1.4.1 --ignore-scripts` whose tarball integrity equals package-lock.json. Enforced by scripts/native-resources.cjs before signing. Update only together with the agent-desktop version in package.json/package-lock.json, after re-verifying the same way.",
+  "package": "agent-desktop",
+  "version": "1.4.1",
+  "integrity": "sha512-LgqsrBxJlaSb7cFoBL1O5zKJLeCCUJ9h7geFGKCAAAlSKINBwvHy41aZGlTLJiKB2D9igg1T3PbbKt/TPa7Yaw==",
+  "sha256": {
+    "agent-desktop-darwin-arm64": "be27bc095b059e6214b17eb81f0caac1547ff6a523a805dd6c98117b273696ca",
+    "agent-desktop-darwin-x64": "76649153d05146e70ba6237b1ead598a94a8901b34b4ea5a140cd74d01a10ea8",
+    "agent-desktop-macos-helper-darwin-arm64": "e140f59473406a56dda02a81921171df4b8b7cd49bb1b983f38e95eeae32d30d",
+    "agent-desktop-macos-helper-darwin-x64": "44179e85d401e902031bc316e0d11711ab7bc7273f4f8e3b63235d73e799c140",
+    "agent-desktop-win32-arm64.exe": "20c929c511868b163767cc45fa8f7ba4a4bcf4ca5b30f0fcb985b304f1959c33",
+    "agent-desktop-win32-x64.exe": "48a53a92809ea506985ae67d3961327474670964899307e0657ca65ae811192c"
+  }
+}

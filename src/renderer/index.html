@@ -96,7 +96,16 @@
             </div>
           </details>
         </div>
-        <p class="version" id="app-version" aria-label="App version"></p>
+        <div class="version">
+          <span id="app-version" aria-label="App version"></span>
+          <span class="sep" aria-hidden="true"></span>
+          <span class="update" id="update" data-phase="idle">
+            <span class="update-wait" aria-hidden="true"></span>
+            <span class="update-status" id="update-status" role="status" tabindex="-1"></span>
+            <span class="update-bar" id="update-bar" aria-hidden="true" hidden><span id="update-fill"></span></span>
+            <button class="link quiet" id="update-action">Check for updates</button>
+          </span>
+        </div>
       </section>
 
       <!-- Agent setup (helper's computer) -->
@@ -185,7 +194,7 @@
             <input type="checkbox" class="switch" id="g-view" checked />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Use your apps</strong><small>Can click, type, send or delete</small></span>
+            <span class="grant-text"><strong>Use your apps</strong><small>Can click, type, send or delete · Terminal too, without command approval</small></span>
             <input type="checkbox" class="switch" id="g-interact" />
           </label>
           <label class="grant risk">
@@ -214,7 +223,7 @@
             <input type="checkbox" class="switch" id="a-view" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Use your apps</strong><small>Can click, type, send or delete</small></span>
+            <span class="grant-text"><strong>Use your apps</strong><small>Can click, type, send or delete · Terminal too, without command approval</small></span>
             <input type="checkbox" class="switch" id="a-interact" />
           </label>
           <label class="grant risk">

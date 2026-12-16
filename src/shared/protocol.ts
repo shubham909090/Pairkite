@@ -138,11 +138,36 @@ export function transcriptFor(hostFingerprint: string, helperFingerprint: string
   return `WindowHarbor/v${PROTOCOL_VERSION}|host=${hostFingerprint}|helper=${helperFingerprint}`;
 }
 
-/** Pulls the sha-256 DTLS fingerprint out of an SDP blob, normalised to upper case. */
+const FINGERPRINT_LINE = /^a=fingerprint:/i;
+const SHA256_FINGERPRINT = /^a=fingerprint:sha-256 ((?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})$/;
+
+/**
+ * Pulls the sha-256 DTLS fingerprint out of an SDP blob, normalised to upper case.
+ * Exactly one fingerprint line is accepted: with several (or another hash), the
+ * certificate DTLS actually checks might not be the one the transcript binds.
+ */
 export function sdpFingerprint(sdp: string | undefined | null): string {
-  const match = /^a=fingerprint:sha-256 ([0-9A-Fa-f:]+)\s*$/m.exec(sdp ?? '');
-  if (!match) throw new ProtocolError('Connection has no sha-256 DTLS fingerprint');
+  const lines = (sdp ?? '').split(/\r?\n/).map((line) => line.trim()).filter((line) => FINGERPRINT_LINE.test(line));
+  if (lines.length !== 1) {
+    throw new ProtocolError(lines.length ? 'Connection has more than one DTLS fingerprint' : 'Connection has no sha-256 DTLS fingerprint');
+  }
+  const match = SHA256_FINGERPRINT.exec(lines[0]);
+  if (!match) throw new ProtocolError('Connection has no well-formed sha-256 DTLS fingerprint');
   return match[1].toUpperCase();
+}
+
+/** How long the host waits for a helper's hello on a fresh connection before dropping it. */
+export const HELLO_TIMEOUT_MS = 15_000;
+
+export type HelloCheck = { ok: true; name: unknown; proof: unknown } | { ok: false; reason: string };
+
+/** Checks a helper's hello before any proof work. A different protocol version is refused with a readable reason. */
+export function checkHello(message: Record<string, unknown>): HelloCheck {
+  if (message.t !== 'hello') return { ok: false, reason: 'Expected a hello.' };
+  if (message.v !== PROTOCOL_VERSION) {
+    return { ok: false, reason: 'The two computers run incompatible WindowHarbor versions. Update both, then try again.' };
+  }
+  return { ok: true, name: message.name, proof: message.proof };
 }
 
 // ---- Invites ----

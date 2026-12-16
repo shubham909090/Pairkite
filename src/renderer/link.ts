@@ -21,6 +21,7 @@ export class Link {
   private heard = false;
   private misses = 0;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private deadlines = new Set<ReturnType<typeof setTimeout>>();
   private messageHandler: (message: Record<string, unknown>) => void = () => {};
   private closeHandler: () => void = () => {};
 
@@ -74,6 +75,29 @@ export class Link {
   private stopHeartbeat(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
+    for (const timer of this.deadlines) clearTimeout(timer);
+    this.deadlines.clear();
+  }
+
+  /**
+   * Closes the link after `ms` unless the returned function is called first,
+   * e.g. to drop a peer that connects but never introduces itself.
+   */
+  deadline(ms: number): () => void {
+    if (this.closed) return () => {};
+    const timer = setTimeout(() => {
+      this.deadlines.delete(timer);
+      this.close();
+    }, ms);
+    this.deadlines.add(timer);
+    return () => {
+      clearTimeout(timer);
+      this.deadlines.delete(timer);
+    };
+  }
+
+  get isClosed(): boolean {
+    return this.closed;
   }
 
   onMessage(handler: (message: Record<string, unknown>) => void): void {

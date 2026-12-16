@@ -1,6 +1,7 @@
 // Bundles main, preload and renderer with esbuild and copies static files into dist/.
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 
 const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 rmSync('dist', { recursive: true, force: true });
@@ -22,6 +23,15 @@ await Promise.all([
     format: 'iife',
   }),
 ]);
+
+// No node_modules ship in app.asar, so the Node-side bundles may load only Electron and Node
+// built-ins at run time. Fails the build if, say, electron-updater was left unbundled.
+for (const file of ['dist/main.js', 'dist/preload.js', 'dist/commandPreload.js']) {
+  const loose = [...readFileSync(file, 'utf8').matchAll(/\brequire\(\s*["'`]([^"'`]+)["'`]\s*\)|\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)]
+    .map((m) => m[1] ?? m[2])
+    .filter((name) => name !== 'electron' && !isBuiltin(name));
+  if (loose.length) throw new Error(`${file} loads modules that are not bundled: ${[...new Set(loose)].join(', ')}`);
+}
 
 for (const file of ['index.html', 'styles.css', 'banner.html', 'banner.css']) {
   cpSync(`src/renderer/${file}`, `dist/renderer/${file}`);

@@ -1,5 +1,6 @@
 // The only bridge between the sandboxed pages and the main process.
 import { contextBridge, ipcRenderer } from 'electron';
+import type { UpdateStatus } from '../shared/updates';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 const on = (channel: string, callback: (payload: any) => void) => {
@@ -44,6 +45,14 @@ const api = {
     end: () => invoke('helper:end'),
     onRequest: (cb: (r: { id: number; request: unknown }) => void) => on('helper:request', cb),
     onActivity: (cb: (a: any) => void) => on('helper:activity', cb),
+  },
+  updates: {
+    status: () => invoke('updates:status') as Promise<UpdateStatus>,
+    /** Click only. */
+    check: () => invoke('updates:check') as Promise<UpdateStatus>,
+    /** Click only: 'available' opens the downloads page, 'ready' restarts into the update. */
+    apply: () => invoke('updates:apply') as Promise<UpdateStatus>,
+    onChanged: (cb: (s: UpdateStatus) => void) => on('updates:changed', cb),
   },
   banner: {
     end: () => invoke('banner:end'),

@@ -11,6 +11,70 @@ const { existsSync, readFileSync, readdirSync, writeFileSync } = require('node:f
 const path = require('node:path');
 
 const SUPPORTED_ARCHES = new Set(['x64', 'arm64']);
+const MANIFEST_PATH = path.join(__dirname, 'agent-desktop-checksums.json');
+// agent-desktop's postinstall copies these into node_modules instead of the npm bytes.
+const OVERRIDE_ENV = ['AGENT_DESKTOP_BINARY_PATH', 'AGENT_DESKTOP_MACOS_HELPER_PATH'];
+
+function loadManifest(file = MANIFEST_PATH) {
+  const manifest = JSON.parse(readFileSync(file, 'utf8'));
+  if (manifest.package !== 'agent-desktop' || typeof manifest.version !== 'string') {
+    throw new Error(`Malformed checksum manifest ${file}`);
+  }
+  if (!/^sha512-[A-Za-z0-9+/]+=*$/.test(manifest.integrity || '')) throw new Error(`Manifest ${file} lacks a sha512 integrity`);
+  for (const [name, hash] of Object.entries(manifest.sha256 || {})) {
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error(`Manifest ${file} has a malformed sha256 for ${name}`);
+  }
+  return manifest;
+}
+
+/** Fails packaging when an agent-desktop binary override is present in the environment. */
+function assertNoBinaryOverride(env = process.env) {
+  const set = OVERRIDE_ENV.filter((key) => env[key] !== undefined && env[key] !== '');
+  if (set.length) {
+    throw new Error(
+      `${set.join(', ')} is set; packaging only ships the pinned agent-desktop binaries from the npm package. ` +
+        'Unset it and reinstall node_modules (npm ci).',
+    );
+  }
+}
+
+/**
+ * Checks package-lock.json and the installed agent-desktop package are exactly the
+ * version and tarball the manifest was computed from.
+ */
+function assertLockedPackage(projectDir, manifest = loadManifest()) {
+  const lock = JSON.parse(readFileSync(path.join(projectDir, 'package-lock.json'), 'utf8'));
+  const entry = lock.packages && lock.packages['node_modules/agent-desktop'];
+  if (!entry) throw new Error('agent-desktop is missing from package-lock.json');
+  if (entry.version !== manifest.version || entry.integrity !== manifest.integrity) {
+    throw new Error(
+      `package-lock.json pins agent-desktop ${entry.version} (${entry.integrity}) but ` +
+        `scripts/agent-desktop-checksums.json is for ${manifest.version} (${manifest.integrity}). ` +
+        'Re-verify the binaries and update the manifest together with the lockfile.',
+    );
+  }
+  const installed = path.join(projectDir, 'node_modules', 'agent-desktop', 'package.json');
+  const version = existsSync(installed) ? JSON.parse(readFileSync(installed, 'utf8')).version : undefined;
+  if (version !== manifest.version) {
+    throw new Error(`Installed agent-desktop is ${version ?? 'missing'}, expected ${manifest.version}. Run npm ci.`);
+  }
+}
+
+/** Throws unless the file's bytes are the pinned upstream bytes. Returns the hash. */
+function verifyPinned(file, manifest = loadManifest()) {
+  const name = path.basename(file);
+  const expected = manifest.sha256[name];
+  if (!expected) throw new Error(`${name} has no pinned sha256 in scripts/agent-desktop-checksums.json`);
+  if (!existsSync(file)) throw new Error(`Missing native executable ${file}`);
+  const actual = sha256(file);
+  if (actual !== expected) {
+    throw new Error(
+      `${name} is not the pinned agent-desktop ${manifest.version} binary (expected ${expected}, got ${actual}). ` +
+        'Reinstall node_modules (npm ci); never update the manifest to match an unexplained binary.',
+    );
+  }
+  return actual;
+}
 
 /** Executable names (without .sha256) a packaged app ships for one platform/arch. */
 function nativeNames(platform, arch) {
@@ -36,8 +100,11 @@ function readSidecar(file) {
   return token;
 }
 
-/** Throws unless the file matches its sidecar. Returns the hash. */
-function verifySidecar(file) {
+/**
+ * Throws unless the file matches its sidecar AND the pinned upstream hash. Call it on
+ * unsigned bytes only (before signing). Returns the hash.
+ */
+function verifySidecar(file, manifest = loadManifest()) {
   if (!existsSync(file)) throw new Error(`Missing native executable ${file}`);
   const expected = readSidecar(file);
   const actual = sha256(file);
@@ -47,6 +114,7 @@ function verifySidecar(file) {
         'Reinstall node_modules (npm ci); the sidecar is never rewritten to hide a mismatch.',
     );
   }
+  verifyPinned(file, manifest);
   return actual;
 }
 
@@ -75,4 +143,15 @@ function assertExactContents(dir, names) {
   }
 }
 
-module.exports = { nativeNames, verifySidecar, resealSidecar, assertExactContents, sha256 };
+module.exports = {
+  nativeNames,
+  verifySidecar,
+  verifyPinned,
+  resealSidecar,
+  assertExactContents,
+  assertNoBinaryOverride,
+  assertLockedPackage,
+  loadManifest,
+  sha256,
+  MANIFEST_PATH,
+};

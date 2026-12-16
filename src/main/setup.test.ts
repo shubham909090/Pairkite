@@ -73,6 +73,8 @@ test('registration asks first, names the scope, and runs the official CLI withou
   assert.equal(prompts.length, 1);
   assert.match(prompts[0].detail, /Claude Code user settings \(\/Users\/me\/\.claude\.json\)/);
   assert.match(prompts[0].detail, /claude mcp remove --scope user windowharbor/);
+  assert.match(prompts[0].detail, /Program that will run:\n\/Users\/me\/\.local\/bin\/claude(\n|$)/);
+  assert.doesNotMatch(prompts[0].detail, /resolves to/, 'no link note when the path is already real');
   assert.equal(runs.length, 1);
   assert.equal(runs[0].file, '/Users/me/.local/bin/claude');
   assert.deepEqual(runs[0].args, ['mcp', 'add', '--scope', 'user', 'windowharbor', '--', MAC_AGENT.command, '--mcp']);
@@ -231,4 +233,18 @@ test('exit code 0 without the entry in the config is not reported as success', a
   const result = await registerClient('claude', MAC_AGENT, deps, true);
   assert.equal(result.outcome, 'failed');
   assert.match((result as { message: string }).message, /could not be confirmed.*claude mcp list/);
+});
+
+test('the confirmation names the resolved program behind a symlink, and a link moved while it was open runs nothing', async () => {
+  const links: Record<string, string> = { '/opt/homebrew/bin/codex': '/opt/homebrew/Caskroom/codex/1.0/codex' };
+  const { deps, runs, prompts } = fakes({ bins: ['/opt/homebrew/bin/codex'], links });
+  deps.confirm = async (prompt) => {
+    prompts.push(prompt);
+    links['/opt/homebrew/bin/codex'] = '/tmp/somewhere-else/codex';
+    return true;
+  };
+  const result = await registerClient('codex', MAC_AGENT, deps, true);
+  assert.match(prompts[0].detail, /Program that will run:\n\/opt\/homebrew\/bin\/codex\n\(resolves to \/opt\/homebrew\/Caskroom\/codex\/1\.0\/codex\)/);
+  assert.equal(result.outcome, 'exists');
+  assert.equal(runs.length, 0);
 });

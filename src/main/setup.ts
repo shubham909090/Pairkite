@@ -480,12 +480,23 @@ export function setupStatus(agent: AgentCommand, deps: SetupDeps, allowRegister:
 
 // ---------------------------------------------------------------- registration
 
-export function confirmPrompt(status: ClientStatus): ConfirmPrompt {
+/** The exact program registration will run: the path found, and where it really lives if that differs. */
+export interface ResolvedProgram {
+  path: string;
+  /** The fully resolved path (symlinks followed), when it could be read. */
+  resolved?: string;
+}
+
+export function confirmPrompt(status: ClientStatus, program?: ResolvedProgram): ConfirmPrompt {
+  const programText = program
+    ? `\n\nProgram that will run:\n${program.path}` +
+      (program.resolved && program.resolved !== program.path ? `\n(resolves to ${program.resolved})` : '')
+    : '';
   return {
     title: `Add WindowHarbor to ${status.name}?`,
     message: `Add WindowHarbor to ${status.name}?`,
     detail:
-      `WindowHarbor will run ${status.name}'s own setup command once:\n\n${status.manualCommand}\n\n` +
+      `WindowHarbor will run ${status.name}'s own setup command once:\n\n${status.manualCommand}${programText}\n\n` +
       `This adds one entry named "${SERVER_NAME}" to ${status.scope}. Nothing else is changed.\n\n` +
       `Your agent can only reach another computer while this window is connected and that person has approved it. ` +
       `To undo later, run: ${status.removeCommand}`,
@@ -523,12 +534,14 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
   if (busy) return { outcome: 'unavailable', message: 'Another setup is already in progress.', status: before };
   busy = true;
   try {
-    if (!(await deps.confirm(confirmPrompt(before)))) {
+    const program: ResolvedProgram = { path: before.cliPath, resolved: realpath(before.cliPath, deps) };
+    if (!(await deps.confirm(confirmPrompt(before, program)))) {
       return { outcome: 'cancelled', message: 'Nothing was changed.', status: before };
     }
     // Re-check right before running: the config may have changed while the dialog was open.
     const fresh = clientStatus(clientId, agent, deps, allowRegister);
-    if (fresh.registration !== 'not-registered' || fresh.cliPath !== before.cliPath || !fresh.canRegister) {
+    // The program shown must be the program run: a path or link that moved while the dialog was open runs nothing.
+    if (fresh.registration !== 'not-registered' || fresh.cliPath !== before.cliPath || !fresh.canRegister || realpath(before.cliPath, deps) !== program.resolved) {
       return { outcome: 'exists', message: `${fresh.name}'s settings changed. Nothing was changed by WindowHarbor.`, status: fresh };
     }
     const result = await deps.run(before.cliPath, addArgs(clientId, agent), { env: runEnv(before.cliPath, deps), timeoutMs: 30_000 });

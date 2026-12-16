@@ -16,14 +16,30 @@ import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
 import { HostInvite, InviteKey } from './auth';
 import { CommandPrompt, commandPromptPaths, isTrustedSender } from './commandPrompt';
 import { HostSession } from './hostSession';
+import { launchRefusal } from './launchGuard';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
 import { type NetworkConfigResult, loadNetworkConfig } from './networkConfig';
 import { setupHandler } from './setupIpc';
+import { createAppUpdates } from './updateElectron';
 
 const argv = process.argv.slice(1);
 const agentMode = argv.includes('--mcp') ? 'mcp' : argv.includes('--cli') ? 'cli' : undefined;
 
-if (agentMode) runAgentEntry(agentMode);
+// First, before ready: the installed app never starts with a remote debugging endpoint.
+const refusal = launchRefusal({
+  isPackaged: app.isPackaged,
+  argv,
+  platform: process.platform,
+  hasSwitch: (name) => app.commandLine.hasSwitch(name),
+});
+if (refusal) {
+  try {
+    process.stderr.write(`${refusal}\n`);
+  } catch {
+    // No stderr (e.g. started from Finder): exit anyway.
+  }
+  app.exit(1);
+} else if (agentMode) runAgentEntry(agentMode);
 else runDesktopApp();
 
 // ---------------------------------------------------------------- agent entry
@@ -94,6 +110,8 @@ function runDesktopApp(): void {
   const mainPage = path.join(__dirname, 'renderer', 'index.html');
   const bannerPage = path.join(__dirname, 'renderer', 'banner.html');
   let agentIpc: AgentIpcServer | undefined;
+  // Declared up here: the updater reads network.json while the app is being set up.
+  let network: NetworkConfigResult | undefined;
 
   // ---- host state (this computer is being helped)
   let hostInvite: HostInvite | undefined;
@@ -145,6 +163,7 @@ function runDesktopApp(): void {
     hostInvite = undefined;
     closeBanner();
     if (wasActive && notifyRenderer) send('host:forceEnd');
+    updates.busyChanged();
   }
 
   function sessionInProgress(): boolean {
@@ -179,7 +198,19 @@ function runDesktopApp(): void {
       entry.resolve({ ok: false, error: 'The session ended.' });
       pending.delete(id);
     }
+    updates.busyChanged();
   }
+
+  // Updates: no network in dev, with a custom network.json, or while anything is in progress;
+  // a running download stops the moment a session starts. Installs only on an explicit click.
+  const updates = createAppUpdates({
+    busy: sessionInProgress,
+    emit: (status) => send('updates:changed', status),
+    customNetwork: () => {
+      const result = networkConfig();
+      return !!result.error || Object.keys(result.config ?? {}).length > 0;
+    },
+  });
 
   // ---- requests arriving from the local agent (helper side)
   async function handleLocalAgent(raw: unknown): Promise<unknown> {
@@ -214,7 +245,12 @@ function runDesktopApp(): void {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       const ok = from(event, mainWindow, mainPage) || (allowBanner && from(event, banner, bannerPage));
       if (!ok) throw new Error('Not allowed');
-      return fn(...args);
+      try {
+        return fn(...args);
+      } finally {
+        // Session state changes only through these handlers and the end* functions.
+        updates.busyChanged();
+      }
     });
   }
 
@@ -244,6 +280,10 @@ function runDesktopApp(): void {
   // Agent setup: read-only status, or an explicit, natively confirmed registration via the agent's official CLI.
   // One-click registration only in the installed app, so a dev checkout never writes its own path into agent configs.
   handle('app:setup', setupHandler(() => mainWindow, agentCommand, app.isPackaged));
+  // No arguments: the source, the URL and the installer are all fixed in main.
+  handle('updates:status', async () => updates.status());
+  handle('updates:check', () => updates.check());
+  handle('updates:apply', () => updates.apply());
 
   handle('host:invite', () => {
     endHostSession(false);
@@ -427,6 +467,7 @@ function runDesktopApp(): void {
   app.on('before-quit', () => {
     endHostSession(false);
     endHelperSession();
+    updates.stop();
     agentIpc?.stop();
   });
 
@@ -442,6 +483,7 @@ function runDesktopApp(): void {
     createMainWindow();
     powerMonitor.on('lock-screen', () => interruptSessions('screen locked'));
     powerMonitor.on('suspend', () => interruptSessions('system suspend'));
+    updates.start();
   });
 
   function agentCommand(): { command: string; args: string[] } {
@@ -451,7 +493,6 @@ function runDesktopApp(): void {
   }
 
   // Read once: a broken network.json blocks sharing and joining until it is fixed and the app restarts.
-  let network: NetworkConfigResult | undefined;
   function networkConfig(): NetworkConfigResult {
     if (!network) {
       network = loadNetworkConfig(path.join(app.getPath('userData'), 'network.json'));

@@ -1,7 +1,7 @@
 {
   "name": "windowharbor",
   "productName": "WindowHarbor",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Attended remote help for AI agents: a person approves, an agent helps through a real terminal and semantic GUI control.",
   "license": "MIT",
   "private": true,
@@ -19,7 +19,8 @@
     "pack:dir": "npm run build -- --production && electron-builder --dir --publish never"
   },
   "dependencies": {
-    "agent-desktop": "1.4.1"
+    "agent-desktop": "1.4.1",
+    "electron-updater": "6.8.11"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
@@ -36,6 +37,9 @@
   "overrides": {
     "tar": "8.1.9",
     "app-builder-lib": {
+      "semver": "7.8.6"
+    },
+    "electron-updater": {
       "semver": "7.8.6"
     }
   }

@@ -1,11 +1,14 @@
 // Window UI and the WebRTC side of both roles. Invite proofs and grant enforcement live in the
 // main process; this page moves messages and shows people what is happening.
-import { Peer, type PeerOptions } from 'peerjs';
+import { Peer } from 'peerjs';
 import type { HarborApi } from '../preload/preload';
-import { type Grants, PROTOCOL_VERSION, cleanName, parseGrants, parseInvite } from '../shared/protocol';
+import { type Grants, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, parseGrants, parseInvite } from '../shared/protocol';
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { homeAgentLine } from './homeAgent';
 import { Link } from './link';
+import { noConnectionText, peerOptions } from './network';
+import { updateLine } from './updateLine';
+import type { UpdateStatus } from '../shared/updates';
 
 declare global {
   interface Window {
@@ -91,12 +94,6 @@ function stopNetwork(): void {
   link = undefined;
   peer?.destroy();
   peer = undefined;
-}
-
-function peerOptions(): PeerOptions {
-  const options: PeerOptions = { debug: 1, ...(config.network.peerServer as PeerOptions) };
-  if (config.network.iceServers?.length) options.config = { iceServers: config.network.iceServers };
-  return options;
 }
 
 function peerErrorText(type: string): string {
@@ -211,7 +208,7 @@ async function startHosting(): Promise<void> {
   }, 1000);
   teardown = () => clearInterval(expiryTimer);
 
-  const p = new Peer(peerId, peerOptions());
+  const p = new Peer(peerId, peerOptions(config.network));
   peer = p;
   p.on('open', () => {
     $('host-wait-text').textContent = 'Waiting for your helper to connect…';
@@ -232,6 +229,9 @@ async function startHosting(): Promise<void> {
     let transcript = '';
     let approved = false;
     let helperName = '';
+    // A connection that never says hello is dropped, so it cannot hold the invite open.
+    // The timer stops at the hello: the approval prompt waits as long as the person reads it.
+    const helloWait = current.deadline(HELLO_TIMEOUT_MS);
 
     current.onClose(() => {
       if (link !== current) return;
@@ -247,47 +247,94 @@ async function startHosting(): Promise<void> {
 
     current.onMessage(async (message) => {
       if (message.t === 'hello' && !transcript) {
+        helloWait();
+        const hello = checkHello(message);
+        if (!hello.ok) {
+          current.send({ t: 'deny', reason: hello.reason });
+          current.close(true);
+          return;
+        }
         try {
           transcript = current.transcript('host');
         } catch {
           current.close();
           return;
         }
-        const result = (await api.host.check(transcript, message.proof)) as {
-          ok: boolean;
-          code?: string;
-          reason?: string;
-          inviteClosed?: boolean;
-        };
+        let result: { ok: boolean; code?: string; reason?: string; inviteClosed?: boolean };
+        try {
+          result = (await api.host.check(transcript, hello.proof)) as typeof result;
+        } catch (error) {
+          console.error(error);
+          current.close();
+          return;
+        }
         if (!result.ok) {
           current.send({ t: 'deny', reason: result.reason ?? 'Not allowed' });
           current.close(true);
-          if (result.inviteClosed) {
+          if (result.inviteClosed && peer === p) {
             stopNetwork();
             notice('Sharing stopped', 'This invite no longer works. Create a new one to try again.');
           }
           return;
         }
-        helperName = cleanName(message.name, 'Helper');
+        // The helper may have left while the proof was checked.
+        if (link !== current) return;
+        helperName = cleanName(hello.name, 'Helper');
         $('approve-name').textContent = helperName;
         $('approve-code').textContent = result.code ?? '';
         // Least privilege by default: only "see". Using apps and running commands are opt-in.
         writeGrants('g', { view: true, interact: false, terminal: false });
+        const allow = $<HTMLButtonElement>('approve-allow');
+        const deny = $<HTMLButtonElement>('approve-deny');
+        allow.disabled = false;
+        deny.disabled = false;
         show('host-approve');
-        $('approve-allow').onclick = async () => {
-          const { proof, grants } = (await api.host.approve(transcript, helperName, readGrants('g'))) as { proof: string; grants: Grants };
+        allow.onclick = async () => {
+          if (allow.disabled || link !== current) return;
+          // One approval at a time: a second click would fail in main and tear down the first.
+          allow.disabled = true;
+          deny.disabled = true;
+          let granted: { proof: string; grants: Grants };
+          try {
+            granted = (await api.host.approve(transcript, helperName, readGrants('g'))) as typeof granted;
+          } catch (error) {
+            console.error(error);
+            // Usually the invite expired while the prompt was open. Only clean up if
+            // nothing newer replaced this invite, so a later session is left alone.
+            if (peer !== p) return;
+            current.send({ t: 'deny', reason: 'The invite expired or was already used.' });
+            current.close(true);
+            stopNetwork();
+            api.host.cancel();
+            notice('Session not started', 'The invite expired or was already used. Nothing was shared. Create a new one to try again.');
+            return;
+          } finally {
+            allow.disabled = false;
+            deny.disabled = false;
+          }
+          // Main started a session, but this window moved on (cancelled, expired or a new
+          // invite): whoever moved on already ended it in main, after this approval.
+          if (peer !== p) return;
+          if (link !== current || current.isClosed) {
+            // The helper left while approval was in flight: end the session main just started.
+            stopNetwork();
+            api.host.end();
+            notice('Session ended', `${helperName} disconnected before the session started. Nothing was shared.`);
+            return;
+          }
           approved = true;
-          current.send({ t: 'welcome', name: hostName, grants, proof });
+          current.send({ t: 'welcome', name: hostName, grants: granted.grants, proof: granted.proof });
           // Stop listening for anyone else; the direct connection stays up.
           p.disconnect();
           teardown?.();
           teardown = undefined;
           $('active-name').textContent = helperName;
-          writeGrants('a', grants);
+          writeGrants('a', granted.grants);
           resetActivity('host-activity', 'Nothing yet.');
           show('host-active');
         };
-        $('approve-deny').onclick = () => {
+        deny.onclick = () => {
+          if (deny.disabled) return;
           current.send({ t: 'deny', reason: 'The other person declined.' });
           current.close(true);
           stopNetwork();
@@ -361,8 +408,12 @@ async function startHelping(): Promise<void> {
     api.helper.end();
     notice(title, text);
   };
+  const failNoConnection = () => {
+    const { title, text } = noConnectionText(config.network);
+    fail(title, text);
+  };
 
-  const p = new Peer(peerOptions());
+  const p = new Peer(peerOptions(config.network));
   peer = p;
   p.on('error', (error) => {
     if (link && view === 'helper-active') return;
@@ -375,12 +426,7 @@ async function startHelping(): Promise<void> {
     let transcript = '';
     let connected = false;
     const timeout = setTimeout(() => {
-      if (!transcript) {
-        fail(
-          'No direct connection',
-          'The computers could not reach each other. Some networks block this. Try another network, or set up a TURN relay (see the README).',
-        );
-      }
+      if (!transcript) failNoConnection();
     }, CONNECT_TIMEOUT_MS);
     teardown = () => clearTimeout(timeout);
 
@@ -403,6 +449,8 @@ async function startHelping(): Promise<void> {
       if (link !== current) return;
       link = undefined;
       if (connected) fail('Session ended', 'You are no longer connected.');
+      // Closed before the channel ever opened: the computers never reached each other.
+      else if (view === 'helper-wait' && !transcript) failNoConnection();
       else if (view === 'helper-wait') fail('Could not connect', 'The connection closed before it was approved.');
     });
 
@@ -600,6 +648,7 @@ async function init(): Promise<void> {
   });
 
   $('app-version').textContent = `Version ${config.version}`;
+  initUpdates();
   // macOS: one live Accessibility row under Create invite, read silently while home is showing.
   $('ax-row').hidden = config.platform !== 'darwin';
   if (config.networkError) {
@@ -757,6 +806,69 @@ async function relaunchForAccessibility(event: MouseEvent): Promise<void> {
     if (!(await api.accessibility.relaunch())) button.disabled = false;
   } catch (error) {
     console.error(error);
+    button.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- updates
+
+let updateStatus: UpdateStatus = { phase: 'idle' };
+
+/** Read silently once, then follow main's changes. Checks and applies happen only on a click. */
+function initUpdates(): void {
+  renderUpdate();
+  api.updates.onChanged((status) => setUpdate(status));
+  api.updates.status().then(setUpdate, (error) => console.error(error));
+  $('update-action').onclick = (event) => void runUpdateAction(event);
+}
+
+function setUpdate(status: UpdateStatus | undefined): void {
+  if (!status || typeof status !== 'object') return;
+  updateStatus = status;
+  renderUpdate();
+}
+
+function renderUpdate(): void {
+  const line = updateLine(updateStatus);
+  const box = $('update');
+  if (box.dataset.phase !== line.phase) box.dataset.phase = line.phase;
+  box.toggleAttribute('data-busy', line.busy);
+  const status = $('update-status');
+  if (status.textContent !== line.text) status.textContent = line.text;
+  status.title = line.title ?? '';
+  status.hidden = !line.text;
+  const bar = $('update-bar');
+  bar.hidden = line.progress === undefined;
+  $('update-fill').style.width = `${line.progress ?? 0}%`;
+  const button = $<HTMLButtonElement>('update-action');
+  const hadFocus = document.activeElement === button;
+  if (line.action) {
+    if (button.textContent !== line.action.label) button.textContent = line.action.label;
+    button.dataset.kind = line.action.kind;
+    button.hidden = false;
+    if (document.activeElement === status) button.focus();
+  } else {
+    button.hidden = true;
+    delete button.dataset.kind;
+    // Keep keyboard focus on this line while the action is away (e.g. during a check).
+    if (hadFocus) status.focus();
+  }
+}
+
+async function runUpdateAction(event: MouseEvent): Promise<void> {
+  if (!event.isTrusted || view !== 'home') return;
+  const button = $<HTMLButtonElement>('update-action');
+  const kind = button.dataset.kind;
+  const phase = updateStatus.phase;
+  if (kind === 'apply' && phase !== 'available' && phase !== 'ready') return;
+  if (kind !== 'apply' && kind !== 'check') return;
+  button.disabled = true;
+  try {
+    setUpdate(await (kind === 'apply' ? api.updates.apply() : api.updates.check()));
+  } catch (error) {
+    console.error(error);
+    setUpdate({ phase: 'error', message: kind === 'apply' ? 'Couldn’t start the update' : 'Couldn’t check for updates' });
+  } finally {
     button.disabled = false;
   }
 }

@@ -57,6 +57,9 @@ jobs:
       - name: Install (lockfile)
         run: npm ci
 
+      - name: Check pinned native binaries
+        run: node --test qa/packaged/native-resources.test.cjs
+
       - name: Build
         id: build
         run: npm run build -- --production

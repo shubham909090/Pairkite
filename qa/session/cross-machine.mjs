@@ -42,6 +42,13 @@ async function run() {
     assert.equal(process.platform,'darwin');
     assert.equal(process.argv[2], 'helper');
   }
+  if (!host && process.env.WH_QA_ICE_FILE) {
+    // A relay may be supplied on the Mac only. Never send its credentials to the workflow.
+    const { iceServers } = JSON.parse(readFileSync(process.env.WH_QA_ICE_FILE, 'utf8'));
+    assert.ok(Array.isArray(iceServers) && iceServers.length);
+    writeFileSync(join(profile, 'network.json'), JSON.stringify({iceServers}), {mode:0o600});
+    delete env.WH_QA_ICE_FILE;
+  }
   app = await _electron.launch({ executablePath:exe, args, env, timeout:25000 });
   const page = await app.firstWindow();
   page.setDefaultTimeout(25000);

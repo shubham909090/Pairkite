@@ -21,7 +21,7 @@ class FakeConn extends EventEmitter {
 }
 
 function setup(open = true) {
-  mock.timers.enable({ apis: ['setInterval'] });
+  mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const conn = new FakeConn();
   conn.open = open;
   const link = new Link(conn as unknown as DataConnection);
@@ -71,4 +71,39 @@ test('heartbeat waits for the channel to open and stops on close', (t) => {
   assert.equal(closed(), 1);
   mock.timers.tick(HEARTBEAT_INTERVAL_MS * HEARTBEAT_MISSES * 2);
   assert.equal(conn.sent.length, 0);
+});
+
+test('a deadline closes the link unless cancelled in time', (t) => {
+  t.after(() => mock.timers.reset());
+  const { conn, link, closed } = setup(false);
+  link.deadline(15_000);
+  mock.timers.tick(14_999);
+  assert.equal(closed(), 0);
+  mock.timers.tick(1);
+  assert.equal(closed(), 1);
+  assert.equal(conn.closes, 1);
+  assert.equal(link.isClosed, true);
+});
+
+test('a cancelled deadline never closes the link', (t) => {
+  t.after(() => mock.timers.reset());
+  const { link, closed } = setup(false);
+  const cancel = link.deadline(15_000);
+  mock.timers.tick(10_000);
+  cancel();
+  mock.timers.tick(60_000);
+  assert.equal(closed(), 0);
+  assert.equal(link.isClosed, false);
+});
+
+test('closing the link clears pending deadlines', (t) => {
+  t.after(() => mock.timers.reset());
+  const { conn, link, closed } = setup(false);
+  link.deadline(1_000);
+  conn.emit('close');
+  mock.timers.tick(5_000);
+  assert.equal(closed(), 1);
+  assert.equal(conn.closes, 0);
+  // A closed link accepts no new deadline.
+  link.deadline(1)();
 });

@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import {
   FRAME_CHUNK,
   FrameReader,
+  PROTOCOL_VERSION,
+  checkHello,
   cleanName,
   grantsReduced,
   frameMessage,
@@ -63,10 +65,39 @@ test('invite parsing tolerates whitespace and rejects junk', () => {
   assert.throws(() => parseInvite('hello'));
 });
 
-test('sdpFingerprint extracts the sha-256 fingerprint', () => {
-  const sdp = 'v=0\r\na=fingerprint:sha-256 ab:CD:01\r\na=setup:actpass\r\n';
-  assert.equal(sdpFingerprint(sdp), 'AB:CD:01');
+const FP = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join(':');
+
+test('sdpFingerprint extracts the one sha-256 fingerprint', () => {
+  const sdp = `v=0\r\na=fingerprint:sha-256 ${FP}\r\na=setup:actpass\r\n`;
+  assert.equal(sdpFingerprint(sdp), FP.toUpperCase());
+  assert.equal(sdpFingerprint(`v=0\na=fingerprint:sha-256 ${FP}\n`), FP.toUpperCase());
   assert.throws(() => sdpFingerprint('v=0\r\n'));
+  assert.throws(() => sdpFingerprint(undefined));
+});
+
+test('sdpFingerprint rejects several fingerprint lines', () => {
+  const other = FP.replace(/^00/, 'ff');
+  assert.throws(() => sdpFingerprint(`a=fingerprint:sha-256 ${FP}\r\na=fingerprint:sha-256 ${other}\r\n`), /more than one/);
+  // Even identical repeats, and a second line with another hash, are ambiguous.
+  assert.throws(() => sdpFingerprint(`a=fingerprint:sha-256 ${FP}\r\na=fingerprint:sha-256 ${FP}\r\n`), /more than one/);
+  assert.throws(() => sdpFingerprint(`a=fingerprint:sha-1 ${FP.slice(0, 59)}\r\na=fingerprint:sha-256 ${FP}\r\n`), /more than one/);
+});
+
+test('sdpFingerprint rejects malformed sha-256 fingerprints', () => {
+  for (const bad of ['ab:CD:01', `${FP}:aa`, FP.replace(/:/g, ''), FP.replace(/^00/, '0g'), `${FP.slice(0, -2)}:`, `::${FP.slice(2)}`]) {
+    assert.throws(() => sdpFingerprint(`a=fingerprint:sha-256 ${bad}\r\n`), /well-formed/, bad);
+  }
+  assert.throws(() => sdpFingerprint(`a=fingerprint:sha-1 ${FP}\r\n`), /well-formed/);
+});
+
+test('checkHello refuses other protocol versions', () => {
+  assert.deepEqual(checkHello({ t: 'hello', v: PROTOCOL_VERSION, name: 'Sam', proof: 'p' }), { ok: true, name: 'Sam', proof: 'p' });
+  for (const v of [PROTOCOL_VERSION + 1, 0, undefined, String(PROTOCOL_VERSION)]) {
+    const result = checkHello({ t: 'hello', v, name: 'Sam', proof: 'p' });
+    assert.equal(result.ok, false);
+    assert.match((result as { reason: string }).reason, /versions/);
+  }
+  assert.equal(checkHello({ t: 'bye' }).ok, false);
 });
 
 test('large messages are framed and reassembled', () => {
