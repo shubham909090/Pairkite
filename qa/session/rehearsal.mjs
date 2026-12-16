@@ -14,6 +14,7 @@
 //
 // Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
 
+import { checkApprovalLayout } from './approval-layout.mjs';
 import { isolateRelay } from './outage.mjs';
 import { localRelay } from './coturn.mjs';
 import { observeRoute, verifyRoute } from './route.mjs';
@@ -714,6 +715,7 @@ async function reconnect(host, helper, network) {
   await host.page.locator('#host-wait-text').filter({hasText:/waiting/i}).waitFor();
   await helper.page.click('#notice-retry');
   await host.page.locator('#approve-allow').waitFor({timeout: 15000});
+  await checkApprovalLayout(host.page, true);
   await shot(host.page, '07-reconnect');
   assert.equal(await host.page.isVisible('#approve-code'), false);
   assert.equal(await host.page.isChecked('#g-view'), false);
@@ -882,12 +884,12 @@ async function rehearse() {
   assert.equal(await host.page.isChecked('#g-terminal'), false);
   if (process.env.TD_QA_STOP) assert.equal(await host.page.isVisible('#g-remember-row'), false);
   else await host.page.check('#g-remember');
-  if (SHOTS) {
-    await host.page.check('#g-terminal');
-    assert.equal(await host.page.isChecked('#g-session'), true);
-    await shot(host.page, '02-once');
-    await host.page.uncheck('#g-terminal');
-  }
+  await host.page.check('#g-terminal');
+  assert.equal(await host.page.isChecked('#g-session'), true);
+  await checkApprovalLayout(host.page, true);
+  await shot(host.page, '02-once');
+  await host.page.uncheck('#g-terminal');
+  await checkApprovalLayout(host.page, false);
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor({ timeout: 10_000 });
   if (route || outage) await verifyRoute(helper.page, route ?? 'relay');

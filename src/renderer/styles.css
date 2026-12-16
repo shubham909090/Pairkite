@@ -176,7 +176,8 @@ button:disabled { cursor: default; }
 .link.quiet:hover { color: var(--ink); }
 .small-btn { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
 .actions { display: flex; justify-content: center; gap: 10px; margin-top: 20px; width: var(--col); max-width: 100%; }
-.actions > button { flex: 1; height: 40px; }
+/* Share the spare space after sizing each action to its label. */
+.actions > button { flex: 1 1 auto; min-height: 40px; }
 
 input {
   font: inherit;
@@ -605,6 +606,13 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 [data-view="host-approve"] .grant:has(+ .grant.sub:not([hidden])) { padding-bottom: 4px; }
 [data-view="host-approve"] .grant.sub { padding-top: 0; }
 [data-view="host-approve"] .actions { margin-top: 12px; }
+@media (max-height: 539px) {
+  .view[data-view="host-approve"] { padding-bottom: 12px; }
+  [data-view="host-approve"] .lead,
+  [data-view="host-approve"] .sas { margin-bottom: 6px; }
+  [data-view="host-approve"] .grant:not(.remember) { padding-block: 6px; }
+  [data-view="host-approve"] .grant.sub { padding-top: 0; }
+}
 
 #notice-retry + #notice-home { margin-top: 10px; }
 #active-saved-note { margin-top: 10px; }
