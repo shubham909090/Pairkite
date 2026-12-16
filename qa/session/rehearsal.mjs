@@ -403,9 +403,26 @@ async function pairedDesktop(host, helper) {
     other.assertClickedOnce();
     pass('two apps, one multi-window read, concurrent MCP/CLI actions and fresh verification without focus');
     await setWorkspacesMinimized(false);
+    if (process.platform === 'win32') {
+      // Only on the disposable hosted desktop checked above. Launch outside
+      // the terminal job, then require a new, still-live Notepad window.
+      const before = new Set((await call('remote_windows')).windows.map(w => w.pid));
+      await call('remote_launch', { app: 'Notepad' });
+      const editor = await eventually('launched Notepad', async () => {
+        const current = await call('remote_windows');
+        const match = current.windows.find(w => !before.has(w.pid) && /notepad/i.test(w.app + ' ' + w.title));
+        assert.ok(match);
+        return match;
+      });
+      const editorView = await call('remote_snapshot', { windowId: editor.windowId });
+      assert.equal(editorView.windowId, editor.windowId);
+      assert.ok(editorView.controls.some(c => c.ref), 'Notepad returned no usable controls');
+      pass('launched a new Notepad from MCP and read its controls after the launch call returned');
+    }
     await host.page.uncheck('#a-interact');
     await eventually('interact revoke', async () => assert.equal((await cli(helper, 'session')).grants.interact, false));
     await call('remote_click', { ref: button.ref }, true);
+    if (process.platform === 'win32') await call('remote_launch', { app: 'Notepad' }, true);
     await checkState();
     pass('paired MCP set the fixture value and invoked the button once without focus, then refused after revocation');
   } finally {

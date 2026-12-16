@@ -9,10 +9,10 @@ $target = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\windowharbor'
 $exe = Join-Path $dest 'Pairkite.exe'
 if ((Test-Path $dest) -or (Get-Process Pairkite -ErrorAction SilentlyContinue)) { throw 'Expected a fresh machine' }
-$setup = Resolve-Path 'release\Pairkite-Setup-0.3.99-x64.exe'
+$setup = Resolve-Path 'release\Pairkite-Setup-0.4.0-x64.exe'
 $install = Start-Process $setup.Path -ArgumentList '/S' -PassThru
 if (!$install.WaitForExit(90000) -or $install.ExitCode -ne 0) { throw 'Test installation failed' }
-if ((Get-Item $exe).VersionInfo.ProductVersion -notmatch '^0\.3\.99\b') { throw 'Wrong test version' }
+if ((Get-Item $exe).VersionInfo.ProductVersion -notmatch '^0\.4\.0\b') { throw 'Wrong test version' }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $client = Start-Process $exe -ArgumentList '--force-renderer-accessibility' -PassThru
 $deadline = [DateTime]::UtcNow.AddMinutes(4)

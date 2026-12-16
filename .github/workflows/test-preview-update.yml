@@ -19,9 +19,22 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -- --production
-      - name: Build lower-version disposable client
+      - name: Fetch the first published updater client
         shell: bash
-        run: npx --no-install electron-builder --win --x64 --publish never -c.extraMetadata.version=0.3.99
+        run: |
+          mkdir -p release
+          cd release
+          curl --location --fail --max-time 90 -O https://github.com/shubham909090/Pairkite/releases/download/v0.4.0/Pairkite-Setup-0.4.0-x64.exe
+          echo '1e01d0cc6142835914e805294f41146c69aa7b43056cd3a5ff50fc4faa39a518  Pairkite-Setup-0.4.0-x64.exe' | sha256sum -c -
       - name: Update from the public release through the installed UI
         shell: powershell
         run: ./qa/packaged/windows-update.ps1
+      - name: Install fixture dependencies
+        run: npm ci --prefix qa/session --ignore-scripts
+      - name: Verify app launch and control through an approved session
+        env:
+          WH_QA_PAIRED_UI: '1'
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TD_QA_TIMEOUT_MS: '225000'
+        timeout-minutes: 4
+        run: node qa/session/rehearsal.mjs
