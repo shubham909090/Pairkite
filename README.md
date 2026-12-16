@@ -22,7 +22,7 @@ Drag the live bar anywhere on screen. Shrink it to keep only the live indicator,
 
 ## Downloads
 
-**Pairkite 0.4.0** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.4.0/Pairkite-Setup-0.4.0-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.4.0/Pairkite-0.4.0-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.0)
+**Pairkite 0.4.1** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.4.1/Pairkite-Setup-0.4.1-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.4.1/Pairkite-0.4.1-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.1)
 
 Install the same version on both computers. From 0.3.1, install this upgrade once by hand. Future previews [download inside Pairkite](docs/preview-updates.md). Quit any older Pairkite or WindowHarbor app first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 

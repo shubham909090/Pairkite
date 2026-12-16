@@ -1,5 +1,13 @@
 # Pairkite verification
 
+## Pairkite 0.4.1 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.1) · [Windows and Mac checks](https://github.com/shubham909090/Pairkite/actions/runs/49896685082) · [Build source](https://github.com/shubham909090/Pairkite/commit/84581381761eeb2eedc0a224595ebd8d9247b7a3)
+
+A small Windows Electron window could take eight seconds to publish its controls on every read. After a successful fallback Pairkite remembers which method worked for that window and process. It reads the controls again every time. A blank document triggers the original activation and retry path. The Mac client cleans up staged ZIPs and passes its profile through restart. A local session lookup now times out after five seconds if a system prompt blocks the app.
+
+A [disposable Windows test](https://github.com/shubham909090/Pairkite/actions/runs/49894478117) selected **Check for updates** in a lower-version test build, selected **Restart to update**, and verified a new 0.4.0 process and working CLI. On Mac, the 0.4.0 archive downloaded inside the app and replaced the test copy. Reading a saved pairing after restart can require local Keychain approval. Keep the installed app in Applications.
+
 ## Pairkite 0.4.0 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.0) · [Windows and Mac checks](https://github.com/shubham909090/Pairkite/actions/runs/49892742092) · [Build source](https://github.com/shubham909090/Pairkite/commit/4fabfaa235646175e88ee42e29c45c6cac3aa60b)
@@ -91,13 +99,13 @@ Download the installer and `SHA256SUMS` from the same release. From the folder c
 On Windows in PowerShell, run
 
 ```powershell
-Get-FileHash .\Pairkite-Setup-0.4.0-x64.exe -Algorithm SHA256
+Get-FileHash .\Pairkite-Setup-0.4.1-x64.exe -Algorithm SHA256
 ```
 
 On macOS, run
 
 ```sh
-shasum -a 256 Pairkite-0.4.0-arm64.dmg
+shasum -a 256 Pairkite-0.4.1-arm64.dmg
 ```
 
 ## Reproduce
