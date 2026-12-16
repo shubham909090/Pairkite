@@ -357,6 +357,30 @@ function pickError(env: Record<string, unknown>): Result {
   return { ok: false, error };
 }
 
+/** agent-desktop 1.4.1's Windows "still thin after settle" error (crates/windows/src/tree/observe.rs). */
+function isStillThinAfterSettle(env: Record<string, unknown>): boolean {
+  const e = (env.error ?? {}) as Record<string, unknown>;
+  return e.code === "ACTION_FAILED" && typeof e.message === "string" && e.message.startsWith("The Chromium tree is still thin after its accessibility build settled");
+}
+
+/** True when the tree holds a document node with at least one actionable (ref'd) descendant. */
+function hasRenderedContent(tree: unknown): boolean {
+  const hasRef = (node: unknown, depth: number): boolean => {
+    if (depth > 200 || node === null || typeof node !== "object") return false;
+    const n = node as Record<string, unknown>;
+    if (typeof n.ref_id === "string" && REF_RE.test(n.ref_id)) return true;
+    return Array.isArray(n.children) && n.children.some((c) => hasRef(c, depth + 1));
+  };
+  const find = (node: unknown, depth: number): boolean => {
+    if (depth > 200 || node === null || typeof node !== "object") return false;
+    const n = node as Record<string, unknown>;
+    const children = Array.isArray(n.children) ? n.children : [];
+    if (typeof n.role === "string" && n.role.toLowerCase() === "document" && children.some((c) => hasRef(c, depth + 1))) return true;
+    return children.some((c) => find(c, depth + 1));
+  };
+  return find(tree, 0);
+}
+
 interface Control {
   ref?: string;
   role: string;
@@ -664,10 +688,17 @@ export function createEngine(options: EngineOptions): Engine {
           if ("ok" in listed) return listed;
           const win = listed.visible.find((w) => w.windowId === windowId);
           if (!win) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
-          const env = await desktop(
-            ["snapshot", `--window-id=${windowId}`, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"],
-            DESKTOP_DEADLINE_MS.snapshot,
-          );
+          const snapshotArgs = ["snapshot", `--window-id=${windowId}`, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"];
+          // The normal snapshot runs first so apps that need renderer activation still get it.
+          let env = await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot);
+          if (env.ok !== true && isStillThinAfterSettle(env)) {
+            // agent-desktop's Windows heuristic can call an already-accessible Chromium/Electron
+            // tree thin. One bounded re-read with its documented --force-electron-a11y (skips only
+            // that heuristic: no focus, input or permission change) is accepted only if it shows
+            // real rendered content; a truly empty shell keeps the original error.
+            const forced = await desktop([...snapshotArgs, "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot);
+            if (forced.ok === true && hasRenderedContent((forced.data as Record<string, unknown> | undefined)?.tree)) env = forced;
+          }
           if (env.ok !== true) return pickError(env);
           const d = (env.data ?? {}) as Record<string, unknown>;
           const snapshotId = typeof d.snapshot_id === "string" ? d.snapshot_id : "";

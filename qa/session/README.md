@@ -20,7 +20,7 @@ and `package.json`), not part of `npm test` or `npm run check`, and runs as a se
 | Shell command | **Real**. The host runs `printf QA-approved` on macOS or `[Console]::Write('QA-approved')` on Windows. |
 | Command approval | **Real**. Playwright checks the helper name, literal command text and default focus on **Don’t run**. It approves only the fixed marker. Unexpected native dialogs fail the run. |
 
-It never calls `windows`, `snapshot`, `click` or `set-value`, so it does not read or drive any real desktop window.
+By default the rehearsal does not list or drive desktop windows. In the Windows CI job, `WH_QA_PAIRED_UI=1` adds a test on a disposable GitHub-hosted runner. It lists windows and selects only its own Electron fixture by PID and random title. It uses MCP to read the fixture controls, set a value and invoke a button. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
 Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devtools:` or loopback, and the run fails if one was attempted.
 
 ## Prerequisites

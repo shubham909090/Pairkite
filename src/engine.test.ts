@@ -39,6 +39,27 @@ switch (argv[0]) {
     const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) + 1 : 1;
     fs.writeFileSync(counter, String(n));
     const id = "snap" + n;
+    const forced = argv.includes("--force-electron-a11y");
+    if (mode.startsWith("thin") && !forced) {
+      process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: "snapshot", error: { code: "ACTION_FAILED", message: "The Chromium tree is still thin after its accessibility build settled", suggestion: "Pass --force-electron-a11y to read the tree as the application publishes it, or raise --timeout-ms if the application is still building it" } }));
+      break;
+    }
+    if (mode === "thin-empty-shell") {
+      out({ app: "Shell", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Shell" },
+        tree: { role: "window", name: "Shell", children: [
+          { ref_id: "@" + id + ":e1", role: "button", name: "Close" },
+          { role: "group", children: [{ role: "document", name: "Shell", children: [{ role: "group" }] }] },
+        ] } });
+      break;
+    }
+    if (mode === "thin-accessible") {
+      out({ app: "Fixture", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Fixture" },
+        tree: { role: "window", name: "Fixture", children: [{ role: "group", children: [{ role: "document", name: "Fixture", children: [
+          { ref_id: "@" + id + ":e1", role: "button", name: "Pay" },
+          { ref_id: "@" + id + ":e2", role: "textfield", name: "Amount", value: "0" },
+        ] }] }] } });
+      break;
+    }
     out({ app: "POS", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Register" },
       tree: { role: "window", name: "Register", children: [
         { ref_id: "@" + id + ":e1", role: "button", name: "Pay", available_actions: ["Click"] },
@@ -132,6 +153,35 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     const call = calls().find((c) => c.argv[0] === "set-value")!;
     assert.equal(call.stdin, text);
     assert.deepEqual(call.argv, ["set-value", field, "--stdin", "--timeout-ms=5000"]);
+  });
+
+  test("a falsely thin Chromium tree is re-read once with --force-electron-a11y; an empty shell still fails", async () => {
+    const snapshotCalls = () => calls().filter((c) => c.argv[0] === "snapshot").map((c) => c.argv);
+    const normal = ["snapshot", "--window-id=w-pos", "--max-depth=30", "--timeout-ms=8000"];
+
+    rmSync(log, { force: true });
+    process.env.FAKE_AD_MODE = "thin-accessible";
+    const ok = engine();
+    delete process.env.FAKE_AD_MODE;
+    const snap = (await ok.run({ op: "snapshot", windowId: "w-pos" })) as { ok: boolean; controls: { ref?: string; role: string; name?: string }[] };
+    assert.equal(snap.ok, true);
+    assert.deepEqual(snap.controls.filter((c) => c.ref).map((c) => c.role), ["button", "textfield"]);
+    // Normal (activating) snapshot first, then exactly one forced re-read; never headed.
+    assert.deepEqual(snapshotCalls(), [normal, [...normal, "--force-electron-a11y"]]);
+    const pay = snap.controls.find((c) => c.name === "Pay")!.ref!;
+    assert.equal(((await ok.run({ op: "click", ref: pay })) as { ok: boolean }).ok, true);
+
+    rmSync(log, { force: true });
+    process.env.FAKE_AD_MODE = "thin-empty-shell";
+    const shell = engine();
+    delete process.env.FAKE_AD_MODE;
+    const failed = (await shell.run({ op: "snapshot", windowId: "w-pos" })) as { ok: boolean; error: { code: string; message: string } };
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, "ACTION_FAILED");
+    assert.match(failed.error.message, /still thin/);
+    assert.equal(snapshotCalls().length, 2, "bounded: one forced re-read only");
+    assert.equal(((await shell.run({ op: "click", ref: "@snap2:e1" })) as { error: { code: string } }).error.code, "STALE_REF");
+    assert.ok(calls().every((c) => !c.argv.includes("--headed")));
   });
 
   test("agent-desktop state is private, unshared and removed on close", async () => {

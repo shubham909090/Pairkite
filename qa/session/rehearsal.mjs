@@ -8,7 +8,8 @@
 //            the native engine's read-only `status`; one harmless shell command (prints a fixed marker) run by the host.
 // The test drives the real command window, accepting only its fixed printable marker.
 // Optional stop variants simulate lifecycle events in the test instance.
-// NEVER:     windows/snapshot/click/set-value against the real desktop, any non-loopback network request,
+// OPTIONAL:  on disposable Windows CI only, drive the native fixture by pid and random title.
+// NEVER:     any non-loopback network request,
 //            the user's real profile, home folder or keychain.
 //
 // Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
@@ -257,6 +258,75 @@ const mcpCalls = [
   ['tools/call', { name: 'remote_status', arguments: {} }],
 ];
 
+// The Windows CI desktop is disposable. Only select the exact nonce and pid we started.
+// Test the whole helper MCP -> WebRTC -> host -> UIA path, including live withdrawal.
+async function pairedDesktop(host, helper) {
+  assert.equal(process.platform, 'win32');
+  assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+  await host.page.check('#a-interact');
+  await eventually('interact grant', async () => assert.equal((await cli(helper, 'session')).grants.interact, true));
+  const nonce = randomBytes(8).toString('hex');
+  const fixture = spawn(exe, [path.join(REPO, 'qa/native/fixture/main.cjs'), '--qa-nonce=' + nonce,
+    '--user-data-dir=' + path.join(root, 'fixture')], { env: childEnv, stdio: ['pipe', 'pipe', 'inherit'] });
+  children.add(fixture);
+  fixture.once('exit', () => children.delete(fixture));
+  fixture.stdin.on('error', () => {});
+  const lines = createInterface({ input: fixture.stdout });
+  const stream = lines[Symbol.asyncIterator]();
+  async function receive(type) {
+    for (;;) {
+      const { value, done } = await stream.next();
+      assert.equal(done, false, 'fixture exited');
+      let reply;
+      try { reply = JSON.parse(value); } catch { continue; }
+      if (reply.type === type) return reply;
+    }
+  }
+  async function call(name, args = {}, denied = false) {
+    const [, result] = await mcp(helper, [mcpCalls[0], ['tools/call', { name, arguments: args }]], 35000);
+    if (denied) {
+      assert.equal(result.isError, true, name + ' succeeded after revocation');
+      assert.match(result.content[0].text, /allowed|permission/i);
+      return;
+    }
+    assert.ok(!result.isError, name + ' failed: ' + clip(result.content?.[0]?.text));
+    return toolJson(result);
+  }
+  async function checkState() {
+    fixture.stdin.write('{"type":"state","id":1}\n');
+    const { state } = await withTimeout(receive('state'), 3000, 'fixture state');
+    assert.equal(state.clicks, 1);
+    assert.equal(state.status, 'applied:' + nonce);
+    assert.equal(state.focusEvents.support, 0);
+    assert.equal(state.pageFocusEvents, 0);
+    return state;
+  }
+  try {
+    const ready = await withTimeout(receive('ready'), 15000, 'fixture ready');
+    assert.equal(ready.pid, fixture.pid);
+    const { windows } = await call('remote_windows');
+    assert.ok(!windows.some(w => w.pid === host.app.process().pid), 'host approval UI visible to helper');
+    const target = windows.find(w => w.pid === fixture.pid && w.title === 'WindowHarbor QA Fixture ' + nonce);
+    assert.ok(target, 'test fixture missing from remote_windows');
+    const { controls } = await call('remote_snapshot', { windowId: target.windowId });
+    const field = controls.find(c => c.ref && c.name === 'QA Name' && /field|edit|text/i.test(c.role));
+    const button = controls.find(c => c.ref && c.name === 'QA Apply' && /button/i.test(c.role));
+    assert.ok(field && button, 'fixture field and button must have semantic refs');
+    await call('remote_set_value', { ref: field.ref, text: nonce });
+    await call('remote_click', { ref: button.ref });
+    await eventually('background action', async () => assert.equal((await checkState()).focused, 'decoy'));
+    await host.page.uncheck('#a-interact');
+    await eventually('interact revoke', async () => assert.equal((await cli(helper, 'session')).grants.interact, false));
+    await call('remote_click', { ref: button.ref }, true);
+    await checkState();
+    pass('paired MCP set the fixture value and invoked the button once without focus, then refused after revocation');
+  } finally {
+    lines.close();
+    fixture.stdin.end('{"type":"quit"}\n');
+  }
+}
+
 // ---------------------------------------------------------------- the rehearsal
 async function rehearse() {
   preflight();
@@ -377,6 +447,8 @@ async function rehearse() {
   await eventually('terminal revoke', async () => assert.equal((await cli(helper, 'session')).grants.terminal, false));
   await host.page.check('#a-terminal');
   pass('real command window approved the exact command, refused via button and Escape, closed on revoke');
+
+  if (process.env.WH_QA_PAIRED_UI === '1') await pairedDesktop(host, helper);
 
   // Live revoke of "view".
   await host.page.uncheck('#a-view');
