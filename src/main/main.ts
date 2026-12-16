@@ -29,6 +29,13 @@ else runDesktopApp();
 
 function runAgentEntry(mode: 'mcp' | 'cli'): void {
   app.dock?.hide();
+  // The agent shares the window's user-data dir (the IPC endpoint lives there) but never
+  // renders or fetches anything. Keep Chromium off the HTTP and GPU disk caches, which the
+  // running window holds locked: on Windows the collision logs cache errors to stderr.
+  // These switches only take effect before ready, and this runs at module load.
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-http-cache');
+  app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
   // A headless agent process must never show Electron's modal error dialog (it
   // blocks the CLI forever on macOS). Report on stderr and exit instead.
   const fatal = (error: unknown) => {
