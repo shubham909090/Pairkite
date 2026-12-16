@@ -27,7 +27,57 @@ class PointAction {
     return GetForegroundWindow()==w && GetWindowThreadProcessId(w,out owner)!=0 && owner==pid &&
       GetAncestor(WindowFromPoint(p),2)==w;
   }
+  // A passive session-only signal. Never register a hook, suppress input or inspect a key.
+  [StructLayout(LayoutKind.Sequential)] struct Device {
+    public ushort page, usage; public uint flags; public IntPtr target;
+  }
+  [StructLayout(LayoutKind.Sequential)] struct Header {
+    public uint kind, size; public IntPtr device, param;
+  }
+  [DllImport("user32.dll")] static extern bool RegisterRawInputDevices(Device[] list, uint n, uint bytes);
+  [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr handle, uint command, IntPtr data, ref uint bytes, uint headerSize);
+  sealed class Presence : System.Windows.Forms.NativeWindow {
+    readonly int size=Marshal.SizeOf(typeof(Header));
+    public bool Start() {
+      CreateHandle(new System.Windows.Forms.CreateParams { Parent=new IntPtr(-3) });
+      Device mouse=new Device {page=1,usage=2,flags=0x100,target=Handle};
+      Device keys=new Device {page=1,usage=6,flags=0x100,target=Handle};
+      return RegisterRawInputDevices(new Device[]{mouse,keys},2,(uint)Marshal.SizeOf(typeof(Device)));
+    }
+    protected override void WndProc(ref System.Windows.Forms.Message msg) {
+      if(msg.Msg==0xff) {
+        IntPtr ptr=Marshal.AllocHGlobal(size+24);
+        try {
+          uint bytes=(uint)size;
+          // RID_HEADER only. Ignore synthetic input and mouse movement.
+          if(GetRawInputData(msg.LParam,0x10000005,ptr,ref bytes,(uint)size)==size) {
+            Header h=(Header)Marshal.PtrToStructure(ptr,typeof(Header));
+            if(h.device!=IntPtr.Zero) {
+              if(h.kind==1) Console.WriteLine("key");
+              if(h.kind==0) {
+                bytes=(uint)(size+24);
+                if(GetRawInputData(msg.LParam,0x10000003,ptr,ref bytes,(uint)size)==size+24 &&
+                   (Marshal.ReadInt16(ptr,size+4)&0x0d55)!=0) Console.WriteLine("pointer");
+              }
+            }
+          }
+        } finally { Marshal.FreeHGlobal(ptr); }
+      }
+      base.WndProc(ref msg);
+    }
+  }
   static int Main(string[] args) {
+    if(args.Length==1 && args[0]=="--presence") {
+      var observer=new Presence();
+      if(!observer.Start()) return 1;
+      var parent=new System.Threading.Thread(() => {Console.OpenStandardInput().ReadByte(); Environment.Exit(0);});
+      parent.IsBackground=true;
+      parent.Start();
+      Console.WriteLine("ready");
+      System.Windows.Forms.Application.Run();
+      GC.KeepAlive(observer);
+      return 0;
+    }
     if(args.Length!=4 && args.Length!=5) return 1;
     string text="";
     if(args.Length==5){

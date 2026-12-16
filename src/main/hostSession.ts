@@ -208,6 +208,22 @@ export class HostSession {
     if (generation !== this.generation) return refuse('The session changed before this could run. Nothing was done.');
     if (!this.grants[grant]) return refuse(`The person you are helping has not allowed "${grant}".`);
 
+    if (request.op === 'batch') {
+      // Own the input queue once. Each step still goes through consent, cancellation and activity.
+      const results: unknown[] = [];
+      const started = performance.now();
+      for (const step of request.steps) {
+        const reply = await this.process(step, generation, serial);
+        if (stale()) return refuse('The session changed. Check state before continuing. Do not replay the sequence.');
+        if (!reply.ok) return {ok:false, error:'Step ' + (results.length+1) + ' failed after ' + results.length +
+          ' completed. Later steps skipped. Check state before retrying. ' + reply.error};
+        if ((reply.result as {identityChanged?:boolean})?.identityChanged && results.length+1 < request.steps.length)
+          return {ok:false,error:'Window process changed at step '+(results.length+1)+'. Later actions skipped. List windows again.'};
+        results.push(reply.result);
+      }
+      return {ok:true,result:{ok:true, results, hostMs:Math.round(performance.now()-started)}};
+    }
+
     if (request.op==='shell' && !this.grants.terminalSession) return refuse('An interactive terminal needs Run commands for this session.');
     if (request.op==='visual' && request.action==='point' && !this.grants.interact) return refuse('Visual clicks require Use your apps.');
     const terminal=request.op==='terminal'||request.op==='shell';

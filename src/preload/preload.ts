@@ -46,6 +46,7 @@ const api = {
     end: () => invoke('host:end'),
     request: (request: unknown, turn?:string) => invoke('host:request', request, turn),
     control: (local:boolean) => invoke('host:control', local),
+    onPresence:(cb:(available:boolean)=>void)=>on('host:presence',cb),
     onControl:(cb:(s:{local:boolean;turn:string})=>void)=>on('host:controlChanged',cb),
     onActivity: (cb: (a: any) => void) => on('host:activity', cb),
     onForceEnd: (cb: () => void) => on('host:forceEnd', cb),

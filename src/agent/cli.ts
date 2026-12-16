@@ -14,10 +14,12 @@ export const CLI_USAGE = `Pairkite agent CLI
   --cli launch <installed app name>  open an app, then list windows
   --cli window <action> <windowId>  focus, minimize or restore one window
   --cli surface <name>              open start-menu, taskbar or notification-center
+  --cli batch '<JSON array>'        1–12 ordered UI steps, optional final snapshot
   --cli press <windowId> <combo>    send a shortcut to one app instance
   --cli scroll <ref> <direction> [amount]   up/down/left/right, 1–30
   --cli right-click <ref>           open a control's context menu
   --cli guide                       how to use Pairkite safely (markdown; offline)
+  --cli wait                       wait up to 25 seconds for handback
   --cli session                     connection, remote person and granted permissions
   --cli status                      remote desktop status              (view)
   --cli windows [--app A] [--title T] [--group]
@@ -27,6 +29,7 @@ export const CLI_USAGE = `Pairkite agent CLI
   --cli snapshot --app A [--title T]
                                     the one matching window; if several match,
                                     nothing is read and candidates are listed
+        --deep for partial pages     allow extra time to identify controls
         snapshot filters: --interactive (only controls with refs)
                           --query TEXT  --role ROLE
   --cli click [--verify] [--expect TEXT] <ref>
@@ -47,10 +50,10 @@ export const CLI_USAGE = `Pairkite agent CLI
 `;
 
 const VALUE_OPTIONS = new Set(['app', 'title', 'query', 'role', 'expect']);
-const FLAG_OPTIONS = new Set(['group', 'interactive', 'verify']);
+const FLAG_OPTIONS = new Set(['group', 'interactive', 'verify', 'deep']);
 const ALLOWED: Record<string, string[]> = {
   windows: ['app', 'title', 'group'],
-  snapshot: ['app', 'title', 'interactive', 'query', 'role'],
+  snapshot: ['app', 'title', 'deep', 'interactive', 'query', 'role'],
   click: ['verify', 'expect', 'interactive', 'query', 'role'],
   'set-value': ['verify', 'expect', 'interactive', 'query', 'role'],
 };
@@ -111,6 +114,9 @@ export function parseCliArgs(args: string[]): CliCommand {
     case 'surface':
       need(1);
       return {kind:'engine',request:{op:'surface',surface:rest[0]}};
+    case 'batch':
+      need(1);
+      return {kind:'engine', request:{op:'batch',steps:JSON.parse(rest[0])}};
     case 'press':
       need(2);
       return {kind:'engine',request:{op:'press',windowId:rest[0],key:rest[1]}};
@@ -122,6 +128,7 @@ export function parseCliArgs(args: string[]): CliCommand {
       return {kind:'engine',request:{op:'scroll',ref:rest[0],direction:rest[1],amount:Number(rest[2] ?? 3)}};
     case 'guide':
       return { kind: 'guide' };
+    case 'wait': return {kind:'session', waitMs:25000};
     case 'session':
       return { kind: 'session' };
     case 'status':

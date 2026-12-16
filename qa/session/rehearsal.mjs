@@ -30,6 +30,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -234,7 +235,7 @@ async function cliFails(inst, pattern, ...cmd) {
 }
 
 // One short-lived `--mcp` process: sends each JSON-RPC call, matches replies by id, killed on timeout.
-async function mcp(inst, calls, timeoutMs = 10_000, entry) {
+async function mcp(inst, calls, timeoutMs = 10_000, entry, exercise) {
   const child = spawn(entry?.command ?? exe, entry?.args ?? [...appArgs, `--user-data-dir=${inst.dir}`, '--mcp'], { cwd: REPO, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
   children.add(child);
   child.on('exit', () => children.delete(child));
@@ -260,15 +261,24 @@ async function mcp(inst, calls, timeoutMs = 10_000, entry) {
   exited.catch(() => {});
   try {
     const results = [];
-    for (const [i, [method, params]] of calls.entries()) {
-      const id = i + 1;
+    let seq=0;
+    async function rpc(method,params) {
+      const id = ++seq;
       const got = new Promise((r) => waiters.set(id, r));
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
       await Promise.race([got, exited]);
       const msg = replies.get(id);
       assert.ok(msg.result, `mcp ${method} returned no result: ${clip(JSON.stringify(msg))}`);
-      results.push(msg.result);
+      replies.delete(id);
+      waiters.delete(id);
+      return msg.result;
     }
+    for (const [method,params] of calls) results.push(await rpc(method,params));
+    if (exercise) await exercise(async (name,args={})=>{
+      const r=await rpc('tools/call',{name,arguments:args});
+      assert.ok(!r.isError, name+' failed: '+clip(r.content?.[0]?.text));
+      return toolJson(r);
+    });
     return results;
   } finally {
     clearTimeout(timer);
@@ -475,13 +485,19 @@ async function pairedDesktop(host, helper) {
       assert.equal(editorView.windowId, editor.windowId);
       assert.ok(editorView.controls.some(c => c.ref), 'Notepad returned no usable controls');
       pass('launched a new Notepad from MCP and read its controls after the launch call returned');
-      for (const action of ['minimize', 'restore', 'focus']) {
-        const result = await call('remote_window', { action, windowId: editor.windowId });
+      const actions = ['minimize','restore','focus'];
+      const started = performance.now();
+      const batch = await call('remote_batch',{steps:actions.map(action => ({op:'window',action,windowId:editor.windowId}))});
+      pass('Notepad batch: '+Math.round(performance.now()-started)+' ms including network, '+batch.hostMs+' ms on host');
+      assert.equal(batch.results.length,actions.length);
+      for (const [i,action] of actions.entries()) {
+        const result = batch.results[i];
         assert.equal(result.window.pid,editor.pid);
         if (action === 'focus') assert.equal(result.window.focused,true);
         else assert.equal(result.window.minimized,action==='minimize');
       }
       pass('minimized, restored and focused only the new Notepad window');
+      await mcp(helper,[mcpCalls[0]],110000,undefined,call=>windowsWorkflow(call,editor,nonce));
       if (process.env.PAIRKITE_QA_START === '1') {
         // This changes focus. Only exercise the real Start menu on the disposable Windows desktop.
         const panel = await call('remote_surface', { surface: 'start-menu' });
@@ -568,7 +584,7 @@ async function runSessionCommands(host, helper) {
       const url = win.url();
       if (url.endsWith('/banner.html')) continue;
       if (url.startsWith('data:text/html;charset=utf-8,') &&
-          decodeURIComponent(url).includes('<title>Pairkite · Remote control</title>')) continue;
+          decodeURIComponent(url).includes('<title>Zoop · Remote control</title>')) continue;
       assert.fail('Unexpected window in session mode: ' + (url.startsWith('file:') ? url.split('/').pop() : 'unknown'));
     }
     pass('two commands completed under one host grant without additional prompts');
@@ -828,7 +844,7 @@ async function rehearse() {
     const [init, list, sess, status] = await mcp(helper, mcpCalls);
     assert.equal(init.serverInfo.name, 'pairkite');
     assert.deepEqual(list.tools.map((t) => t.name).sort(), [
-      'local_history', 'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_window', 'remote_windows',
+      'local_history', 'remote_batch', 'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_window', 'remote_windows',
     ]);
     assert.equal(toolJson(sess).connected, false);
     assert.equal(status.isError, true);
@@ -1007,7 +1023,10 @@ async function rehearse() {
     await eventually('owner has control',async()=>assert.equal((await cli(helper,'session')).stage,'owner-control'));
     await cliFails(helper,/owner has control/i,'status');
     await cliFails(helper,/owner has control/i,'shell','line',term.id,'echo refused');
+    const handback = cli(helper,'wait');
+    await host.page.waitForTimeout(500);
     await host.page.click('#active-control');
+    assert.equal((await handback).grants.terminalSession,true);
     await eventually('helper has control',async()=>assert.equal((await cli(helper,'session')).grants.terminalSession,true));
     await cli(helper,'status');
     pass('Take control blocks reads and input. Give back restores access without reopening the terminal.');
@@ -1186,3 +1205,85 @@ rehearse().then(
     return finish(1, error.message);
   },
 );
+
+// Exercise the installed browser and Windows shell on a disposable runner.
+// Browser inputs are local documents. No CDP, saved profile, network sites or private data.
+async function windowsWorkflow(call,editor,nonce) {
+  assert.equal(process.platform,'win32');
+  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+  const folder='reports-'+nonce;
+  const reports=path.join(root,folder);
+  mkdirSync(reports);
+  const files=['Dispatch','Orders'].map((label,index)=>{
+    const file=path.join(reports,label+'.html');
+    const data=index?Array.from({length:650},(_,i)=>'<p>Order '+i+'</p>').join(''):'';
+    writeFileSync(file,'<!doctype html><title>'+label+' '+nonce+'</title><h1>'+label+'</h1>'+
+      '<button onclick="this.textContent=\'Reviewed\'">Review '+nonce+'</button>'+data);
+    return pathToFileURL(file).href;
+  });
+  const browser=[process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)
+    .map(dir=>path.join(dir,'Google','Chrome','Application','chrome.exe')).find(existsSync);
+  assert.ok(browser,'Chrome not installed on hosted desktop');
+  const chrome=spawn(browser,['--user-data-dir='+path.join(root,'chrome'),'--no-first-run','--no-default-browser-check',
+    '--disable-background-networking','--new-window',...files],{stdio:'ignore'});
+  children.add(chrome);
+  chrome.once('exit',()=>children.delete(chrome));
+  async function find(re) {
+    return eventually('window '+re,async()=>{
+      const result=(await call('remote_windows')).windows.find(w=>re.test(w.title));
+      assert.ok(result,'expected a matching window for '+re);
+      return result;
+    },16000);
+  }
+  const explorer=spawn(path.join(process.env.SystemRoot,'explorer.exe'),[reports],{stdio:'ignore'});
+  explorer.on('error',e=>log(e.message));
+  try {
+    const web=await find(new RegExp('(Dispatch|Orders) '+nonce));
+    const directory=await find(new RegExp(folder));
+    const id=web.windowId;
+    const rows=[];
+    const focus=windowId=>({op:'window',windowId,action:'focus'});
+    const tab=key=>({op:'press',windowId:id,key});
+    const steps=[focus(id),tab('ctrl+1'),tab('ctrl+2'),tab('ctrl+1')];
+    // Same MCP connection, same browser, same four actions. Alternate order.
+    for (const batched of [false,true,true,false]) {
+      const start=performance.now();
+      if (batched) {
+        const batch=await call('remote_batch',{steps});
+        assert.equal(batch.results.length,steps.length);
+      } else {
+        for (const {op,...args} of steps) await call('remote_'+op,args);
+      }
+      const ms=Math.round(performance.now()-start);
+      rows.push({mode:batched?'batch':'separate',ms});
+      assert.equal((await find(new RegExp('Dispatch '+nonce))).windowId,id);
+    }
+    pass('Chrome 4 actions over warm MCP '+JSON.stringify(rows));
+    const snap=await call('remote_snapshot',{windowId:id,query:'Review '+nonce,deep:true});
+    const button=snap.controls.find(c=>c.role==='button'&&c.ref);
+    assert.ok(button,'Chrome page button not published');
+    await call('remote_click',{ref:button.ref});
+    await eventually('Chrome button effect',async()=>{
+      const read=await call('remote_snapshot',{windowId:id,query:'Reviewed'});
+      assert.ok(read.controls.some(c=>c.name==='Reviewed'));
+    },12000);
+    await call('remote_batch',{steps:[focus(id),tab('ctrl+2'),tab('pagedown')]});
+    assert.equal((await find(new RegExp('Orders '+nonce))).windowId,id);
+    const ids=[id,directory.windowId,editor.windowId];
+    const start=performance.now();
+    const {snapshots}=await call('remote_snapshot',{windowIds:ids});
+    for (const [i,snap] of snapshots.entries()) {
+      assert.equal(snap.windowId,ids[i]);
+      assert.ok(snap.ok && snap.controls.length>0, 'Missing controls for app '+i+' '+JSON.stringify(snap.error));
+    }
+    pass('Chrome, Explorer and Notepad read in '+Math.round(performance.now()-start)+' ms');
+    assert.ok(snapshots[1].controls.some(c=>/Dispatch|Orders/.test(c.name)),'Explorer did not expose the report files');
+    const view=await call('remote_batch',{steps:[focus(directory.windowId),focus(editor.windowId),focus(id),{op:'windows'}]});
+    assert.ok(view.results.at(-1).windows.some(w=>w.windowId===id&&w.focused));
+    await call('remote_press',{windowId:id,key:'ctrl+shift+w'});
+    pass('Switched apps, checked foreground and closed isolated Chrome');
+  } finally {
+    if(chrome.exitCode===null) await Promise.race([new Promise(r=>chrome.once('exit',r)),new Promise(r=>setTimeout(r,2500))]);
+    if(chrome.exitCode===null) chrome.kill();
+  }
+}

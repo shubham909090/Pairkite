@@ -11,6 +11,6 @@ cpSync('LICENSE',out+'/LICENSE');
 cpSync('cli/README.md',out+'/README.md');
 writeFileSync(out+'/package.json',JSON.stringify({
   name:'@pairkite/cli',version,description:'Attended Pairkite desktop client, MCP bridge and Node API',
-  bin:{pairkite:'pairkite.cjs'},main:'pairkite.cjs',engines:{node:'>=22'},license:'MIT',
+  bin:{zoop:'pairkite.cjs',pairkite:'pairkite.cjs'},main:'pairkite.cjs',engines:{node:'>=22'},license:'MIT',
   repository:'github:shubham909090/Pairkite',files:['pairkite.cjs','README.md','LICENSE']
 },null,2)+'\n');

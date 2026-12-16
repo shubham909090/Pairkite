@@ -253,7 +253,9 @@ export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs?: n
   // Session is a local status lookup. Never wait through a blocked OS dialog
   // as if this were a terminal command awaiting a person's decision.
   const session = (request as { kind?: unknown } | null)?.kind === 'session';
-  const deadline = timeoutMs ?? (session ? 5000 : 15 * 60 * 1000);
+  const wait = (request as {waitMs?:number} | null)?.waitMs;
+  const extra = typeof wait==='number' && Number.isInteger(wait) && wait>0 && wait<=60000 ? wait : 0;
+  const deadline = timeoutMs ?? (session ? 5000 + extra : 15 * 60 * 1000);
   return new Promise((resolve, reject) => {
     const socket = net.connect(endpoint.path);
     const timer = setTimeout(() => {

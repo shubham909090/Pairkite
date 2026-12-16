@@ -40,7 +40,7 @@ import { isAbsolute, join } from "node:path";
 export type EngineRequest = Navigation
   | { op: "status" }
   | { op: "windows" }
-  | { op: "snapshot"; windowId: string }
+  | { op: "snapshot"; windowId: string; query?:string; deep?:boolean }
   | { op: "click"; ref: string }
   | { op: "setValue"; ref: string; text: string }
   | { op: "terminal"; command: string };
@@ -129,8 +129,9 @@ function parseRequest(raw: unknown): EngineRequest {
       shape("op");
       return { op: r.op };
     case "snapshot":
-      shape("op,windowId");
-      return { op: "snapshot", windowId: str("windowId") };
+      shape((r.deep===true?"deep,":"")+"op,"+(r.query!==undefined?"query,":"")+"windowId");
+      if (r.query!==undefined && (!str("query") || str("query").length>200)) refuse("INVALID_REQUEST","Invalid search.");
+      return {op:"snapshot",windowId:str("windowId"),...(r.query!==undefined?{query:str("query")}:{}),...(r.deep===true?{deep:true}:{})};
     case "click":
       shape("op,ref");
       return { op: "click", ref: str("ref") };
@@ -362,6 +363,9 @@ function pickError(env: Record<string, unknown>): Result {
     code: typeof e.code === "string" ? e.code : "DESKTOP_ERROR",
     message: clip(e.message, 1000) ?? "agent-desktop reported an error.",
   };
+  if (error.code === 'AMBIGUOUS_TARGET') {
+    error.message += ' Do not retry the same ref. For scrolling use PageDown or PageUp in the focused window. For a visible control use a fresh shared photo and confirm its position first.';
+  }
   const suggestion = clip(e.suggestion, 1000);
   if (suggestion) error.suggestion = suggestion;
   if (typeof disposition.delivery === "string") error.delivery = disposition.delivery;
@@ -405,23 +409,37 @@ interface Control {
   depth: number;
 }
 
-function flattenTree(tree: unknown, refs: Set<string>): { controls: Control[]; omitted: number } {
+function flattenTree(tree: unknown, refs: Set<string>, query?:string): { controls: Control[]; omitted: number } {
   const controls: Control[] = [];
+  const normalized = (v:string) => v.toLowerCase().replace(/\r\n?/g,"\n");
+  const needle = query && normalized(query);
+  let extraTextBudget = 32768;
   let omitted = 0;
   const walk = (node: unknown, depth: number) => {
     if (node === null || typeof node !== "object") return;
     const n = node as Record<string, unknown>;
     const ref = typeof n.ref_id === "string" && REF_RE.test(n.ref_id) ? n.ref_id : undefined;
-    const name = clip(n.name);
-    const value = clip(n.value);
-    if (ref || name || value) {
+    const excerpt = (v:unknown, limit:number=LIMITS.stringChars) => {
+      if (needle && typeof v==="string" && v.length>limit) {
+        const index = normalized(v).indexOf(needle);
+        if (index >= 0) {
+          const start = Math.max(0,index-50);
+          return (start ? "…" : "") + clip(v.replace(/\r\n?/g,"\n").slice(start),limit);
+        }
+      }
+      return clip(v,limit);
+    };
+    const name = excerpt(n.name);
+    const value = excerpt(n.value, LIMITS.stringChars + Math.min(8192, extraTextBudget));
+    const description = excerpt(n.description);
+    if ((ref || name || value) && (!needle || [name,value,description].some(v=>v && normalized(v).includes(needle)))) {
+      extraTextBudget = Math.max(0, extraTextBudget - Math.max(0,(value?.length ?? 0)-LIMITS.stringChars));
       if (controls.length >= LIMITS.controls) omitted++;
       else {
         const c: Control = { role: typeof n.role === "string" ? n.role : "unknown", depth };
         if (ref) { c.ref = ref; refs.add(ref); }
         if (name) c.name = name;
         if (value) c.value = value;
-        const description = clip(n.description);
         if (description) c.description = description;
         const strs = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === "string").slice(0, 12) : []);
         const states = strs(n.states);
@@ -595,7 +613,7 @@ export function createEngine(options: EngineOptions): Engine {
   // Shell panels can be tool windows absent from list-windows. Remember at most
   // one native observation per allowlisted panel, never its contents.
   const panels = new Map<string, { surface: string; app: string; pid: number }>();
-  const snapshotRefs = new Map<string, { windowId: string; refs: Set<string> }>();
+  const snapshotRefs = new Map<string, { windowId: string; refs: Set<string>; deep:boolean }>();
   let closed = false;
   // Each window has its own native refmap. Never use an untrusted window ID as a path.
   const homes = new Map<string, string>();
@@ -729,6 +747,10 @@ export function createEngine(options: EngineOptions): Engine {
     return owner.windowId;
   }
 
+  function refTimeout(ref:string) {
+    return snapshotRefs.get(REF_RE.exec(ref)?.[1] ?? '')?.deep ? "--timeout-ms=12000" : "--timeout-ms=5000";
+  }
+
   function actionResult(env: Record<string, unknown>, extra: Record<string, Json>): Result {
     if (env.ok !== true) return pickError(env);
     const data = (env.data ?? {}) as Record<string, unknown>;
@@ -777,15 +799,31 @@ export function createEngine(options: EngineOptions): Engine {
           currentSnapshot.delete(windowId);
           const command = action === "focus" ? "focus-window" : action;
           const result = actionResult(await desktop([command, "--window-id=" + windowId, "--headed"], DESKTOP_DEADLINE_MS.action, undefined, home), { windowId, action });
-          if (!result.ok) return result;
+          // UWP reports its frame broker while minimized. Re-observe, never re-send.
+          const calculator = /^(calculatorapp|calculator|applicationframehost)(\.exe)?$/i;
+          const canSwitch = action !== 'focus' && calculator.test(String(win.app));
+          if (!result.ok && (!canSwitch || /DENIED|PERMISSION/.test(result.error.code))) return result;
           for (const delay of [0, 100, 220]) {
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
             const after = await listWindows(home);
             if ("ok" in after) return after;
-            const state = after.visible.find(w => w.windowId === windowId && w.pid === win.pid);
+            const state = after.visible.find(w => w.windowId === windowId);
+            if (state && state.pid !== win.pid) {
+              const broker = /^applicationframehost(\.exe)?$/i;
+              if (canSwitch && calculator.test(String(state.app)) &&
+                  broker.test(String(win.app)) !== broker.test(String(state.app)) &&
+                  state.minimized === (action === 'minimize')) {
+                // This is evidence of state only, never authority to continue with a different process.
+                return {ok:true,action,windowId,window:state,identityChanged:true,delivery:'unknown',
+                  next:'Requested state observed under a different process. Recheck the window before acting.'};
+              }
+              break;
+            }
+            if (!result.ok) continue;
             if (state && (action === "focus" ? state.focused === true : state.minimized === (action === "minimize")))
               return { ok:true, action, windowId, window:state, next:"Take a fresh snapshot before using controls." };
           }
+          if (!result.ok) return result;
           return { ok:false, error:{code:"STATE_UNCONFIRMED", message:"Window state could not be confirmed. List windows before trying again."} };
         });
       }
@@ -806,6 +844,7 @@ export function createEngine(options: EngineOptions): Engine {
         return schedule(refWindow(req.ref), true, async home => {
           refWindow(req.ref);
           const args = req.op === "scroll" ? ["scroll", req.ref, "--direction", req.direction, "--amount", String(req.amount)] : ["right-click", req.ref];
+          if (refTimeout(req.ref)==="--timeout-ms=12000") args.push(refTimeout(req.ref));
           return actionResult(await desktop(args, DESKTOP_DEADLINE_MS.action, undefined, home), {ref:req.ref});
         });
       case "status":
@@ -847,8 +886,8 @@ export function createEngine(options: EngineOptions): Engine {
           // a minimized renderer is not publishing its document. Limit that first
           // pass on Windows, preserving the full budget for genuinely large trees.
           const baseArgs = ["snapshot", selector, `--max-depth=${LIMITS.snapshotDepth}`];
-          const snapshotArgs = [...baseArgs, "--timeout-ms=8000"];
-          const quick = !panel && (isWindows || win.minimized === true);
+          const snapshotArgs = [...baseArgs, req.deep ? "--timeout-ms=12000" : "--timeout-ms=8000"];
+          const quick = !req.deep && !panel && (isWindows || win.minimized === true);
           const readPublished = async () => {
             const forced = await desktop([...snapshotArgs, "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot, undefined, home);
             return forced.ok === true && hasRenderedContent((forced.data as Record<string, unknown> | undefined)?.tree) ? forced : undefined;
@@ -863,7 +902,17 @@ export function createEngine(options: EngineOptions): Engine {
           if (quick && !published && env.ok !== true && /timeout|deadline|timed out/i.test(JSON.stringify(env.error)) && !isStillThinAfterSettle(env)) {
             env = await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
           }
-          if (!panel && env.ok !== true && isStillThinAfterSettle(env)) {
+          const toolbarOnly = !panel && env.ok === true && !published &&
+            /^(google chrome|chrome|msedge|microsoft edge|brave|chromium)(\.exe)?$/i.test(String(win.app)) &&
+            (env.data as Record<string, unknown>)?.complete !== true &&
+            !hasRenderedContent((env.data as Record<string, unknown>)?.tree);
+          if (toolbarOnly) {
+            // Let a newly opened tab publish its document without reloading the page.
+            await new Promise(resolve => setTimeout(resolve, 120));
+            // Always return the most recent ref map, even if still partial.
+            env = await desktop([...baseArgs, "--timeout-ms=1800", "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot, undefined, home);
+          }
+          if (!panel && !toolbarOnly && env.ok !== true && isStillThinAfterSettle(env)) {
             published = await readPublished();
             if (published) env = published;
             else if (win.minimized) refuse("WINDOW_MINIMIZED", "This app stopped publishing controls while minimized. Restore its window and take a new snapshot.");
@@ -876,7 +925,7 @@ export function createEngine(options: EngineOptions): Engine {
           if (panel && (panels.get(windowId) !== panel || d.app !== panel.app || d.identity_unproven === true))
             refuse("WINDOW_NOT_AVAILABLE", "The system panel changed. Open it again before acting.");
           const refs = new Set<string>();
-          const { controls, omitted } = flattenTree(d.tree, refs);
+          const { controls, omitted } = flattenTree(d.tree, refs, req.query);
           for (const r of refs) if (!r.startsWith(`@${snapshotId}:`)) refs.delete(r);
           if (snapshotRefs.has(snapshotId)) refuse("DESKTOP_BAD_OUTPUT", "The native snapshot ID is already in use.");
           const previous = currentSnapshot.get(windowId);
@@ -884,7 +933,7 @@ export function createEngine(options: EngineOptions): Engine {
           currentSnapshot.delete(windowId);
           currentSnapshot.set(windowId, snapshotId);
           if (published) thinOwners.set(windowId, win.pid);
-          snapshotRefs.set(snapshotId, { windowId, refs });
+          snapshotRefs.set(snapshotId, { windowId, refs, deep:!!req.deep });
           while (currentSnapshot.size > LIMITS.trackedWindows) {
             // Never remove a refmap from underneath a running action.
             const [oldWindow, oldSnap] = [...currentSnapshot].find(([id]) => !active.has(id))!;
@@ -902,8 +951,17 @@ export function createEngine(options: EngineOptions): Engine {
             controls: controls as unknown as Json,
             next: "Act with click or setValue on a ref from controls. Refs from earlier snapshots of this window no longer work.",
           };
+          if (d.identity_unproven===true) {
+            out.identityUnproven=true;
+            out.next=req.deep ? "Some refs cannot be safely resolved. Use a focused shortcut or a shared photo." :
+              "Some refs may be ambiguous. Use a fresh deep snapshot before acting on a large page.";
+          }
           if (omitted) out.omittedControls = omitted;
           if (d.complete !== true) out.note = "Snapshot is partial; missing controls are not proof of absence.";
+          if (toolbarOnly && !hasRenderedContent(d.tree)) {
+            out.complete = false;
+            out.note = "Browser controls only. Wait for the tab or use a shared photo. Do not reload unsaved work.";
+          }
           return out;
         });
       }
@@ -911,7 +969,7 @@ export function createEngine(options: EngineOptions): Engine {
         return schedule(refWindow(req.ref), true, async (home) => {
           const ref = req.ref;
           refWindow(ref); // A queued snapshot may have replaced it.
-          const env = await desktop(["click", ref, "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action, undefined, home);
+          const env = await desktop(["click", ref, refTimeout(ref)], DESKTOP_DEADLINE_MS.action, undefined, home);
           return actionResult(env, { ref });
         });
       }
@@ -921,7 +979,7 @@ export function createEngine(options: EngineOptions): Engine {
           const ref = req.ref;
           refWindow(ref); // A queued snapshot may have replaced it.
           // Text goes through stdin: never parsed as a flag, never visible in process arguments.
-          const env = await desktop(["set-value", ref, "--stdin", "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action, req.text, home);
+          const env = await desktop(["set-value", ref, "--stdin", refTimeout(ref)], DESKTOP_DEADLINE_MS.action, req.text, home);
           return actionResult(env, { ref });
         });
       }

@@ -54,7 +54,7 @@ $Product = 'Pairkite'
 # shortcuts and processes must count as existing state too.
 $PackageName = 'windowharbor'
 $LegacyProduct = 'WindowHarbor'
-$ExpectedTools = @('local_history', 'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_window', 'remote_windows')
+$ExpectedTools = @('local_history', 'remote_batch', 'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_window', 'remote_windows')
 $UninstallRoots = @(
   'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',

@@ -1,26 +1,24 @@
-/* Pairkite: a quiet, luminous utility. Cool white light, deep ink, one restrained cobalt.
-   Every view is a single centered column. Remote names always sit inside a bordered chip so
-   they can never pass for app text. */
+/* Zoop. Peer names remain visually distinct from app instructions. */
 :root {
   color-scheme: light dark;
-  --bg: #f6f8fc;
-  --glow: rgb(64 112 255 / 0.13);
+  --bg: #faf9f6;
+  --glow: transparent;
   --glow-2: rgb(255 255 255 / 0.95);
   --surface: rgb(255 255 255 / 0.78);
   --surface-solid: #ffffff;
   --field: #ffffff;
-  --well: #eef1f7;
+  --well: #e9efeb;
   --line: rgb(16 24 48 / 0.09);
   --line-strong: rgb(16 24 48 / 0.16);
   --ink: #0c1224;
   --muted: #545d72;
   --faint: #6b7489;
-  --cobalt: #2456f0;
-  --cobalt-hi: #3463f5;
-  --cobalt-lo: #1a45d1;
-  --cobalt-soft: rgb(36 86 240 / 0.09);
+  --cobalt: #086542;
+  --cobalt-hi: #086542;
+  --cobalt-lo: #086542;
+  --cobalt-soft: #def8ed;
   --on-cobalt: #ffffff;
-  --ring: rgb(36 86 240 / 0.38);
+  --ring: #207747;
   --danger: #c4281c;
   --danger-hi: #cf3427;
   --danger-lo: #b8251a;
@@ -35,29 +33,30 @@
   --shadow-btn: 0 1px 1px rgb(16 24 48 / 0.08), 0 6px 14px -8px rgb(16 24 48 / 0.35);
   --icon-shadow: rgb(16 24 48 / 0.22);
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  --col: 340px;
+  --col: min(510px, 100%);
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0c0f17;
-    --glow: rgb(64 112 255 / 0.2);
-    --glow-2: rgb(20 26 40 / 0.9);
-    --surface: rgb(24 29 42 / 0.82);
-    --surface-solid: #181d2a;
-    --field: #141927;
-    --well: #1c2232;
+    --bg: #111318;
+    --on-cobalt: #0c2117;
+    --glow: transparent;
+    --glow-2: transparent;
+    --surface: #191c22;
+    --surface-solid: #1e2027;
+    --field: #17191f;
+    --well: #272a32;
     --line: rgb(255 255 255 / 0.08);
     --line-strong: rgb(255 255 255 / 0.16);
-    --ink: #eef1f8;
-    --muted: #a3abbe;
-    --faint: #8c95aa;
-    --cobalt: #4a78ff;
-    --cobalt-hi: #3a68f8;
-    --cobalt-lo: #2552e6;
-    --cobalt-soft: rgb(90 130 255 / 0.14);
-    --ring: rgb(110 150 255 / 0.5);
+    --ink: #f3f4f6;
+    --muted: #b9beca;
+    --faint: #9da5b3;
+    --cobalt: #39df95;
+    --cobalt-hi: #39df95;
+    --cobalt-lo: #39df95;
+    --cobalt-soft: #183a2e;
+    --ring: #a3e687;
     --danger: #ff6b5e;
     --danger-soft: rgb(255 107 94 / 0.12);
     --warn: #f3b25e;
@@ -136,7 +135,7 @@ body:not([data-view="home"]) main {
   justify-content: center;
   text-align: center;
   padding: 56px 24px 48px;
-  animation: rise 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: rise 180ms cubic-bezier(.22,1.18,.36,1) both;
 }
 .view.top { justify-content: flex-start; }
 /* Home is one centered block: balanced padding (the drag bar floats over the top edge and the
@@ -620,7 +619,7 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
   .saved-list { max-height: 112px; }
 }
 
-.session-actions { width:min(100%,360px); display:flex; gap:10px; }
+.session-actions { width:var(--col); display:flex; gap:10px; }
 .session-actions .big { flex:1; min-width:0; width:auto; margin:0; }
 .turn-note { font-size:14px; font-weight:550; margin:12px auto 0; text-align:center; }
 .session.holding .live-dot { animation:none; background:currentColor; }
@@ -647,3 +646,61 @@ button.history-row:hover, button.history-row:hover .muted { color: var(--cobalt)
 .history-actions > :first-child { margin-right: auto; }
 .history-actions .remove, #history-error { color: var(--danger); }
 .retention { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+
+/* Let the two tasks share a row on desktop. Keep the full width for names
+   and last-used times, including when the system uses longer local dates. */
+.view.home {
+  --home-width: min(100%, clamp(640px, 79vw, 840px));
+  padding: 48px 36px 28px;
+  justify-content: safe center;
+}
+.home .wordmark { display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:clamp(24px,5vh,48px); }
+.wordmark .app-icon { width:62px; height:62px; filter:none; }
+.wordmark .title { font-size:38px; padding-bottom:6px; font-weight:720; letter-spacing:-.05em; margin:0; }
+.home .stack, .home .saved { width:var(--home-width); }
+.home .stack { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:26px; }
+.stack > .divider { display:none; }
+.home .eyebrow { color:var(--ink); font-size:16px; font-weight:620; letter-spacing:-.015em; margin-bottom:12px; }
+.home .role { min-width:0; }
+.home .role .big, .home .join input { height:48px; border-radius:13px; }
+.home .join input { text-align:left; padding-inline:16px 100px; font-size:14px; }
+.home .join-go { top:7px; right:7px; height:34px; }
+.home .quiet-line, .home .hint { margin-top:10px; color:var(--muted); }
+.home .hint:empty { display:none; }
+.home .ax { min-height:34px; height:auto; padding:5px 12px; flex-wrap:wrap; justify-content:center; white-space:normal; }
+.home .saved { margin:clamp(18px,4vh,36px) 0 0; }
+.home .saved .eyebrow { text-align:left; font-size:13px; color:var(--muted); margin-bottom:9px; letter-spacing:0; }
+.home .saved-list { padding:0 16px; max-height:clamp(136px,30vh,300px); border:1px solid var(--line); box-shadow:none; border-radius:16px; }
+.home .saved-row { gap:14px; padding:11px 0; min-height:66px; }
+.home .saved-mark { width:36px; height:36px; border-radius:11px; }
+.home .saved-mark svg { width:19px; height:19px; }
+.home .saved-name { gap:9px; }
+.home .saved-name .peer-name { min-width:0; font-size:14px; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.home .saved-text small { font-size:12px; white-space:normal; }
+.home .saved-go { padding:7px 16px; border-radius:9px; }
+.home .saved-forget { color:var(--muted); }
+.home .home-foot { margin-top:clamp(24px,5vh,48px); font-size:13px; }
+.home .version { margin-top:10px; }
+.home .names-pop { width:min(320px,90vw); max-height:calc(100vh - 118px); overflow-y:auto; }
+.home .names-pop .grant { width:100%; }
+#yield-note { margin:8px auto 0; color:var(--muted); }
+.session.holding .turn-note { font-weight:600; color:var(--cobalt); }
+.session.holding .live { color:var(--cobalt); }
+button:not(:disabled) { transition:transform .13s ease-out, background-color .16s, color .16s; }
+button:active:not(:disabled) { transform:scale(.985); }
+@media (max-height:600px) {
+  .view.home { padding-block:40px 16px; }
+  .home .wordmark { margin-bottom:15px; }
+  .wordmark .app-icon { width:48px; height:48px; }
+  .wordmark .title { font-size:27px; }
+  .home .home-foot,.home .saved { margin-top:16px; }
+}
+@media (max-width:655px) {
+  .view.home { padding-inline:20px; }
+  .home .stack { grid-template-columns:1fr; gap:18px; }
+  .home .saved-row { gap:8px; }
+  .home .saved-mark { display:none; }
+}
+@media (prefers-reduced-motion:reduce) {
+  button:not(:disabled) { transition:none; transform:none; }
+}

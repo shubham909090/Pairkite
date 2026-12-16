@@ -198,3 +198,34 @@ test('all navigation requires app control, even with session terminal access', a
   }
   assert.equal(calls.length,0);
 });
+
+test('a sequence validates before dispatch, obeys the input queue and stops immediately on error', async () => {
+  const {session,calls}=setup(async req=>(req as {op:string}).op==='click'
+    ? {ok:false,error:{code:'STALE_REF',message:'Stale'}}
+    : {ok:true});
+  const press={op:'press',windowId:'w-1',key:'enter'};
+  session.start('Sam',{view:true});
+  assert.equal((await session.handle({op:'batch',steps:[press]})).ok,false);
+  session.setGrants({interact:true,terminal:true});
+  for(const steps of [[],Array(13).fill(press),[press,{op:'batch',steps:[press]}],
+    [press,{op:'terminal',command:'pwd'}],[press,{op:'press'}],[{op:'windows'},press]]) {
+    assert.equal((await session.handle({op:'batch',steps})).ok,false);
+  }
+  assert.equal(calls.length,0);
+  const stopped=await session.handle({op:'batch',steps:[press,{op:'click',ref:'@abc:e3'},press]});
+  assert.ok(!stopped.ok && stopped.error.includes('Step 2'));
+  assert.deepEqual(calls,[{...press,key:'return'},{op:'click',ref:'@abc:e3'}]);
+});
+
+test('owner takeover cancels the in-flight sequence and does not replay it on handback',async()=>{
+  const {session,calls}=setup(async()=>new Promise(()=>{}));
+  session.start('Sam',{interact:true});
+  const press={op:'press',windowId:'w-1',key:'tab'};
+  const reply=session.handle({op:'batch',steps:[press,press]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.length,1);
+  session.takeControl(true);
+  session.takeControl(false);
+  assert.equal((await reply).ok,false);
+  assert.equal(calls.length,1);
+});

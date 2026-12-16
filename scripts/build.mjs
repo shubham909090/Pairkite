@@ -55,7 +55,7 @@ if (process.platform==='darwin') {
   execFileSync('xcrun',['swiftc','-O','native/Point.swift','-o','dist/PairkitePoint'],{stdio:'inherit'});
 } else if(process.platform==='win32') {
   execFileSync(join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
-    ['/nologo','/target:winexe','/platform:x64','/out:'+join('dist','PairkitePoint.exe'),join('native','Point.cs')],{stdio:'inherit'});
+    ['/nologo','/target:winexe','/platform:x64','/reference:System.Windows.Forms.dll','/out:'+join('dist','PairkitePoint.exe'),join('native','Point.cs')],{stdio:'inherit'});
 }
 
 const common = { bundle: true, sourcemap: !production, minify: production, logLevel: 'info', target: 'es2023' };

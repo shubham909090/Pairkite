@@ -1,70 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <path id="body" d="M924 512C924 554 923.9 609.5 923.6 637.9C923.4 666.2 923 669.2 922.5 682C922 694.7 921.3 704.6 920.5 714.4C919.8 724.3 918.9 732.7 917.8 740.9C916.8 749.1 915.6 756.5 914.3 763.5C913.1 770.6 911.6 777.1 910.1 783.3C908.5 789.6 906.8 795.4 905 801C903.1 806.5 901.1 811.8 899 816.8C896.9 821.8 894.6 826.6 892.2 831.1C889.8 835.6 887.3 839.9 884.6 844C881.8 848.1 879 852 875.9 855.8C872.9 859.5 869.7 863 866.4 866.4C863 869.7 859.5 872.9 855.8 875.9C852 879 848.1 881.8 844 884.6C839.9 887.3 835.6 889.8 831.1 892.2C826.6 894.6 821.8 896.9 816.8 899C811.8 901.1 806.5 903.1 801 905C795.4 906.8 789.6 908.5 783.3 910.1C777.1 911.6 770.6 913.1 763.5 914.3C756.5 915.6 749.1 916.8 740.9 917.8C732.7 918.9 724.3 919.8 714.4 920.5C704.6 921.3 694.7 922 682 922.5C669.2 923 666.2 923.4 637.9 923.6C609.5 923.9 554 924 512 924C470 924 414.5 923.9 386.1 923.6C357.8 923.4 354.8 923 342 922.5C329.3 922 319.4 921.3 309.6 920.5C299.7 919.8 291.3 918.9 283.1 917.8C274.9 916.8 267.5 915.6 260.5 914.3C253.4 913.1 246.9 911.6 240.7 910.1C234.4 908.5 228.6 906.8 223 905C217.5 903.1 212.2 901.1 207.2 899C202.2 896.9 197.4 894.6 192.9 892.2C188.4 889.8 184.1 887.3 180 884.6C175.9 881.8 172 879 168.2 875.9C164.5 872.9 161 869.7 157.6 866.4C154.3 863 151.1 859.5 148.1 855.8C145 852 142.2 848.1 139.4 844C136.7 839.9 134.2 835.6 131.8 831.1C129.4 826.6 127.1 821.8 125 816.8C122.9 811.8 120.9 806.5 119 801C117.2 795.4 115.5 789.6 113.9 783.3C112.4 777.1 110.9 770.6 109.7 763.5C108.4 756.5 107.2 749.1 106.2 740.9C105.1 732.7 104.2 724.3 103.5 714.4C102.7 704.6 102 694.7 101.5 682C101 669.2 100.6 666.2 100.4 637.9C100.1 609.5 100 554 100 512C100 470 100.1 414.5 100.4 386.1C100.6 357.8 101 354.8 101.5 342C102 329.3 102.7 319.4 103.5 309.6C104.2 299.7 105.1 291.3 106.2 283.1C107.2 274.9 108.4 267.5 109.7 260.5C110.9 253.4 112.4 246.9 113.9 240.7C115.5 234.4 117.2 228.6 119 223C120.9 217.5 122.9 212.2 125 207.2C127.1 202.2 129.4 197.4 131.8 192.9C134.2 188.4 136.7 184.1 139.4 180C142.2 175.9 145 172 148.1 168.2C151.1 164.5 154.3 161 157.6 157.6C161 154.3 164.5 151.1 168.2 148.1C172 145 175.9 142.2 180 139.4C184.1 136.7 188.4 134.2 192.9 131.8C197.4 129.4 202.2 127.1 207.2 125C212.2 122.9 217.5 120.9 223 119C228.6 117.2 234.4 115.5 240.7 113.9C246.9 112.4 253.4 110.9 260.5 109.7C267.5 108.4 274.9 107.2 283.1 106.2C291.3 105.1 299.7 104.2 309.6 103.5C319.4 102.7 329.3 102 342 101.5C354.8 101 357.8 100.6 386.1 100.4C414.5 100.1 470 100 512 100C554 100 609.5 100.1 637.9 100.4C666.2 100.6 669.2 101 682 101.5C694.7 102 704.6 102.7 714.4 103.5C724.3 104.2 732.7 105.1 740.9 106.2C749.1 107.2 756.5 108.4 763.5 109.7C770.6 110.9 777.1 112.4 783.3 113.9C789.6 115.5 795.4 117.2 801 119C806.5 120.9 811.8 122.9 816.8 125C821.8 127.1 826.6 129.4 831.1 131.8C835.6 134.2 839.9 136.7 844 139.4C848.1 142.2 852 145 855.8 148.1C859.5 151.1 863 154.3 866.4 157.6C869.7 161 872.9 164.5 875.9 168.2C879 172 881.8 175.9 884.6 180C887.3 184.1 889.8 188.4 892.2 192.9C894.6 197.4 896.9 202.2 899 207.2C901.1 212.2 903.1 217.5 905 223C906.8 228.6 908.5 234.4 910.1 240.7C911.6 246.9 913.1 253.4 914.3 260.5C915.6 267.5 916.8 274.9 917.8 283.1C918.9 291.3 919.8 299.7 920.5 309.6C921.3 319.4 922 329.3 922.5 342C923 354.8 923.4 357.8 923.6 386.1C923.9 414.5 924 470 924 512Z"/>
-    <linearGradient id="cobalt" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3A6CF4"/>
-      <stop offset="0.55" stop-color="#1E46D6"/>
-      <stop offset="1" stop-color="#1230A6"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="512" cy="150" r="620" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="seaglass" x1="0" y1="414" x2="0" y2="762" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#8CF5E2"/>
-      <stop offset="1" stop-color="#2FC4BE"/>
-    </linearGradient>
-    <linearGradient id="pale" x1="0" y1="262" x2="0" y2="610" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#E6EEFF"/>
-      <stop offset="1" stop-color="#B7CCFF"/>
-    </linearGradient>
-    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
-      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#020B2A" flood-opacity="0.38"/>
-    </filter>
-    <filter id="lift" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020B2A" flood-opacity="0.35"/>
-    </filter>
-    <clipPath id="bodyClip"><use href="#body"/></clipPath>
-    <clipPath id="backWin"><rect x="236" y="262" width="404" height="348" rx="54"/></clipPath>
-    <clipPath id="frontWin"><rect x="384" y="414" width="404" height="348" rx="54"/></clipPath>
-    <!-- crisp knockout: back window is cut away around the front window -->
-    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
-      <rect width="1024" height="1024" fill="#fff"/>
-      <rect x="358" y="388" width="456" height="400" rx="80" fill="#000"/>
-    </mask>
-  </defs>
-
-  <!-- body -->
-  <use href="#body" fill="url(#cobalt)" filter="url(#shadow)"/>
-  <g clip-path="url(#bodyClip)">
-    <use href="#body" fill="url(#glow)"/>
-    <use href="#body" fill="none" stroke="#06144A" stroke-opacity="0.85" stroke-width="18"/>
-    <use href="#body" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="4" transform="translate(0 9)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Zoop">
+  <rect x="100" y="100" width="824" height="824" rx="198" fill="#181a20"/>
+  <g transform="translate(176 176) scale(21)" fill="none" stroke-linecap="round">
+    <path d="M19 6h4a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5h-4" stroke="#faf9f6" stroke-width="4"/>
+    <path d="M4 22C4 11 13 9 19 16" stroke="#26e795" stroke-width="3.5"/>
+    <circle cx="19" cy="16" r="4" fill="#26e795"/>
   </g>
-
-  <!-- back window (local) -->
-  <g filter="url(#lift)"><g mask="url(#cut)">
-    <g clip-path="url(#backWin)">
-      <rect x="236" y="262" width="404" height="348" fill="url(#pale)"/>
-      <rect x="236" y="262" width="404" height="74" fill="#0A1A57"/>
-      <circle cx="290" cy="299" r="12" fill="#5EE6D0"/>
-      <circle cx="330" cy="299" r="12" fill="#9DB6FF" fill-opacity="0.55"/>
-      <rect x="276" y="374" width="58" height="18" rx="9" fill="#1E46D6" fill-opacity="0.35"/>
-      <rect x="276" y="410" width="40" height="18" rx="9" fill="#1E46D6" fill-opacity="0.35"/>
-    </g>
-  </g></g>
-
-  <!-- front window (remote) -->
-  <g filter="url(#lift)">
-    <g clip-path="url(#frontWin)">
-      <rect x="384" y="414" width="404" height="348" fill="url(#seaglass)"/>
-      <rect x="384" y="414" width="404" height="74" fill="#0A1A57"/>
-      <circle cx="438" cy="451" r="12" fill="#5EE6D0"/>
-      <circle cx="478" cy="451" r="12" fill="#9DB6FF" fill-opacity="0.55"/>
-    </g>
-  </g>
-
-  <!-- remote pointer -->
-  <path transform="translate(528 518)" d="M0 0V180L48.6 136.8L81 201.6L108 189L75.6 126L136.8 126Z"
-        fill="#0A1A57" stroke="#0A1A57" stroke-width="16" stroke-linejoin="round"/>
 </svg>

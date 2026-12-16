@@ -42,7 +42,7 @@ export function navigation(r: Record<string, unknown>): Navigation {
       return { op: 'scroll', ref: field('ref'), direction, amount };
     }
     case 'press': {
-      const key = field('key').toLowerCase();
+      const key = field('key').toLowerCase().replace(/(^|\+)enter$/, '$1return');
       if (!/^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$/.test(key))
         throw new Error('Give a single shortcut such as ctrl+f, cmd+f or escape.');
       return { op: 'press', windowId: field('windowId'), key };

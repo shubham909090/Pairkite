@@ -13,13 +13,17 @@ export type Grants = Record<Grant, boolean> & { terminalSession?: true };
 
 export const NO_GRANTS: Grants = { view: false, interact: false, terminal: false };
 
-export type EngineRequest = Navigation | ShellRequest | VisualRequest
+type SingleRequest = Navigation | ShellRequest | VisualRequest
   | { op: 'status' }
   | { op: 'windows' }
-  | { op: 'snapshot'; windowId: string }
+  | { op: 'snapshot'; windowId: string; query?:string; deep?:boolean }
   | { op: 'click'; ref: string }
   | { op: 'setValue'; ref: string; text: string }
   | { op: 'terminal'; command: string };
+
+const batchOps = ['window','press','click','rightClick','scroll','setValue','snapshot','windows'] as const;
+type BatchStep = Extract<SingleRequest, {op: typeof batchOps[number]}>;
+export type EngineRequest = SingleRequest | {op:'batch'; steps:BatchStep[]};
 
 export type Op = EngineRequest['op'];
 
@@ -27,7 +31,7 @@ export type AgentResponse = { ok: true; result: unknown } | { ok: false; error: 
 
 /** Which host grant each engine operation needs. */
 export const GRANT_FOR_OP: Record<Op, Grant> = {
-  visual: 'view', shell: 'terminal', status: 'view',
+  batch: 'interact', visual: 'view', shell: 'terminal', status: 'view',
   windows: 'view',
   snapshot: 'view',
   click: 'interact',
@@ -59,6 +63,19 @@ export function parseEngineRequest(input: unknown): EngineRequest {
   }
   const r = input as Record<string, unknown>;
   switch (r.op) {
+    case 'batch': {
+      const steps = r.steps;
+      if (!Array.isArray(steps) || !steps.length || steps.length > 12) throw new ProtocolError('Use 1–12 steps.');
+      const clean = steps.map((step,i) => {
+        // Check the allowlist before parsing to exclude recursion and privileged operations.
+        if (!step || !batchOps.includes(step.op)) throw new ProtocolError('Unsupported batch action.');
+        if ((step.op === 'snapshot' || step.op === 'windows') && i !== steps.length-1)
+          throw new ProtocolError('Only the final step can read windows or take a snapshot.');
+        return parseEngineRequest(step) as BatchStep;
+      });
+      if (JSON.stringify(clean).length > 32768) throw new ProtocolError('Batch is too large.');
+      return {op:'batch',steps:clean};
+    }
     case 'visual': case 'shell':
       try { return extraRequest(r); } catch (e) { throw new ProtocolError((e as Error).message); }
     case 'window': case 'launch': case 'surface': case 'press': case 'rightClick': case 'scroll':
@@ -67,7 +84,9 @@ export function parseEngineRequest(input: unknown): EngineRequest {
     case 'windows':
       return { op: r.op };
     case 'snapshot':
-      return { op: 'snapshot', windowId: str(r.windowId, 'windowId', LIMITS.id) };
+      return { op: 'snapshot', windowId: str(r.windowId, 'windowId', LIMITS.id),
+        ...(r.query !== undefined ? {query:str(r.query,'query',200)}:{}),
+        ...(r.deep===true ? {deep:true}:{}) };
     case 'click':
       return { op: 'click', ref: str(r.ref, 'ref', LIMITS.id) };
     case 'setValue':
@@ -122,6 +141,7 @@ export function describeRequest(r: EngineRequest): string {
     case 'visual': return ({photo:'Screenshot',clip:'Screen recording',point:r.text?'Visual click and type':'Visual click',part:'Video transfer'})[r.action];
     case 'shell': return r.action==='line' ? commandSummary('Interactive',r.line??'') : 'Interactive terminal · ' + r.action;
     case 'launch': return 'Open ' + r.app;
+    case 'batch': return 'Sequence · ' + r.steps.map(step => step.op).join(' → ');
     case 'window': return 'Window · ' + r.action + ' ' + r.windowId;
     case 'surface': return 'Open ' + r.surface;
     case 'press': return 'Sent a key to window ' + r.windowId;

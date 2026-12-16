@@ -1,3 +1,4 @@
+import { OwnerPresence } from './ownerPresence';
 import { History } from './history';
 import { randomUUID } from 'node:crypto';
 import { Interactive } from './interactive';
@@ -177,6 +178,7 @@ function runDesktopApp(): void {
   let mainWindow: BrowserWindow | undefined;
   let banner: BrowserWindow | undefined;
   const controlOverlay = new ControlOverlay();
+  const presence = new OwnerPresence(() => changeControl(true), available => send('host:presence',available));
   // Bar or pill. Every new session starts as the full bar; only the last spot carries over.
   let bannerMode: BannerMode = 'expanded';
   let bannerLast: Rect | undefined;
@@ -237,6 +239,7 @@ function runDesktopApp(): void {
   // The local agent's multi-step work. Reset whenever the session, its grants or its connection changes.
   const workspace = new AgentWorkspace();
   // Bumped with every workspace reset: work started before it can never send afterwards.
+  const handbackWaiters = new Set<() => void>();
   let helperEpoch = 0;
   let helperKey: InviteKey | undefined;
   // Remembered host behind helperKey (a reconnect). Its local name and record win over anything the peer claims.
@@ -339,6 +342,7 @@ function runDesktopApp(): void {
 
   function resetHelperWork(): void {
     helperEpoch += 1;
+    for (const release of handbackWaiters) release();
     workspace.reset();
   }
 
@@ -359,6 +363,20 @@ function runDesktopApp(): void {
     const guide = `${GUIDE_URI} (or --cli guide)`;
     if(local?.kind==='history')return getHistory().forAgent(local.offset);
     if (local?.kind === 'session') {
+      const ms = local.waitMs ?? 0;
+      if (!Number.isInteger(ms) || ms < 0 || ms > 60000) throw Error('Wait must be 0–60000 ms.');
+      if (ms && helper.connected && !helper.reconnecting && ownerHasControl) {
+        if (handbackWaiters.size >= 16) throw Error('Too many waiting agents.');
+        await new Promise<void>(resolve => {
+          function release() {
+            clearTimeout(timer);
+            handbackWaiters.delete(release);
+            resolve();
+          }
+          const timer = setTimeout(release, ms);
+          handbackWaiters.add(release);
+        });
+      }
       if (helper.connected && helper.reconnecting) {
         return { connected: false, stage: 'reconnecting', hint: helperStageHint('reconnecting'), guide };
       }
@@ -593,7 +611,7 @@ function runDesktopApp(): void {
   handle('host:request', (request: unknown, turn?: string) => turn === hostTurn
     ? hostSession.handle(request)
     : {ok:false, error:'Control changed. Nothing was sent. Update both apps and check the session.'});
-  handle('host:control', (local:unknown) => {
+  function changeControl(local:unknown) {
     if (!hostSession.isActive || typeof local!=='boolean' || hostSession.ownerControl===local) return;
     if (!local && hostSession.isPaused) return;
     hostTurn = randomUUID();
@@ -601,7 +619,8 @@ function runDesktopApp(): void {
     commandPrompt.cancel();
     updateBanner();
     send('host:controlChanged', {local,turn:hostTurn});
-  }, true);
+  }
+  handle('host:control',changeControl,true);
   handle('helper:control', (local:unknown, turn:unknown) => {
     if (!helper.connected || typeof local!=='boolean' || typeof turn!=='string' || turn.length!==36) return;
     helperTurn = turn;
@@ -714,7 +733,7 @@ function runDesktopApp(): void {
       minWidth: 760,
       minHeight: 540,
       show: false,
-      title: 'Pairkite',
+      title: 'Zoop',
       backgroundColor: '#00000000',
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       vibrancy: process.platform === 'darwin' ? 'sidebar' : undefined,
@@ -821,8 +840,10 @@ function runDesktopApp(): void {
 
   function syncOverlay(refresh = false): void {
     const grants = hostSession.currentGrants;
-    controlOverlay.setActive(Boolean(banner && hostSession.isActive && !hostSession.isPaused &&
-      !hostSession.ownerControl && (grants.interact || grants.terminalSession)), refresh);
+    const remote = Boolean(banner && hostSession.isActive && !hostSession.isPaused &&
+      !hostSession.ownerControl && (grants.interact || grants.terminalSession));
+    controlOverlay.setActive(remote,refresh);
+    presence.setActive(remote);
   }
 
   function updateBanner(): void {
@@ -878,6 +899,7 @@ function runDesktopApp(): void {
   }
 
   function closeBanner(): void {
+    presence.setActive(false);
     controlOverlay.setActive(false);
     const b = banner;
     banner = undefined;

@@ -1,6 +1,22 @@
 import Cocoa
 import ApplicationServices
 
+// Observe hardware intent only. No characters, key codes or positions leave this process.
+if CommandLine.arguments.dropFirst().first == "--presence" {
+    guard AXIsProcessTrusted() else { exit(1) }
+    _ = NSApplication.shared
+    let output = FileHandle.standardOutput
+    FileHandle.standardInput.readabilityHandler = { _ in exit(0) }
+    guard let observer = NSEvent.addGlobalMonitorForEvents(matching:
+            [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown], handler: { event in
+        guard event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return }
+        output.write(Data((event.type == .keyDown ? "key\n" : "pointer\n").utf8))
+    }) else { exit(1) }
+    output.write(Data("ready\n".utf8))
+    withExtendedLifetime(observer) { NSApplication.shared.run() }
+    exit(0)
+}
+
 // Read only public window metadata. The requested point must belong to the
 // foremost, originally selected application, including when screens overlap.
 func click() -> Bool {

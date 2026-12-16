@@ -14,6 +14,7 @@ export type HistoryPage={session:Summary; entries:Entry[]; media:Media[]; next:n
 function describe(request:EngineRequest, result:any):string {
   // Never persist form values, screen text, command lines, output or terminal input.
   switch(request.op){
+    case 'batch':return 'Sequence · '+request.steps.map(s=>s.op).join(' → ');
     case 'terminal':return 'Command'+(Number.isInteger(result?.exitCode)?' · exit '+result.exitCode:'');
     case 'shell':return 'Terminal · '+request.action;
     case 'visual':return request.action==='point'?'Clicked on screen':request.action==='photo'?'Screenshot':'Recorded '+request.seconds+'s';

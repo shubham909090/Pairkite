@@ -7,7 +7,7 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Pairkite</title>
+    <title>Zoop</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body data-view="home">
@@ -16,7 +16,7 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
         Back
       </button>
-      <span class="brand">Pairkite</span>
+      <span class="brand">Zoop</span>
       <button id="history-open" class="link quiet" hidden>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg>
         History
@@ -24,23 +24,17 @@
     </header>
 
     <main>
-      <!-- Home: one centered stack for both roles -->
+      <!-- Home: shared workspace for both roles -->
       <section data-view="home" class="view home">
-        <img class="app-icon" src="icon.png" alt="" width="96" height="96" draggable="false" />
-        <h1 class="title">Pairkite</h1>
+        <div class="wordmark">
+          <img class="app-icon" src="icon.png" alt="" width="96" height="96" draggable="false" />
+          <h1 class="title">zoop</h1>
+        </div>
 
         <div class="network-error" id="network-error" role="alert" hidden>
           <strong>Network settings need fixing</strong>
           <p id="network-error-text"></p>
         </div>
-
-        <!-- A Mac with encrypted pairings starts collapsed until an explicit click. -->
-        <section class="saved" id="saved" aria-labelledby="saved-title" hidden>
-          <h2 class="eyebrow" id="saved-title">Saved</h2>
-          <button class="link" id="saved-unlock" hidden>Show saved devices</button>
-          <ul class="saved-list" id="saved-list"></ul>
-          <p class="saved-warning" id="saved-warning" role="alert" hidden></p>
-        </section>
 
         <div class="stack">
           <div class="role host" role="group" aria-labelledby="choose-host">
@@ -87,6 +81,14 @@
           </div>
         </div>
 
+        <!-- A Mac with encrypted pairings starts collapsed until an explicit click. -->
+        <section class="saved" id="saved" aria-labelledby="saved-title" hidden>
+          <h2 class="eyebrow" id="saved-title">Saved devices</h2>
+          <button class="link" id="saved-unlock" hidden>Show saved devices</button>
+          <ul class="saved-list" id="saved-list"></ul>
+          <p class="saved-warning" id="saved-warning" role="alert" hidden></p>
+        </section>
+
         <div class="home-foot">
           <div class="agent-line" id="home-agent">
             <span class="agent-dot" id="home-agent-dot" aria-hidden="true"></span>
@@ -110,6 +112,10 @@
               <label class="grant inline">
                 <span class="grant-text"><strong>Remember computers I help</strong><small>Reconnect later without an invite</small></span>
                 <input type="checkbox" class="switch" id="helper-remember" checked />
+              </label>
+              <label class="grant inline">
+                <span class="grant-text"><strong>Session sounds</strong></span>
+                <input type="checkbox" class="switch" id="sounds" checked />
               </label>
               <div class="relay-settings">
                 <span id="relay-status" role="status">Direct connection</span>
@@ -278,6 +284,7 @@
           <button class="secondary big" id="active-control">Take control</button>
           <button class="danger big" id="active-end">End session</button>
         </div>
+        <p class="small" id="yield-note" hidden>Click or type outside Zoop to pause your helper.</p>
         <p class="turn-note" role="status" id="owner-note" hidden>You have control. Capture and terminal stopped.</p>
         <fieldset class="grants card">
           <legend class="sr-only">Allowed</legend>

@@ -89,8 +89,9 @@ const readFilter = (r: Obj): Filter => ({ interactive: optFlag(r, 'interactive')
 const filtering = (f: Filter) => f.interactive || f.query !== undefined || f.role !== undefined;
 
 function matchesText(c: Control, text: string): boolean {
-  const needle = text.toLowerCase();
-  return [c.name, c.value, c.description].some((v) => lower(v).includes(needle));
+  const normalize = (v:unknown) => lower(v).replace(/\r\n?/g,'\n');
+  const needle = normalize(text);
+  return [c.name, c.value, c.description].some(v => normalize(v).includes(needle));
 }
 
 /** Compacts a snapshot result by filter and trims it to `budget` JSON characters. Failed results pass through. */
@@ -151,6 +152,7 @@ export class AgentWorkspace {
         throw error;
       }
       if (generation !== this.generation) throw new SessionChanged();
+      if (request.op === 'batch' && isObj(result) && Array.isArray(result.results)) this.learn(result.results.at(-1));
       this.learn(result);
       return result;
     };
@@ -216,6 +218,7 @@ export class AgentWorkspace {
 
   private async snapshot(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<unknown> {
     const filter = readFilter(raw);
+    const search = {...(filter.query?{query:filter.query}:{}), ...(optFlag(raw,'deep')?{deep:true}:{})};
     const byName = raw.app !== undefined || raw.title !== undefined;
     const forms = [raw.windowId !== undefined, raw.windowIds !== undefined, byName].filter(Boolean).length;
     if (forms !== 1) throw new Error('Give exactly one of windowId, windowIds, or app/title.');
@@ -237,7 +240,7 @@ export class AgentWorkspace {
           return { windowId, ok: false, error: { code: 'NOT_READ', message: 'Not read: an earlier window failed at the connection or session level.' } };
         }
         try {
-          return shape(await step({ op: 'snapshot', windowId }), filter, budget);
+          return shape(await step({ op: 'snapshot', windowId,...search }), filter, budget);
         } catch (error) {
           if (error instanceof SessionChanged) throw error;
           const message = error instanceof Error ? error.message : String(error);
@@ -271,7 +274,7 @@ export class AgentWorkspace {
       }
       windowId = matched[0].windowId;
     }
-    return shape(await step({ op: 'snapshot', windowId }), filter, WORKSPACE_LIMITS.responseChars);
+    return shape(await step({ op: 'snapshot', windowId,...search }), filter, WORKSPACE_LIMITS.responseChars);
   }
 
   private async act(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<unknown> {
@@ -311,6 +314,8 @@ export class AgentWorkspace {
     }
     let snapshot: unknown;
     try {
+      // Give editable controls one paint cycle to publish changes. Never repeat an input.
+      if (raw.op === 'setValue' && expect !== undefined && !failure) await new Promise(r => setTimeout(r, 65));
       snapshot = await step({ op: 'snapshot', windowId });
     } catch (error) {
       if (error instanceof SessionChanged) throw error;
@@ -321,7 +326,12 @@ export class AgentWorkspace {
       ? { ok: false, delivered: 'unknown', verified: null, error: failure.error }
       : { ok: true, action, delivered: true, verified: null };
     // verified only says whether the text is in the fresh snapshot; null when it could not be read.
-    if (expect !== undefined && snapOk && !failure) out.verified = (snapshot as { controls: Control[] }).controls.some((c) => matchesText(c, expect));
+    if (expect !== undefined && snapOk && !failure && isObj(snapshot)) {
+      const controls = snapshot.controls as Control[];
+      const partial = snapshot.complete === false || snapshot.omittedControls ||
+        controls.some(c => [c.name,c.value,c.description].some(v => typeof v==='string' && v.endsWith('…')));
+      out.verified = controls.some(c => matchesText(c, expect)) ? true : partial ? null : false;
+    }
     out.snapshot = shape(snapshot, filter, WORKSPACE_LIMITS.responseChars - 20_000);
     if (failure) {
       out.next = 'Outcome unknown: it may have taken effect. Do not repeat it; check the fresh snapshot or ask the user.';

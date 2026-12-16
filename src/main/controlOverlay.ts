@@ -4,7 +4,7 @@ import { BrowserWindow, screen } from 'electron';
 // No preload, remote data, keyboard input, or local bridge in this window.
 const page = 'data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>Pairkite · Remote control</title>
+<title>Zoop · Remote control</title>
 <style>
   html { background: rgba(24,32,42,.065); box-shadow: inset 0 0 0 3px rgba(228,59,66,.88);
          height:100%; pointer-events:none; }

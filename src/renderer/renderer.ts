@@ -72,7 +72,38 @@ type RegisterResult = { outcome: 'added' | 'cancelled' | 'exists' | 'unavailable
 import { historyView } from './history';
 let historyPage: ReturnType<typeof historyView>;
 
+// No audio files, recording or network. Short rising/falling intervals complement the visible state.
+let sound: AudioContext | undefined;
+const sounds = $<HTMLInputElement>('sounds');
+try { sounds.checked = localStorage.getItem('session-sounds') !== 'off'; } catch {}
+sounds.onchange = () => {
+  try { localStorage.setItem('session-sounds',sounds.checked?'on':'off'); } catch {}
+  if (sounds.checked) cue(true);
+};
+function cue(rising:boolean) {
+  if (!sounds.checked) return;
+  try {
+    const ctx = sound ??= new AudioContext();
+    if (ctx.state !== 'running') void ctx.resume().catch(()=>{});
+    for (const [i,freq] of (rising?[494,740]:[740,494]).entries()) {
+      const t = ctx.currentTime + i*.075;
+      const note = ctx.createOscillator(), gain = ctx.createGain();
+      note.frequency.value = freq;
+      gain.gain.setValueAtTime(0,t);
+      gain.gain.linearRampToValueAtTime(.036,t+.009);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+.16);
+      note.connect(gain).connect(ctx.destination);
+      note.start(t);
+      note.stop(t+.165);
+    }
+  } catch { /* Visual feedback always remains available. */ }
+}
+
 function show(name: string): void {
+  if (view !== name) {
+    if (name.endsWith('-active')) cue(true);
+    else if (view?.endsWith('-active')) cue(false);
+  }
   if (view === 'history' && name !== 'history') historyPage.close();
   $('history-open').hidden = name !== 'home';
   view = name;
@@ -851,6 +882,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
           return;
         case 'control':
           if (!connected || typeof message.local !== 'boolean' || typeof message.turn !== 'string' || message.turn.length!==36) return;
+          cue(!message.local);
           showHelperHold(message.local);
           await api.helper.control(message.local,message.turn);
           return;
@@ -1383,8 +1415,12 @@ async function init(): Promise<void> {
     show('home');
   };
   $('active-control').onclick = () => api.host.control($('owner-note').hidden);
+  api.host.onPresence(available => {
+    $('yield-note').hidden = !available;
+  });
   api.host.onControl(({local,turn})=>{
     if(view!=='host-active')return;
+    cue(!local);
     showOwner(local);
     link?.send({t:'control',local,turn});
     addActivity('host-activity',{at:Date.now(),summary:local?'You took control':'Control returned to helper',outcome:'done'});

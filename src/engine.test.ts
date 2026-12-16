@@ -33,7 +33,7 @@ switch (argv[0]) {
   case "list-windows": out([
     ...(mode === "parallel" ? ["a","b","c","d"].map(id => ({id, pid: 4444, title: id, app_name: id})) : []),
     { id: "w-host", title: "WindowHarbor", app_name: "WindowHarbor", pid: Number(process.env.FAKE_HOST_PID) },
-    { id: "w-pos", title: "Register", app_name: "POS", pid: 4242, state: { is_focused: true, minimized: false, accessible: true } },
+    { id: "w-pos", title: "Register", app_name: mode==="toolbar"?"chrome.exe":"POS", pid: 4242, state: { is_focused: true, minimized: false, accessible: true } },
   ]); break;
   case "snapshot": {
     if (argv.includes("--surface=notification-center")) {
@@ -65,7 +65,15 @@ switch (argv[0]) {
         ] } });
       break;
     }
-    if (mode === "thin-accessible" || mode === "thin-reload") {
+    if (mode === "long") {
+      out({snapshot_id:id,complete:true,window:{id:target},tree:{children:Array.from({length:710},(_,i)=>({
+        role:"button",ref_id:"@"+id+":e"+i,name:"Order "+i
+      }))}}); break;
+    }
+    if (mode === "toolbar" && !forced) {
+      out({snapshot_id:id,complete:false,window:{id:target},tree:{role:"toolbar",name:"Bookmarks"}});break;
+    }
+    if (mode === "thin-accessible" || mode === "thin-reload" || mode==="toolbar") {
       out({ app: "Fixture", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Fixture" },
         tree: { role: "window", name: "Fixture", children: [{ role: "group", children: [{ role: "document", name: "Fixture", children: [
           { ref_id: "@" + id + ":e1", role: "button", name: "Pay" },
@@ -170,6 +178,19 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     const call = calls().find((c) => c.argv[0] === "set-value")!;
     assert.equal(call.stdin, text);
     assert.deepEqual(call.argv, ["set-value", field, "--stdin", "--timeout-ms=5000"]);
+  });
+
+  test("browser toolbar-only reads refresh once without reloading, and search precedes the cap", async () => {
+    for (const mode of ["toolbar","long"]) {
+      process.env.FAKE_AD_MODE = mode;
+      const e = engine();
+      delete process.env.FAKE_AD_MODE;
+      const snap = await e.run({op:"snapshot",windowId:"w-pos",query:mode==="toolbar"?"Pay":"Order 708",deep:true}) as any;
+      assert.equal(snap.controls.length,1);
+      assert.equal(snap.controls[0].name,mode==="toolbar"?"Pay":"Order 708");
+      assert.equal((await e.run({op:"click",ref:snap.controls[0].ref}) as any).ok,true);
+      assert.ok(calls().at(-1)?.argv.includes("--timeout-ms=12000"));
+    }
   });
 
   test("a falsely thin Chromium tree is re-read once with --force-electron-a11y; an empty shell still fails", async () => {

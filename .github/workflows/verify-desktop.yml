@@ -124,8 +124,8 @@ jobs:
           WH_QA_PAIRED_UI: '1'
           PAIRKITE_QA_START: "1"
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          TD_QA_TIMEOUT_MS: '225000'
-        timeout-minutes: 4
+          TD_QA_TIMEOUT_MS: '335000'
+        timeout-minutes: 6
         run: node qa/session/rehearsal.mjs
 
       - name: Test packet loss and approved reconnection
