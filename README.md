@@ -12,6 +12,8 @@ The video shows two local profiles on one Mac. Mira shares a private invite with
 
 ## Try it
 
+[**Download for Windows x64**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.1.0/WindowHarbor-Setup-0.1.0-x64.exe) · [**Download for Mac (Apple silicon)**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.1.0/WindowHarbor-0.1.0-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.1.0)
+
 **0.1.0 is an unsigned preview for test machines.** Use a spare account and test data. The Mac build lacks Developer ID signing and notarization. Windows SmartScreen or macOS Gatekeeper may block these downloads. If your device policy blocks a build, use an approved development environment instead.
 
 1. **Install on both computers.** On Windows x64, run the per-user installer. On Apple silicon, drag WindowHarbor from the disk image to Applications. Keep the app open on both sides. The computer getting help needs no coding client or shell server.
@@ -48,9 +50,21 @@ The video shows two local profiles on one Mac. Mira shares a private invite with
 
 ### What happens to the person’s own work?
 
+The [Windows test](qa/native/README.md) keeps one window in front while the agent fills a field and presses a button in another. The [paired test](qa/session/README.md) repeats that through MCP and checks that revoking access blocks another click.
+
 The engine targets a window and controls exposed by macOS Accessibility or Windows UI Automation. It requests background actions without injecting global mouse or keyboard input. Some apps lack accessible controls, change focus, display dialogs, or reject background actions. The agent gets an error when an action is unsupported. There is no video feed or coordinate-click fallback.
 
 Both people see changes to the **same window and data**. For independent work, use a separate test window or profile with a separate test database. A second window attached to live data can still change live records. A locked desktop, Windows UAC consent screen and elevated windows are outside the supported workflow. The person at the computer handles OS permissions locally.
+
+## If something gets stuck
+
+| Symptom | What to check |
+| --- | --- |
+| Connect stays disabled | Copy the whole invite, including the `WH1-` prefix. Check for a network settings warning. Create a fresh code if the previous one expired. |
+| The agent has no WindowHarbor tools | Keep the helper app open, check **Agent setup**, then restart the agent. If you moved the app, remove the stale entry using the command shown there before adding it again. |
+| A window has no controls | On a Mac, check Accessibility on the host. On Windows, use a normal, unlocked session. Some Chromium apps need a few seconds to publish their controls. A custom canvas or an elevated app may expose none. |
+| A field changed but the app did not react | Read another snapshot and confirm the effect with the host. Some apps depend on keyboard events. Avoid repeating an action that might have already submitted data. |
+| Both people are online but pairing times out | Confirm both computers can reach the same signaling server and a suitable relay. See [Networking](#networking) for private configurations. |
 
 ## Agent interface
 
