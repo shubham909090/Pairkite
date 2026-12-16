@@ -79,7 +79,14 @@ app.whenReady().then(async () => {
   if (process.platform === 'darwin') app.focus({ steal: true });
   decoy.focus();
   await new Promise((r) => setTimeout(r, 500));
-  // Baseline counters start after the fixture's own setup focus.
+  // Showing the target first focuses its document during setup. Start both DOM
+  // and BrowserWindow counters after switching to the decoy. No test action
+  // can run before we report ready.
+  const initial = await state();
+  if (initial.hasFocus || initial.focused !== 'decoy') {
+    throw new Error('The decoy must hold focus before the test begins.');
+  }
+  await support.webContents.executeJavaScript("document.body.dataset.focusEvents = '0'");
   focusEvents.support = 0;
   focusEvents.decoy = 0;
 

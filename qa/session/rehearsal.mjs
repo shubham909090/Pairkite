@@ -299,7 +299,8 @@ async function pairedDesktop(host, helper) {
     assert.equal(state.clicks, 1);
     assert.equal(state.status, 'applied:' + nonce);
     assert.equal(state.focusEvents.support, 0);
-    assert.equal(state.pageFocusEvents, 0);
+    assert.equal(state.pageFocusEvents, 0, 'target document received focus after startup');
+    assert.equal(state.hasFocus, false);
     return state;
   }
   try {
