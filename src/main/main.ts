@@ -385,7 +385,10 @@ function runDesktopApp(): void {
       if(request.op!=='visual'||request.action==='part')throw Error('Invalid capture request');
       const response=await sendEngineRequest(request);
       if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
-      return receiveCapture(request,response,app.getPath('downloads'),async step=>{
+      return receiveCapture(request,response,()=>{
+        try{return app.getPath('downloads');}
+        catch{return path.join(app.getPath('home'),'Downloads');}
+      },async step=>{
         const result=await sendEngineRequest(step);
         if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
         return result;

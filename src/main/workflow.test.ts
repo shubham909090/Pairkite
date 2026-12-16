@@ -76,3 +76,17 @@ test('closing terminal cancels a read, invalidates handle and kills the shell',a
   assert.equal(killed,1);
   await assert.rejects(terminal.run({op:'shell',action:'read',id}),/expired/);
 });
+
+test('MCP photos stay in memory and CLI downloads use local filenames',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'pk-photo-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const req={op:'visual',action:'photo'} as const;
+  const data={frame,width:7,height:8,filename:'../../other',data:Buffer.from('ffd8ff00001122ffd9','hex').toString('base64')};
+  const inline=await receiveCapture(req,data,()=>{throw Error('No Downloads directory');},async()=>null) as {jpeg:string};
+  assert.equal(inline.jpeg,data.data);
+  assert.deepEqual(readdirSync(dir),[]);
+  await receiveCapture(req,data,dir,async()=>null,true);
+  const [name]=readdirSync(dir);
+  assert.match(name,/^Pairkite-[a-z0-9-]+\.jpg$/);
+  assert.equal(readFileSync(join(dir,name)).toString('base64'),data.data);
+});

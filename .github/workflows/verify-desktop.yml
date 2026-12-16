@@ -67,6 +67,12 @@ jobs:
         id: build
         run: npm run build -- --production
 
+      - name: Verify the standalone Node client and bundled offline guide
+        run: |
+          npm run build:cli
+          node release/cli/pairkite.cjs --version
+          node release/cli/pairkite.cjs guide
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -104,6 +110,11 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: rehearsal
         run: npm ci --prefix qa/session --ignore-scripts
+
+      - name: Test terminal continuity and owner handoff on Mac
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.rehearsal.outcome == 'success' }}
+        timeout-minutes: 4
+        run: node qa/session/rehearsal.mjs
 
       # Native controls require uninterrupted refs. Give them a fresh session
       # separate from the test that deliberately interrupts the transport.

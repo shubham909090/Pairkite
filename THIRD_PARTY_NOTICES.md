@@ -16,6 +16,10 @@ compliance with the License. Unless required by applicable law or agreed to in w
 under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
 express or implied. See the License for the specific language governing permissions and limitations.
 
+## node-pty 1.1.0
+
+Pairkite ships the [Microsoft node-pty](https://github.com/microsoft/node-pty) terminal library and its target-specific helpers. Its MIT license is included at `app.asar.unpacked/dist/pty/LICENSE`. The Windows package includes the Microsoft ConPTY runtime distributed with node-pty.
+
 ## Electron
 
 - Source: https://github.com/electron/electron

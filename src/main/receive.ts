@@ -1,11 +1,11 @@
 import {randomUUID} from 'node:crypto';
-import {writeFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {EngineRequest} from '../shared/protocol';
 
 // Never honor a remote filename, extension or path. Only an explicit local
 // capture request may create a file. Never open returned content automatically.
-export async function receiveCapture(request:EngineRequest,result:unknown,downloadDir:string,send:(req:EngineRequest)=>Promise<unknown>, savePhoto=false){
+export async function receiveCapture(request:EngineRequest,result:unknown,downloadDir:string|(()=>string),send:(req:EngineRequest)=>Promise<unknown>, savePhoto=false){
   if(request.op!=='visual'||!['photo','clip'].includes(request.action))return result;
   const photo=request.action==='photo';
   const first=result as Record<string,unknown>;
@@ -25,7 +25,9 @@ export async function receiveCapture(request:EngineRequest,result:unknown,downlo
   if(!bytes.toString('hex',0,4).startsWith(signature)||bytes.length>4194304)throw Error('Unexpected capture format.');
   let path:string|undefined;
   if(!photo||savePhoto){
-    path=join(downloadDir,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
+    const directory=typeof downloadDir==='function'?downloadDir():downloadDir;
+    mkdirSync(directory,{recursive:true,mode:0o700});
+    path=join(directory,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
     writeFileSync(path,bytes,{flag:'wx',mode:0o600});
   }
   return {ok:true,path,bytes:bytes.length,...(photo?{frame:first.frame,width:first.width,height:first.height,clickable:first.clickable===true,jpeg:bytes.toString('base64')}:{})};

@@ -132,7 +132,16 @@ export class Visual {
         const path=join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),process.platform==='win32'?'PairkitePoint.exe':'PairkitePoint');
         const args=[win.windowId.slice(2),win.pid,prior.width,prior.height,r.x,r.y].map(String);
         await new Promise<void>((resolve,reject)=>{
-          this.job=execFile(path,r.text?[...args,'1']:args,{timeout:4000,windowsHide:true},err=>err?reject(Error('Could not confirm click. Check foreground, window size, occlusion and permissions. Inspect before trying again.')):resolve());
+          this.job=execFile(path,r.text?[...args,'1']:args,{timeout:4000,windowsHide:true},err=>{
+            if(!err)return resolve();
+            const reason=typeof err.code==='number'?({
+              3:'Cannot read the window bounds.',4:'The photo no longer matches the window size.',
+              5:'Bring the selected window in front and uncover the target.',
+              6:'The pointer moved. Check the target.',8:'Focus or pointer changed after the click. Text was not sent.',
+              9:'Only part of the text may have arrived.'
+            } as Record<number,string>)[err.code]:undefined;
+            reject(Error((reason||'Could not confirm input. Check focus and permissions.')+' Inspect before trying again.'));
+          });
           this.job.stdin?.on('error',()=>{}).end(r.text??'');
         });
         return {ok:true,typed:!!r.text,next:'Input sent. Inspect the selected window before proceeding.'};

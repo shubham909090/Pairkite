@@ -344,3 +344,25 @@ test('CLI and MCP launch reach the host, preserving name validation and refusing
   await assert.rejects(ws.run(engine({ op:'launch', app:'../Calculator' }),send), /installed application/);
   assert.deepEqual(sent, [{op:'launch',app:'Gaurav POS Hub'}, {op:'launch',app:'Calculator'}]);
 });
+
+test('multi-window reads overlap up to three at a time, preserving input order', async () => {
+  const ids = ['w1', 'w2', 'w3', 'w4', 'w5'];
+  const complete = new Map<string, () => void>();
+  let peak = 0;
+  const { send } = fakeHost({snapshot: ({windowId}) => new Promise(resolve => {
+    complete.set(windowId, () => {
+      complete.delete(windowId);
+      resolve({ok:true,windowId,snapshotId:'snap'+windowId,controls:[]});
+    });
+    peak=Math.max(peak,complete.size);
+  })});
+  const pending = new AgentWorkspace().run(engine({op:'snapshot',windowIds:ids}),send);
+  assert.deepEqual([...complete.keys()],ids.slice(0,3));
+  for(const id of ['w3','w1','w2']) complete.get(id)!();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual([...complete.keys()],ids.slice(3));
+  for(const id of ['w5','w4']) complete.get(id)!();
+  const output=await pending as {snapshots:{windowId:string}[]};
+  assert.deepEqual(output.snapshots.map(s=>s.windowId),ids);
+  assert.equal(peak,3);
+});
