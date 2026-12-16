@@ -226,8 +226,12 @@
             <input type="checkbox" class="switch" id="g-view" checked />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Use your apps</strong><small>Can open apps, move focus, type or delete · Includes Terminal without review</small></span>
+            <span class="grant-text"><strong>Use your apps</strong><small>Can click, type or delete, including in Terminal</small></span>
             <input type="checkbox" class="switch" id="g-interact" />
+          </label>
+          <label class="grant risk">
+            <span class="grant-text"><strong>Share screens</strong><small>Photos and silent clips of all displays</small></span>
+            <input type="checkbox" class="switch" id="g-share" />
           </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="g-terminal-note">Runs as you</small></span>
@@ -268,8 +272,12 @@
             <input type="checkbox" class="switch" id="a-view" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Use your apps</strong><small>Can open apps, move focus, type or delete · Includes Terminal without review</small></span>
+            <span class="grant-text"><strong>Use your apps</strong><small>Can click, type or delete, including in Terminal</small></span>
             <input type="checkbox" class="switch" id="a-interact" />
+          </label>
+          <label class="grant risk">
+            <span class="grant-text"><strong>Share screens</strong><small>Photos and silent clips of all displays</small></span>
+            <input type="checkbox" class="switch" id="a-share" />
           </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="a-terminal-note">Runs as you</small></span>
@@ -281,18 +289,7 @@
           </label>
         </fieldset>
         <p id="run-now" class="quiet-line" role="status" hidden></p>
-        <div id="visual" class="capture">
-          <button class="link" id="pick-window">Window capture</button>
-          <div hidden id="pick-options">
-            <select aria-label="Window to share" id="pick-source"></select>
-            <p>Allow screenshots and silent clips of this window until you stop.</p>
-            <label><input type="checkbox" id="pick-point" /> Allow visible clicks and typing</label>
-            <div><button class="secondary" id="pick-cancel">Cancel</button>
-            <button class="primary" id="pick-start">Share window</button></div>
-          </div>
-          <p role="status" id="pick-status" hidden></p>
-          <button class="link" id="pick-stop" hidden>Stop capture</button>
-        </div>
+        <p class="quiet-line" role="status" id="pick-status" hidden></p>
         <p class="quiet-line" id="active-saved-note" hidden></p>
         <details class="log card" open>
           <summary>Activity</summary>

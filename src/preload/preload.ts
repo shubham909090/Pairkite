@@ -85,8 +85,7 @@ const api = {
     onChanged: (cb: (s: UpdateStatus) => void) => on('updates:changed', cb),
   },
   visual: {
-    list:()=>invoke('visual:list') as Promise<{token:string;label:string}[]>,
-    arm:(token:string,point:boolean)=>invoke('visual:arm',token,point),
+    arm:()=>invoke('visual:arm') as Promise<import('../shared/screens').ScreenLayout>,
     started:()=>invoke('visual:started'),
     stop:()=>invoke('visual:stop'),
     deliver:(id:string,data:unknown)=>invoke('visual:deliver',id,data),

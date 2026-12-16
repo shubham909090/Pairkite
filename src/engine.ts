@@ -807,7 +807,7 @@ export function createEngine(options: EngineOptions): Engine {
           // A panel is resolved by its native shell kind, never by passing
           // an unlisted handle as a generic window. Verify its owner below.
           const panel = panels.get(windowId);
-          let win: { pid: Json; app: Json };
+          let win: { pid: Json; app: Json; minimized?: Json };
           if (panel) {
             win = panel;
           } else {
@@ -815,10 +815,15 @@ export function createEngine(options: EngineOptions): Engine {
             if ("ok" in listed) return listed;
             const found = listed.visible.find(w => w.windowId === windowId);
             if (!found) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
-            win = { pid: found.pid, app: found.app };
+            win = { pid: found.pid, app: found.app, minimized: found.minimized };
           }
           const selector = panel ? `--surface=${panel.surface}` : `--window-id=${windowId}`;
-          const snapshotArgs = ["snapshot", selector, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"];
+          // Chromium otherwise spends the full eight seconds settling even when
+          // a minimized renderer is not publishing its document. Limit that first
+          // pass on Windows, preserving the full budget for genuinely large trees.
+          const baseArgs = ["snapshot", selector, `--max-depth=${LIMITS.snapshotDepth}`];
+          const snapshotArgs = [...baseArgs, "--timeout-ms=8000"];
+          const quick = !panel && (isWindows || win.minimized === true);
           const readPublished = async () => {
             const forced = await desktop([...snapshotArgs, "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot, undefined, home);
             return forced.ok === true && hasRenderedContent((forced.data as Record<string, unknown> | undefined)?.tree) ? forced : undefined;
@@ -829,10 +834,14 @@ export function createEngine(options: EngineOptions): Engine {
           const known = !panel && thinOwners.has(windowId) && thinOwners.get(windowId) === win.pid;
           thinOwners.delete(windowId);
           let published = known ? await readPublished() : undefined;
-          let env = published ?? await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
+          let env = published ?? await desktop(quick ? [...baseArgs, win.minimized ? "--timeout-ms=800" : "--timeout-ms=1600"] : snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
+          if (quick && !published && env.ok !== true && /timeout|deadline|timed out/i.test(JSON.stringify(env.error)) && !isStillThinAfterSettle(env)) {
+            env = await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
+          }
           if (!panel && env.ok !== true && isStillThinAfterSettle(env)) {
             published = await readPublished();
             if (published) env = published;
+            else if (win.minimized) refuse("WINDOW_MINIMIZED", "This app stopped publishing controls while minimized. Restore its window and take a new snapshot.");
           }
           if (env.ok !== true) return pickError(env);
           const d = (env.data ?? {}) as Record<string, unknown>;

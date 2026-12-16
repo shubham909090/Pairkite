@@ -37,8 +37,8 @@ export function grantChips(grants: Partial<Grants> | undefined): Chip[] {
 function icon(paths: readonly string[]): SVGSVGElement {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '11');
-  svg.setAttribute('height', '11');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '1.6');
@@ -88,7 +88,7 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
   const allowed = grantChips(state.grants);
   const reconnecting = state.reconnecting === true;
   owner=state.local===true;
-  const status = owner ? {live:'You', verb:'is waiting',chips:false} : bannerStatus(reconnecting);
+  const status = owner ? {live:'You', verb:'is paused · you’re in control',chips:false} : bannerStatus(reconnecting);
   document.body.classList.toggle('owner',owner);
   $('handoff').textContent=owner?'Give back':'Take control';
   ($('handoff') as HTMLButtonElement).disabled=owner&&reconnecting;
@@ -97,7 +97,7 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
 
   $('name').textContent = helper;
   $('live-text').textContent = owner ? "You" : reconnecting ? status.live : state.capture ? (state.capture==='Capturing'?'REC':'Share') : state.running?'Shell':status.live;
-  $('live').title=state.capture?'Stop window capture':'';
+  $('live').title=state.capture?'Stop screen sharing':'';
   $('live').toggleAttribute('disabled',!state.capture);
   // "<name> can [See] [Use apps]": the live dot already says someone is connected.
   // Paused: "<name> is reconnecting…" with no chips, so nothing claims access is live.
@@ -111,10 +111,12 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
             const el = document.createElement('span');
             el.className = 'chip';
             el.title = `${helper} may ${sentence}`;
-            el.append(icon(ICONS[key]), label);
+            // Several grants show as icons only (CSS); the word stays for one grant and for screen readers.
+            const word = Object.assign(document.createElement('span'), { className: 'chip-label', textContent: label });
+            el.append(icon(ICONS[key]), word);
             return el;
           })
-        : [Object.assign(document.createElement('span'), { className: 'chip none', textContent: 'Nothing right now' })]),
+        : [Object.assign(document.createElement('span'), { className: 'chip none', textContent: 'No access', title: `${helper} may not do anything right now` })]),
   );
 
   const sentence = owner ? 'You have control. Remote access is paused.' : bannerSentence(helper, state.grants, reconnecting);

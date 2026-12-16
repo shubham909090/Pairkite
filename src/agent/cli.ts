@@ -8,7 +8,7 @@ export type CliCommand = LocalRequest | { kind: 'guide' };
 
 export const CLI_USAGE = `Pairkite agent CLI
 
-  --cli photo | clip [seconds] | point <frame> <x> <y> [text]   host-selected window
+  --cli photo | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
   --cli launch <installed app name>  open an app, then list windows
   --cli surface <name>              open start-menu, taskbar or notification-center

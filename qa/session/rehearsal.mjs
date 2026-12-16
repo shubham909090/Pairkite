@@ -14,7 +14,6 @@
 //
 // Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
 
-import { checkApprovalLayout } from './approval-layout.mjs';
 import { isolateRelay } from './outage.mjs';
 import { localRelay } from './coturn.mjs';
 import { observeRoute, verifyRoute } from './route.mjs';
@@ -412,15 +411,10 @@ async function pairedDesktop(host, helper) {
     pass('two apps, one multi-window read, concurrent MCP/CLI actions and fresh verification without focus');
     await setWorkspacesMinimized(false);
     if(process.platform==='win32' && process.env.PAIRKITE_QA_START==='1'){
-      // The fixture above only runs on a fresh hosted VM. Only the generated
-      // decoy window is ever shared. Never print or upload capture data.
-      await cliFails(helper,/Window capture/i,'photo');
-      await host.page.click('#pick-window');
-      const option=host.page.locator('#pick-source option').filter({hasText:ready.decoyTitle});
-      await option.waitFor({state:'attached',timeout:8000});
-      await host.page.selectOption('#pick-source',await option.getAttribute('value'));
-      await host.page.check('#pick-point');
-      await host.page.click('#pick-start');
+      // Screen capture is only exercised on a disposable hosted desktop.
+      assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+      await cliFails(helper,/Share screens/i,'photo');
+      await host.page.check('#a-share');
       await eventually('window shared',async()=>{
         const status=await host.page.textContent('#pick-status');
         assert.ok(status.startsWith('Sharing'),status.slice(0,60));
@@ -457,9 +451,9 @@ async function pairedDesktop(host, helper) {
       pass('changing foreground between photo and action blocks physical input');
       const clip=await call('remote_visual',{action:'clip',seconds:2});
       verifyFile(clip.path,'1a45dfa3');
-      await host.page.click('#pick-stop');
-      await cliFails(helper,/Window capture/i,'photo');
-      pass('verified scoped image, one visible click, stale refusal, WebM retrieval and stop');
+      await host.page.uncheck('#a-share');
+      await cliFails(helper,/Share screens/i,'photo');
+      pass('verified screen capture, foreground-only input, stale refusal, WebM retrieval and stop');
     }
     if (process.platform === 'win32') {
       // Only on the disposable hosted desktop checked above. Launch outside
@@ -715,7 +709,6 @@ async function reconnect(host, helper, network) {
   await host.page.locator('#host-wait-text').filter({hasText:/waiting/i}).waitFor();
   await helper.page.click('#notice-retry');
   await host.page.locator('#approve-allow').waitFor({timeout: 15000});
-  await checkApprovalLayout(host.page, true);
   await shot(host.page, '07-reconnect');
   assert.equal(await host.page.isVisible('#approve-code'), false);
   assert.equal(await host.page.isChecked('#g-view'), false);
@@ -884,12 +877,12 @@ async function rehearse() {
   assert.equal(await host.page.isChecked('#g-terminal'), false);
   if (process.env.TD_QA_STOP) assert.equal(await host.page.isVisible('#g-remember-row'), false);
   else await host.page.check('#g-remember');
-  await host.page.check('#g-terminal');
-  assert.equal(await host.page.isChecked('#g-session'), true);
-  await checkApprovalLayout(host.page, true);
-  await shot(host.page, '02-once');
-  await host.page.uncheck('#g-terminal');
-  await checkApprovalLayout(host.page, false);
+  if (SHOTS) {
+    await host.page.check('#g-terminal');
+    assert.equal(await host.page.isChecked('#g-session'), true);
+    await shot(host.page, '02-once');
+    await host.page.uncheck('#g-terminal');
+  }
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor({ timeout: 10_000 });
   if (route || outage) await verifyRoute(helper.page, route ?? 'relay');

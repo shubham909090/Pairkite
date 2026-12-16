@@ -57,7 +57,7 @@ export class Interactive {
     this.timeout.unref();
     if(request.action==='line')current.pty.write(request.line+'\r');
     if(request.action==='interrupt')current.pty.write('\x03');
-    if(request.waitMs && current.exit===undefined) await new Promise<void>(resolve=>{
+    if(request.waitMs && current.exit===undefined && !(request.action==='read' && current.buffer)) await new Promise<void>(resolve=>{
       const timer=setTimeout(done,request.waitMs);
       const that=this;
       function done(){clearTimeout(timer);that.finish=undefined;resolve();}

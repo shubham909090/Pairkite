@@ -5,7 +5,7 @@ import ApplicationServices
 // foremost, originally selected application, including when screens overlap.
 func click() -> Bool {
     let args = CommandLine.arguments.dropFirst().compactMap { Int($0) }
-    guard (args.count == 6 || args.count == 7), args.allSatisfy({ $0 >= 0 }), args[2] > args[4], args[3] > args[5],
+    guard (args.count == 4 || args.count == 5), args[0] > 0, args[1] > 0,
           AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
           Int(app.processIdentifier) == args[1],
           let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else {return false}
@@ -17,10 +17,7 @@ func click() -> Bool {
               let pid = entry[kCGWindowOwnerPID as String] as? Int else {continue}
         windows.append((id,rect,pid,entry[kCGWindowLayer as String] as? Int ?? -1))
     }
-    guard let win = windows.first(where: {$0.0 == args[0] && $0.2 == args[1]}),
-          abs(win.1.width * CGFloat(args[3]) / CGFloat(args[2]) - win.1.height) < 3 else {return false}
-    let point = CGPoint(x: win.1.minX + (CGFloat(args[4])+0.5)*win.1.width/CGFloat(args[2]),
-                        y: win.1.minY + (CGFloat(args[5])+0.5)*win.1.height/CGFloat(args[3]))
+    let point = CGPoint(x: args[2],y: args[3])
     // The Dock owns a screen-sized, click-through tracking window. Bounds
     // alone cannot tell what receives input. Verify the actual AX hit PID
     // and require the frontmost matching app window to be the shared one.
@@ -32,8 +29,8 @@ func click() -> Bool {
           NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
           let down = CGEvent(mouseEventSource:nil, mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
           let up = CGEvent(mouseEventSource:nil, mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else {return false}
-    let units = args.count == 7 ? Array((String(data:FileHandle.standardInput.readDataToEndOfFile(),encoding:.utf8) ?? "").utf16) : []
-    guard units.count <= 256, args.count == 6 || !units.isEmpty else { return false }
+    let units = args.count == 5 ? Array((String(data:FileHandle.standardInput.readDataToEndOfFile(),encoding:.utf8) ?? "").utf16) : []
+    guard units.count <= 256, args.count == 4 || !units.isEmpty else { return false }
     down.post(tap:.cghidEventTap)
     up.post(tap:.cghidEventTap)
     if !units.isEmpty {

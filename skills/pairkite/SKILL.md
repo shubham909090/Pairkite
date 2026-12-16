@@ -21,7 +21,7 @@ If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands fo
 | `remote_click` | `click <ref>` | Interact |
 | `remote_set_value` | `set-value <ref> <text>` | Interact |
 | `remote_launch` | `launch "Gaurav POS Hub"` | Interact |
-| `remote_visual` | `photo`, `clip 5`, `point <frame> <x> <y> [text]` | Owner shares one window. Point also needs Use your apps and explicit visual clicks. |
+| `remote_visual` | `photo`, `clip 5`, `point <frame> <x> <y> [text]` | Owner enables Share screens for all displays. Point also needs Use your apps and a focused window. |
 | `remote_shell` | `shell open`, `shell line <id> <text>`, `shell read <id>`, `shell interrupt <id>`, `shell close <id>` | Run commands for this session |
 | `remote_surface` | `surface start-menu` | Interact |
 | `remote_press` | `press <windowId> ctrl+f` | Interact |
@@ -41,7 +41,7 @@ If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands fo
 ## If disconnected
 
 - During `owner-control` the host has taken over. Stop all work. On return check grants and take new snapshots. The terminal and capture were closed. Never replay a click, keystroke or command from a prior turn.
-- Prefer control refs. A photo is available only when the owner shares a window. MCP returns the image inline. CLI photos and all clips save to Downloads. Point uses pixels in a single-use photo for 30 seconds. Require explicit consent for visible clicks and typing. Never type credentials. Inspect the result before continuing.
+- Prefer control refs. Ask the owner to turn on Share screens for photos or silent clips. It shares all displays, including notifications. On 0.5.0 the owner selects one window instead. MCP returns the image inline. CLI photos and all clips save to Downloads. Point uses pixels in a single-use photo for 30 seconds. Use point only when clickable is true and the intended window is in front. If focus changes, take a new photo. Never type credentials. Inspect the result before continuing.
 - Use `remote_shell` only with `terminalSession`. Keep the returned id for subsequent lines. Read output until complete, then close. A closed shell, interrupted link or five idle minutes loses state. Each `remote_terminal` call remains independent.
 - During `reconnecting`, stop sending actions. Check the session again after the connection returns. Recheck permissions and take fresh snapshots before working. A command, payment or click interrupted in transit may have completed. Never replay it automatically. If the session is `lost`, a new connection requires the owner to approve again.
 

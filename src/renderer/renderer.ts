@@ -247,6 +247,7 @@ function resetActivity(listId: string, emptyText: string): void {
 }
 
 /** terminalSession is added only when commands are on and "For this session" is chosen. */
+let beginSharing: () => Promise<void>;
 function readGrants(prefix: string): Grants {
   const grants = parseGrants({
     view: $<HTMLInputElement>(`${prefix}-view`).checked,
@@ -288,7 +289,10 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
   const terminalBox = $<HTMLInputElement>(`${prefix}-terminal`);
   const sessionBox = $<HTMLInputElement>(`${prefix}-session`);
   viewBox.addEventListener('change', () => {
-    if (!viewBox.checked) interactBox.checked = false;
+    if (!viewBox.checked) {
+      interactBox.checked = false;
+      $<HTMLInputElement>(`${prefix}-share`).checked = false;
+    }
     onChange?.();
   });
   interactBox.addEventListener('change', () => {
@@ -476,6 +480,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         $('g-remember-row').hidden = !canRemember;
         $<HTMLInputElement>('g-remember').checked = true;
         // Least privilege by default: only "see". Using apps and running commands are opt-in.
+        $<HTMLInputElement>('g-share').checked=false;
         writeGrants('g', saved ? saved.grants : { view: true, interact: false, terminal: false });
         const allow = $<HTMLButtonElement>('approve-allow');
         const deny = $<HTMLButtonElement>('approve-deny');
@@ -556,6 +561,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           resetActivity('host-activity', 'Nothing yet.');
           renderConnection('host', 'live', false);
           show('host-active');
+          if ($<HTMLInputElement>('g-share').checked && granted.grants.view) void beginSharing();
         };
         deny.onclick = () => {
           if (deny.disabled) return;
@@ -863,7 +869,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
 function showOwner(local:boolean){
   $('owner-note').hidden=!local;
   $('active-control').textContent=local?'Give back':'Take control';
-  $('pick-window').toggleAttribute('disabled',local);
+  $('a-share').toggleAttribute('disabled',local);
   $('active-control').closest('section')!.classList.toggle('holding',local);
 }
 
@@ -931,9 +937,28 @@ function labelWithTag(name: string, tag: string | undefined): string {
   return tag ? `${name} · ${tag}` : name;
 }
 
+/** Local date and time a saved device was last used: "Today, 3:42 PM", "Mon 12 Dec, 9:05 AM". */
+function lastUsedText(lastUsed: number, now = Date.now()): { short: string; full: string } | undefined {
+  if (!Number.isFinite(lastUsed) || lastUsed <= 0) return undefined;
+  const when = new Date(lastUsed);
+  const time = when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const t0 = today.getTime();
+  const day =
+    lastUsed >= t0 && lastUsed < t0 + 86_400_000
+      ? 'Today'
+      : lastUsed >= t0 - 86_400_000 && lastUsed < t0
+        ? 'Yesterday'
+        : when.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', ...(when.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
+  return { short: `${day}, ${time}`, full: when.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) };
+}
+
 function renderSaved(devices: SavedDevice[], warning: string): void {
   const list = $('saved-list');
-  const rows = savedRows(devices);
+  // A bad timestamp sorts last instead of scrambling the most-recent-first order.
+  const lastUsed = new Map(devices.map((d) => [d.id, Number.isFinite(d.lastUsed) ? d.lastUsed : 0]));
+  const rows = savedRows(devices.map((d) => ({ ...d, lastUsed: lastUsed.get(d.id) ?? 0 })));
   savedTags.clear();
   for (const row of rows) if (row.tag) savedTags.set(row.id, row.tag);
   list.replaceChildren();
@@ -963,7 +988,16 @@ function renderSaved(devices: SavedDevice[], warning: string): void {
       nameLine.append(tag);
     }
     const meta = document.createElement('small');
-    meta.textContent = row.meta;
+    const used = lastUsedText(lastUsed.get(row.id) ?? 0);
+    if (used) {
+      const stamp = document.createElement('time');
+      stamp.dateTime = new Date(lastUsed.get(row.id) ?? 0).toISOString();
+      stamp.textContent = used.short;
+      meta.append(`${row.role === 'host' ? 'Helped you' : 'You helped'} · `, stamp);
+      meta.title = `Last used ${used.full}`;
+    } else {
+      meta.textContent = row.meta;
+    }
     text.append(nameLine, meta);
     const go = document.createElement('button');
     go.className = 'primary saved-go';
@@ -1251,7 +1285,7 @@ async function init(): Promise<void> {
 
   $('app-version').textContent = `Version ${config.version}`;
   initUpdates();
-  initVisual(api);
+  beginSharing = initVisual(api);
   // Helping another computer never requires this Mac's Accessibility grant.
   $('ax-toggle').hidden = config.platform !== 'darwin';
   $('ax-toggle').onclick = () => {
@@ -1337,6 +1371,9 @@ async function init(): Promise<void> {
   });
   $('active-end').onclick = () => endHosting();
   api.host.onForceEnd(() => endHosting());
+  $('g-share').onchange=()=>{
+    if ($<HTMLInputElement>('g-share').checked) $<HTMLInputElement>('g-view').checked=true;
+  };
   linkGrantBoxes('g');
   linkGrantBoxes('a', async () => {
     const grants = (await api.host.setGrants(readGrants('a'))) as Grants;

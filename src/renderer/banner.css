@@ -1,7 +1,8 @@
-/* Session bar: a quiet floating strip that still cannot be missed. The pulsing red dot,
-   "Live" and the red End button say what is happening; cobalt is kept for what the helper
-   may do. The bar fills its window edge to edge, so no invisible margin ever catches clicks.
-   Collapsed, the window itself shrinks to a pill: grip, Live, expand, End. */
+/* Session bar: a quiet floating strip that still cannot be missed. Fits a fixed 600x44 window
+   (pill: 322x36) with no clipping: every control is a fixed width and only the helper's name
+   shrinks. Left reads "who is in control", right holds the actions.
+   Red = live and End. Cobalt = you are in control. Grant chips are a single quiet icon group;
+   with one grant the label shows, with more the icons carry it (hover or screen reader for words). */
 :root {
   color-scheme: light dark;
   --surface: rgb(255 255 255 / 0.97);
@@ -13,9 +14,12 @@
   --cobalt-soft: #eaf0fe;
   --red: #d22c1f;
   --red-hover: #b52418;
+  --red-soft: rgb(210 44 31 / 0.09);
   --live-ink: #c42a1d;
   --btn: rgb(17 24 39 / 0.06);
   --btn-hover: rgb(17 24 39 / 0.11);
+  --ring-edge: rgb(210 44 31 / 0.18);
+  --on-cobalt: #fff;
   font: 13px/1.3 -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -30,8 +34,11 @@
     --cobalt-soft: rgb(111 147 255 / 0.16);
     /* The red fill stays for End and the dot; small red text needs a lighter red on dark. */
     --live-ink: #ff7a6e;
+    --red-soft: rgb(255 122 110 / 0.14);
     --btn: rgb(255 255 255 / 0.08);
     --btn-hover: rgb(255 255 255 / 0.14);
+    --ring-edge: rgb(255 122 110 / 0.22);
+    --on-cobalt: #0d1530;
   }
 }
 
@@ -39,96 +46,115 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 * { box-sizing: border-box; }
 
 .bar {
-  height: 100%; padding: 0 6px 0 4px;
+  height: 100%; padding: 0 6px 0 5px;
   display: flex; align-items: center; gap: 8px;
   border-radius: 12px; background: var(--surface); color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--edge), inset 0 0 0 1px rgb(210 44 31 / 0.16);
+  box-shadow: inset 0 0 0 1px var(--edge), inset 0 0 0 1px var(--ring-edge);
   -webkit-app-region: drag;
   cursor: default;
+  white-space: nowrap;
 }
 
 /* Grip: six dots that say "hold here". Part of the drag region, never a button. */
 .grip {
-  flex: none; width: 12px; height: 20px; margin-left: 2px; border-radius: 4px;
+  flex: none; width: 12px; height: 20px; border-radius: 4px;
   background-image: radial-gradient(circle, var(--grip) 1.1px, transparent 1.5px);
   background-size: 6px 6px; background-position: center; background-repeat: space;
   cursor: grab;
 }
 
-/* "Live" with the dot and its slow halo. */
-button.live { background:transparent; border:0; padding:0; cursor:pointer; }
-button.live:disabled { opacity:1; cursor:default; }
-button.live:enabled { text-decoration:underline; }
-.live {
-  flex: none; display: inline-flex; align-items: center; gap: 6px;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--live-ink);
+/* Status: dot + one word (Live, Paused, You, REC, Share, Shell). A soft pill, so it reads as
+   a state, not a heading. While a capture runs it is also the Stop capture button. */
+button.live {
+  flex: none; height: 24px; padding: 0 8px 0 7px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--red-soft); color: var(--live-ink);
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
 }
-.dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; }
+button.live:disabled { opacity: 1; cursor: default; }
+.live .stop { display: none; flex: none; }
+button.live:enabled { cursor: pointer; padding-right: 7px; }
+button.live:enabled .stop { display: block; }
+button.live:enabled:hover { background: var(--red); color: #fff; }
+button.live:enabled:hover .dot { background: #fff; }
+.dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex: none; }
 .dot::after {
   content: ""; position: absolute; inset: -4px; border-radius: 50%;
   border: 1.5px solid var(--red); opacity: 0; animation: halo 2.4s ease-out infinite;
 }
 @keyframes halo { 0% { transform: scale(0.5); opacity: 0.6; } 70%, 100% { transform: scale(1.25); opacity: 0; } }
 
-/* Name, then what they may do. The name shrinks first; it never wraps. */
+/* Name, verb, grants. Only the name shrinks; it never wraps. */
 .text {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px;
-  padding-left: 9px; border-left: 1px solid var(--edge);
-  white-space: nowrap; overflow: hidden; color: var(--muted);
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px;
+  overflow: hidden; color: var(--muted);
 }
 .text strong {
   color: var(--ink); font-weight: 650;
-  overflow: hidden; text-overflow: ellipsis; min-width: 3ch; flex: 0 1 auto;
+  overflow: hidden; text-overflow: ellipsis; min-width: 2ch; flex: 0 1 auto;
 }
-.grants { display: inline-flex; gap: 4px; flex: none; margin-left: 1px; }
+.verb { flex: none; }
+.grants {
+  flex: none; display: inline-flex; align-items: center; gap: 1px; height: 22px; padding: 0 3px;
+  margin-left: 1px; border-radius: 7px; background: var(--cobalt-soft); color: var(--cobalt);
+}
 .chip {
-  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px 0 6px;
-  font-size: 11.5px; font-weight: 550; border-radius: 6px;
-  background: var(--cobalt-soft); color: var(--cobalt);
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 18px; height: 18px; padding: 0 2px;
+  font-size: 11.5px; font-weight: 600;
 }
 .chip svg { flex: none; }
-.chip.none { background: var(--btn); color: var(--muted); padding: 0 7px; }
+/* One grant: icon and word. Several: icons only, so the bar never runs out of room. */
+.grants:has(.chip + .chip) .chip-label { display: none; }
+.grants:not(:has(.chip + .chip)) .chip { padding: 0 4px 0 3px; }
+.grants:has(.chip.none) { background: var(--btn); color: var(--muted); }
+
+.actions { flex: none; display: flex; align-items: center; gap: 4px; }
 
 button {
-  -webkit-app-region: no-drag; font: inherit; font-weight: 550;
-  border: 0; border-radius: 8px; height: 30px; padding: 0 12px; cursor: pointer; flex: none;
-  transition: background-color 120ms ease;
+  -webkit-app-region: no-drag; font: inherit; font-weight: 550; color: inherit;
+  border: 0; border-radius: 8px; height: 30px; padding: 0 11px; cursor: pointer; flex: none;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.open { background: var(--btn); color: var(--ink); }
-.open:hover, .icon:hover { background: var(--btn-hover); }
-.icon { width: 30px; padding: 0; display: inline-grid; place-items: center; background: var(--btn); color: var(--ink); }
-.end { display: inline-flex; align-items: center; gap: 6px; background: var(--red); color: #fff; font-weight: 650; }
+.icon { width: 30px; padding: 0; display: inline-grid; place-items: center; background: transparent; color: var(--muted); }
+.icon:hover { background: var(--btn-hover); color: var(--ink); }
+.end { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; padding: 0 12px 0 11px; background: var(--red); color: #fff; font-weight: 650; }
 .end:hover { background: var(--red-hover); }
 button:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(35 87 235 / 0.4); }
-.end:focus-visible { box-shadow: 0 0 0 3px rgb(210 44 31 / 0.35); }
+.end:focus-visible, .live:focus-visible { box-shadow: 0 0 0 3px rgb(210 44 31 / 0.35); }
 
-/* Expanded: no expand button. Collapsed: the pill. */
+/* Take control / Give back: the one action besides End that always shows. */
+.handoff { color: var(--cobalt); background: var(--cobalt-soft); font-weight: 650; }
+.handoff:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.handoff:disabled { opacity: 0.55; cursor: default; box-shadow: none; }
+
+/* Expanded: no expand button. Collapsed: the pill keeps grip, status, hand-off, expand, End. */
 #expand { display: none; }
-body.collapsed .bar { border-radius: 999px; gap: 6px; padding: 0 4px 0 3px; }
+body.collapsed .bar { border-radius: 999px; gap: 6px; padding: 0 4px 0 5px; }
 body.collapsed .text, body.collapsed #open, body.collapsed #collapse { display: none; }
 body.collapsed #expand { display: inline-grid; }
 body.collapsed .live { margin-right: auto; }
-body.collapsed button { height: 28px; }
-body.collapsed .icon { width: 28px; border-radius: 999px; }
-body.collapsed .end { border-radius: 999px; padding: 0 11px; }
+body.collapsed .actions { gap: 3px; }
+body.collapsed button:not(.live) { height: 28px; border-radius: 999px; }
+body.collapsed .icon { width: 28px; }
+body.collapsed .handoff { padding: 0 10px; }
+body.collapsed .end { padding: 0 11px 0 10px; }
 
 /* Reconnecting: the dot stops pulsing and turns muted; End stays red and works. */
-body.reconnecting .live { color: var(--muted); }
+body.reconnecting .live { color: var(--muted); background: var(--btn); }
 body.reconnecting .dot { background: var(--muted); }
 body.reconnecting .dot::after { animation: none; }
 body.reconnecting .grants { display: none; }
+
+/* You are in control: the whole bar turns cobalt, so it reads at a glance, even as a pill. */
+.owner .bar { box-shadow: inset 0 0 0 1.5px var(--cobalt); }
+.owner .live { color: var(--cobalt); background: var(--cobalt-soft); }
+.owner .dot { background: currentColor; }
+.owner .dot::after { animation: none; }
+.owner .handoff { color: var(--on-cobalt); background: var(--cobalt); }
+.bar .grants[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .dot::after { animation: none; }
   button { transition: none; }
 }
-
-.handoff { color:var(--cobalt); background:var(--cobalt-soft); font-weight:650; }
-.handoff:hover { box-shadow:inset 0 0 0 1px currentColor; }
-.handoff:disabled { opacity:0.6; }
-.owner .live { color:var(--cobalt); }
-.owner .dot { background:currentColor; }
-.owner .dot::after { animation:none; }
-.owner .bar { border-color:var(--cobalt); }
-.collapsed .handoff { border-radius:999px; }
-.bar .grants[hidden] { display:none; }

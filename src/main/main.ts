@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Interactive } from './interactive';
+import { ControlOverlay } from './controlOverlay';
 import { Visual } from './visual';
 import { receiveCapture } from './receive';
 import { launchInstalled } from './launch';
@@ -174,6 +175,7 @@ function runDesktopApp(): void {
 
   let mainWindow: BrowserWindow | undefined;
   let banner: BrowserWindow | undefined;
+  const controlOverlay = new ControlOverlay();
   // Bar or pill. Every new session starts as the full bar; only the last spot carries over.
   let bannerMode: BannerMode = 'expanded';
   let bannerLast: Rect | undefined;
@@ -197,6 +199,7 @@ function runDesktopApp(): void {
   const visual:Visual = new Visual({
     allowed:()=>hostSession.isActive && !hostSession.ownerControl && !hostSession.isPaused && hostSession.currentGrants.view,
     contents:()=>mainWindow?.webContents,
+    canPoint:()=>hostSession.currentGrants.interact,
     changed:()=>updateBanner(),
     windows:async()=>{
       const result=await hostSession.handle({op:'windows'});
@@ -558,8 +561,7 @@ function runDesktopApp(): void {
     return hostSession.currentGrants;
   });
   handle('host:end', () => endHostSession(false));
-  handle('visual:list',()=>visual.list());
-  handle('visual:arm',(token:string,click:boolean)=>visual.arm(token,click&&hostSession.currentGrants.interact));
+  handle('visual:arm',()=>visual.arm());
   handle('visual:started',()=>visual.started());
   handle('visual:stop',()=>visual.stop(),true);
   handle('visual:deliver',(id:string,data:unknown)=>visual.deliver(id,data));
@@ -791,7 +793,14 @@ function runDesktopApp(): void {
     });
   }
 
+  function syncOverlay(refresh = false): void {
+    const grants = hostSession.currentGrants;
+    controlOverlay.setActive(Boolean(banner && hostSession.isActive && !hostSession.isPaused &&
+      !hostSession.ownerControl && (grants.interact || grants.terminalSession)), refresh);
+  }
+
   function updateBanner(): void {
+    syncOverlay();
     if (banner && !banner.isDestroyed()) {
       banner.webContents.send('banner:state', {
         helperName: hostSession.helperName,
@@ -832,7 +841,10 @@ function runDesktopApp(): void {
     if (bannerDisplaysWatched) return;
     bannerDisplaysWatched = true;
     const resettle = () => {
-      if (banner) settleBanner(banner);
+      if (banner) {
+        settleBanner(banner);
+        syncOverlay(true);
+      }
     };
     screen.on('display-metrics-changed', resettle);
     screen.on('display-removed', resettle);
@@ -840,6 +852,7 @@ function runDesktopApp(): void {
   }
 
   function closeBanner(): void {
+    controlOverlay.setActive(false);
     const b = banner;
     banner = undefined;
     if (b && !b.isDestroyed()) b.destroy();

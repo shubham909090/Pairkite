@@ -160,7 +160,7 @@ export const TOOLS: ToolSpec[] = [
     toRequest:a=>pick('shell',a,['action','id','line','waitMs']),
   },
   {
-    name:'remote_visual',description:'Only after the owner shares one window under Window capture. photo returns an image. clip saves 1–15 seconds of silent video on the helper. point clicks one (x,y) pixel in the last photo only if the host allowed visual clicks. Optional text types up to 256 visible characters after the click. Check a new photo before acting again. Prefer control refs. Never interact with credentials or approvals.',
+    name:'remote_visual',description:'Only after the owner enables Share screens. photo shows all displays. Check clickable and the focused windowId. clip saves 1–15 seconds of silent video on the helper. point clicks one (x,y) pixel in the last photo only with Use your apps in the same foreground window. Optional text types up to 256 visible characters after the click. Check a new photo before acting again. Prefer control refs. Never interact with credentials or approvals.',
     inputSchema:{type:'object',properties:{action:{type:'string',enum:['photo','clip','point']},text:s('Optional single line for point'),frame:s('Fresh photo token'),seconds:{type:'integer',minimum:1,maximum:15},x:{type:'integer',minimum:0},y:{type:'integer',minimum:0}},required:['action'],additionalProperties:false},
     toRequest:a=>pick('visual',a,['action','frame','seconds','x','y','text']),
   },

@@ -106,6 +106,7 @@ app.whenReady().then(async () => {
       return;
     }
     if(req.type==='focusDecoy'){
+      decoy.center();
       decoy.show();
       decoy.focus();
       send({type:'focused'});

@@ -30,5 +30,5 @@ export async function receiveCapture(request:EngineRequest,result:unknown,downlo
     path=join(directory,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
     writeFileSync(path,bytes,{flag:'wx',mode:0o600});
   }
-  return {ok:true,path,bytes:bytes.length,...(photo?{frame:first.frame,width:first.width,height:first.height,clickable:first.clickable===true,jpeg:bytes.toString('base64')}:{})};
+  return {ok:true,path,bytes:bytes.length,...(photo?{frame:first.frame,width:first.width,height:first.height,clickable:first.clickable===true,...(typeof first.windowId==='string' && /^w-\d+$/.test(first.windowId)?{windowId:first.windowId}:{}),jpeg:bytes.toString('base64')}:{})};
 }

@@ -1,20 +1,18 @@
-import {desktopCapturer, type DesktopCapturerSource, type Session, type WebContents} from 'electron';
+import { desktopCapturer, screen, type DesktopCapturerSource, type Session, type WebContents } from 'electron';
 import {randomBytes} from 'node:crypto';
 import {execFile, type ChildProcess} from 'node:child_process';
 import {join} from 'node:path';
 import type {VisualRequest} from '../shared/extra';
+import {screenLayout, desktopPoint, type ScreenLayout} from '../shared/screens';
 
-type WindowEntry={windowId:string;pid:number;app:string;title:string};
-type Source={win:WindowEntry;source:DesktopCapturerSource};
-type Frame={id:string;at:number;width:number;height:number};
+type WindowEntry={windowId:string;pid:number;app:string;title:string;focused?:boolean};
+type Frame={id:string;at:number;width:number;height:number;target?:WindowEntry};
 const key=()=>randomBytes(16).toString('hex');
 const PART=192*1024;
 export class Visual {
-  private choices=new Map<string,Source>();
-  private active?:Source;
-  private armed?:Source;
+  private remaining:DesktopCapturerSource[]=[];
+  private active?:ScreenLayout;
   private frame?:Frame;
-  private point=false;
   private busy=false;
   private job?:ChildProcess;
   private generation=0;
@@ -25,65 +23,67 @@ export class Visual {
   constructor(private deps:{
     contents:()=>WebContents|undefined;
     allowed:()=>boolean;
+    canPoint:()=>boolean;
     windows:()=>Promise<WindowEntry[]>;
     changed:()=>void;
   }){}
   get status(){return this.ready ? (this.busy?'Capturing':'Sharing') : '';}
   mayCapture(wc: WebContents|null,permission:string){
     return permission==='display-capture' && !!wc && wc===this.deps.contents() &&
-      !!(this.armed||this.active) && !this.ready && this.deps.allowed();
+      !!this.active && !this.ready && this.deps.allowed();
   }
   install(s:Session){
     s.setDisplayMediaRequestHandler((req,callback)=>{
-      const current=this.armed;
-      this.armed=undefined;
-      if(!current || req.frame!==this.deps.contents()?.mainFrame || !req.userGesture || req.audioRequested ||
+      if(!this.active || req.frame!==this.deps.contents()?.mainFrame || !req.userGesture || req.audioRequested ||
         !req.videoRequested || !this.deps.allowed())return callback(null);
-      this.active=current;
-      callback({video:current.source});
+      const source=this.remaining.shift();
+      callback(source ? {video:source} : null);
+    });
+    // Never silently include a newly plugged-in screen, or reuse old coordinates.
+    const stop=()=>this.stop();
+    screen.on('display-added',stop);
+    screen.on('display-removed',stop);
+    screen.on('display-metrics-changed',(_event,_display,metrics)=>{
+      if(metrics.some(m=>m!=='workArea'))stop();
     });
   }
-  async list(){
-    if(!this.deps.allowed())throw Error('Enable See your windows first.');
-    this.stop();
-    const token=this.generation;
-    const [wins,sources]=await Promise.all([this.deps.windows(),desktopCapturer.getSources({types:['window'],thumbnailSize:{width:0,height:0}})]);
-    if(this.generation!==token||!this.deps.allowed())return [];
-    const choices:{token:string;label:string}[]=[];
-    for(const source of sources){
-      const id=/^window:(\d+):/.exec(source.id)?.[1];
-      const win=id && wins.find(w=>w.windowId==='w-'+id);
-      if(!win || !win.app || !Number.isSafeInteger(win.pid)||win.pid<=0 || win.pid===process.pid)continue;
-      const token=key();
-      this.choices.set(token,{source,win});
-      choices.push({token,label:(win.app+' · '+win.title).slice(0,120)});
-    }
-    return choices;
-  }
-  arm(token:string, allowPoint:boolean){
-    const selected=this.choices.get(token);
-    if(!selected||this.active||!this.deps.allowed())throw Error('Select the window again.');
-    this.armed=selected;
-    this.point=allowPoint===true;
+  async arm(){
+    if(!this.deps.allowed()||this.active)throw Error('Enable See your windows first.');
+    const token=++this.generation;
+    const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0}});
+    if(token!==this.generation||!this.deps.allowed())throw Error('Sharing cancelled.');
+    const displays=screen.getAllDisplays();
+    const layout=screenLayout(displays.map(d=>d.bounds));
+    this.remaining=displays.map(display=>{
+      const source=sources.find(s=>s.display_id===String(display.id)) ??
+        (sources.length===1 && displays.length===1 ? sources[0]:undefined);
+      if(!source)throw Error('One of the screens is unavailable.');
+      return source;
+    });
+    this.active=layout;
+    this.deps.contents()?.setBackgroundThrottling(false);
+    return layout;
   }
   started(){
-    if(!this.active||!this.deps.allowed())throw Error('Capture cancelled.');
+    if(!this.active||this.remaining.length||!this.deps.allowed())throw Error('Capture cancelled.');
     this.ready=true;
-    this.choices.clear();
     this.deps.changed();
   }
   stop(){
     this.generation++;
     clearTimeout(this.expiry);
-    const wasActive=this.active||this.armed||this.choices.size;
+    const wasActive=this.active;
     this.job?.kill();
     this.job=undefined;
     this.pending?.done(null);
     this.pending=undefined;
-    this.active=this.frame=this.armed=this.recording=undefined;
-    this.busy=this.ready=this.point=false;
-    this.choices.clear();
-    if(wasActive) this.deps.contents()?.send('visual:ended');
+    this.active=this.frame=this.recording=undefined;
+    this.busy=this.ready=false;
+    this.remaining=[];
+    if(wasActive) {
+      const wc=this.deps.contents();
+      if(wc&&!wc.isDestroyed()) { wc.setBackgroundThrottling(true); wc.send('visual:ended'); }
+    }
     this.deps.changed();
   }
   deliver(id:string,data:unknown){
@@ -93,7 +93,7 @@ export class Visual {
     const selected=this.active;
     const token=this.generation;
     const valid=()=>this.deps.allowed()&&this.ready&&this.active===selected&&this.generation===token;
-    if(!selected||!valid())throw Error('Ask the owner to choose Window capture and share one window.');
+    if(!selected||!valid())throw Error('Ask the owner to turn on Share screens.');
     if(this.busy)throw Error('A capture is in progress.');
     if(r.action==='part'){
       const rec=this.recording;
@@ -109,15 +109,15 @@ export class Visual {
     this.frame=undefined;
     this.recording=undefined;
     try{
-      const {win}=selected;
-      const wins=await this.deps.windows();
-      if(!valid()||!wins.some(w=>w.windowId===win.windowId&&w.pid===win.pid&&w.app===win.app)) {
-        if(valid())this.stop();
-        throw Error('The shared window is no longer available.');
-      }
+      // A photo is bound to the foreground window, never a Pairkite window.
+      // Recording has no input authority and doesn't need a window enumeration.
+      const win=r.action==='clip'?undefined:(await this.deps.windows()).find(w=>w.focused);
+      if(!valid())throw Error('Sharing stopped.');
       if(r.action==='point'){
-        if(!this.point||!prior||prior.id!==r.frame||Date.now()-prior.at>30000||r.x!>=prior.width||r.y!>=prior.height)
-          throw Error('Enable visual clicks locally and use a fresh photo of the shared window.');
+        if(!this.deps.canPoint()||!prior||prior.id!==r.frame||Date.now()-prior.at>30000||r.x!>=prior.width||r.y!>=prior.height)
+          throw Error('Enable Use your apps and take a fresh photo first.');
+        if(!win || win.windowId!==prior.target?.windowId || win.pid!==prior.target.pid || win.app!==prior.target.app)
+          throw Error('The foreground window changed. Bring the intended app to the front and take a fresh photo.');
       }
       const id=key();
       const data=await new Promise<any>(resolve=>{
@@ -126,17 +126,20 @@ export class Visual {
         this.pending={key:id,done};
         this.deps.contents()?.send('visual:take',{id,action:r.action,seconds:r.seconds,x:r.x,y:r.y});
       });
-      if(!valid()||!data)throw Error('Window capture stopped or timed out.');
+      if(!valid()||!data)throw Error('Screen sharing stopped or timed out.');
       if(r.action==='point' && prior) {
         if(data.match!==true)throw Error('The target changed. Take a new photo.');
         const path=join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),process.platform==='win32'?'PairkitePoint.exe':'PairkitePoint');
-        const args=[win.windowId.slice(2),win.pid,prior.width,prior.height,r.x,r.y].map(String);
+        if(!win)throw Error('No foreground window.');
+        const position=desktopPoint(selected,r.x!,r.y!);
+        const p=process.platform==='win32'?screen.dipToScreenPoint(position):position;
+        const args=[win.windowId.slice(2),win.pid,p.x,p.y].map(String);
         await new Promise<void>((resolve,reject)=>{
           this.job=execFile(path,r.text?[...args,'1']:args,{timeout:4000,windowsHide:true},err=>{
             if(!err)return resolve();
             const reason=typeof err.code==='number'?({
               3:'Cannot read the window bounds.',4:'The photo no longer matches the window size.',
-              5:'Bring the selected window in front and uncover the target.',
+              5:'Bring the target to the front and take a new photo.',
               6:'The pointer moved. Check the target.',8:'Focus or pointer changed after the click. Text was not sent.',
               9:'Only part of the text may have arrived.'
             } as Record<number,string>)[err.code]:undefined;
@@ -144,15 +147,17 @@ export class Visual {
           });
           this.job.stdin?.on('error',()=>{}).end(r.text??'');
         });
-        return {ok:true,typed:!!r.text,next:'Input sent. Inspect the selected window before proceeding.'};
+        return {ok:true,typed:!!r.text,next:'Input sent. Inspect the foreground window before proceeding.'};
       }
       if(!(data.bytes instanceof Uint8Array)||data.bytes.length<8||data.bytes.length>4*1024*1024)throw Error('No image received or clip too large. Try a shorter clip.');
       const bytes=Buffer.from(data.bytes);
       if(r.action==='photo'){
         const {width,height}=data;
         if(bytes.length>600000||![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=1920))throw Error('Invalid photo size.');
-        this.frame={id,at:Date.now(),width,height};
-        return {ok:true,frame:id,width,height,clickable:this.point,data:bytes.toString('base64')};
+        if(width!==selected.width || height!==selected.height)throw Error('Display size changed. Share screens again.');
+        this.frame={id,at:Date.now(),width,height,target:win};
+        return {ok:true,frame:id,width,height,clickable:this.deps.canPoint() && !!win,
+          ...(win?{windowId:win.windowId}:{}),data:bytes.toString('base64')};
       }
       const parts=Math.ceil(bytes.length/PART);
       if(parts>1){

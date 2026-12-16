@@ -538,11 +538,7 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
    box once there are more than about three, so home stays one centered block. */
 .saved { width: var(--col); max-width: 100%; margin: -8px 0 18px; text-align: left; }
 #run-now { width:var(--col); max-height:56px; overflow:auto; overflow-wrap:anywhere; color:var(--text); }
-.capture { width:var(--col); margin:12px auto 0; text-align:center; font-size:13px; }
-.capture p { margin:6px 0; overflow-wrap:anywhere; color:var(--muted); }
-.capture select { max-width:100%; width:100%; font:inherit; padding:7px; color:inherit; background:var(--well); border:1px solid var(--line); border-radius:8px; }
-#pick-options > div { display:flex; justify-content:center; gap:10px; margin-top:12px; }
-#pick-stop { color:var(--danger); }
+#pick-status { color: var(--warn); max-width: var(--col); }
 .saved .eyebrow { text-align: center; }
 #saved-unlock { display: block; margin: 0 auto; padding: 6px 10px; }
 #ax-toggle { display: block; margin: 6px auto 0; font-size: 12.5px; }
@@ -569,7 +565,8 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 .saved-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .saved-name .peer-name { max-width: 100%; font-size: 13px; padding: 0 7px 1px; border-radius: 6px; }
 .saved-tag { flex: none; font: 600 10.5px/16px var(--mono); padding: 0 5px; border-radius: 5px; background: var(--well); color: var(--muted); }
-.saved-text small { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saved-text small { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.saved-text small time { color: var(--muted); }
 .saved-go { flex: none; padding: 5px 12px; font-size: 12.5px; border-radius: 8px; white-space: nowrap; }
 .saved-forget { flex: none; padding: 4px 6px; font-size: 12px; font-weight: 500; color: var(--faint); border-radius: 6px; }
 .saved-forget:hover { color: var(--danger); background: var(--danger-soft); }
