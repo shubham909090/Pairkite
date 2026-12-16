@@ -8,7 +8,7 @@
 
 [**Watch the walkthrough**](https://github.com/shubham909090/WindowHarbor/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
 
-The walkthrough combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Separate internet connections may require a [relay](docs/guide.md#networking).
+The walkthrough combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Our [Mac-to-Windows internet test](RELEASE.md#pairkite-test-builds) timed out before approval. Some networks may require a [relay](docs/guide.md#networking).
 
 ## Pair once
 
