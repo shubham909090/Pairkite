@@ -537,6 +537,8 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
    box once there are more than about three, so home stays one centered block. */
 .saved { width: var(--col); max-width: 100%; margin: -8px 0 18px; text-align: left; }
 .saved .eyebrow { text-align: center; }
+#saved-unlock { display: block; margin: 0 auto; padding: 6px 10px; }
+#ax-toggle { display: block; margin: 6px auto 0; font-size: 12.5px; }
 .saved-list {
   list-style: none;
   margin: 0;

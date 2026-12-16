@@ -467,6 +467,8 @@ async function checkAccessibilityUpdates(helper) {
     };
   });
   try {
+    assert.equal(await page.isVisible('#ax-row'), false);
+    await page.locator('#ax-toggle').click();
     const status = page.locator('#ax-title');
     for (const allowed of [false, true, false]) {
       await app.evaluate((_, on) => { globalThis.__qa.macPermission.allowed = on; }, allowed);
@@ -475,7 +477,9 @@ async function checkAccessibilityUpdates(helper) {
       assert.equal(await page.isVisible('#ax-button'), !allowed);
     }
     assert.equal(await app.evaluate(() => globalThis.__qa.macPermission.prompts), 0);
-    pass('Mac home followed simulated grant and revocation without a prompt or refocus');
+    await page.locator('#ax-toggle').click();
+    assert.equal(await page.isVisible('#ax-row'), false);
+    pass('Mac sharing permissions were opt-in and reflected grant and revocation');
   } finally {
     await app.evaluate(({ systemPreferences }) => {
       systemPreferences.isTrustedAccessibilityClient = globalThis.__qa.macPermission.original;
@@ -634,6 +638,13 @@ async function reconnect(host, helper, network) {
   Object.assign(helper, await launch('helper', network));
   assert.equal((await cli(helper, 'session')).connected, false);
   const row = inst => inst.page.locator('.saved-go').first();
+  if (process.platform === 'darwin') {
+    for (const instance of [host, helper]) {
+      await instance.page.locator('#saved-unlock').waitFor();
+      assert.equal(await row(instance).count(), 0);
+      await instance.page.locator('#saved-unlock').click();
+    }
+  }
   await row(host).waitFor();
   await row(helper).waitFor();
   await shot(helper.page, '06-saved');

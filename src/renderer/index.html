@@ -30,9 +30,10 @@
           <p id="network-error-text"></p>
         </div>
 
-        <!-- Saved devices: one tap reconnects, no invite needed. Filled from api.devices.list(). -->
+        <!-- A Mac with encrypted pairings starts collapsed until an explicit click. -->
         <section class="saved" id="saved" aria-labelledby="saved-title" hidden>
           <h2 class="eyebrow" id="saved-title">Saved</h2>
+          <button class="link" id="saved-unlock" hidden>Show saved devices</button>
           <ul class="saved-list" id="saved-list"></ul>
           <p class="saved-warning" id="saved-warning" role="alert" hidden></p>
         </section>
@@ -42,6 +43,7 @@
             <h2 class="eyebrow" id="choose-host">Get help</h2>
             <button class="primary big" id="host-start">Create invite</button>
             <p class="quiet-line" id="host-note">Nothing is shared until you approve.</p>
+            <button class="link quiet" id="ax-toggle" aria-controls="ax-row" aria-expanded="false" hidden>Permissions for sharing this Mac</button>
             <div class="ax" id="ax-row" data-tone="checking" hidden>
               <span class="ax-icon" aria-hidden="true">
                 <svg class="ax-on" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" /><path d="M4.8 8.3 7 10.4l4.3-4.6" /></svg>

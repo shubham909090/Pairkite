@@ -76,6 +76,26 @@ export class DeviceStore {
     private readonly now: () => number = Date.now,
   ) {}
 
+  // macOS may prompt even on isEncryptionAvailable(). An automatic home
+  // refresh must not touch the codec until the person opens saved devices.
+  home(deferUnlock: boolean, unlock: boolean) {
+    if (deferUnlock) {
+      if (!unlock && (this.broken || (!this.records && fs.existsSync(this.file)))) {
+        return { locked: true, devices: [], warning: this.lastError };
+      }
+      if (!unlock && !this.records) return { locked: false, devices: [], warning: '' };
+      if (unlock && this.broken) {
+        // Retry only on an explicit click. Never overwrite unreadable records.
+        if (!fs.existsSync(this.file)) return { locked: true, devices: [], warning: this.lastError };
+        this.records = undefined;
+        this.broken = false;
+        this.lastError = '';
+      }
+    }
+    const devices = this.list();
+    return { locked: deferUnlock && this.broken, devices, warning: this.lastError };
+  }
+
   get error(): string {
     this.load();
     return this.lastError;

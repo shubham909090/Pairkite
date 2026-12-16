@@ -6,6 +6,7 @@ import { launchInstalled } from './launch';
 import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { type CliCommand, parseCliArgs } from '../agent/cli';
 import { GUIDE_URI, guideMarkdown } from '../agent/guide';
 import { serveStdio } from '../agent/mcpServer';
@@ -60,8 +61,24 @@ if (refusal) {
 } else {
   if (agentMode) runAgentEntry(agentMode);
   else {
-    keepLegacyProfile(app);
+    selectProfile();
     runDesktopApp();
+  }
+}
+
+function selectProfile(): void {
+  // Dev GUI, CLI and MCP must agree on one profile without ever opening
+  // the installed app's device store. Explicit QA profiles remain isolated.
+  if (!app.isPackaged) {
+    app.setName('Pairkite Development');
+    if (!app.commandLine.hasSwitch('user-data-dir')) {
+      const profile = path.join(app.getPath('appData'), 'Pairkite Development');
+      mkdirSync(profile, { recursive: true, mode: 0o700 });
+      app.setPath('userData', profile);
+      app.setPath('sessionData', profile);
+    }
+  } else {
+    keepLegacyProfile(app);
   }
 }
 
@@ -90,7 +107,7 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
   process.on('unhandledRejection', fatal);
   // Resolve profiles after installing the error handlers. A failed profile
   // lookup must be reported on stderr, never via a blocking native dialog.
-  keepLegacyProfile(app);
+  selectProfile();
   const userData = app.getPath('userData');
   // The endpoint is read per call so an agent started before the window still works.
   // async: a missing endpoint becomes a rejected promise, never a synchronous throw.
@@ -371,7 +388,6 @@ function runDesktopApp(): void {
     network: networkConfig().config ?? {},
     networkError: networkConfig().error,
     agentCommand: agentCommand(),
-    accessibility: accessibility.status(),
   }));
   handle('app:copy', (text: unknown) => clipboard.writeText(String(text)));
   handle('app:accessibility', () => accessibility.status());
@@ -408,8 +424,7 @@ function runDesktopApp(): void {
     }
   }
   // Public fields only: the pairing secrets never cross IPC.
-  handle('devices:list', () => devices().list());
-  handle('devices:error', () => devices().error);
+  handle('devices:home', (unlock?: unknown) => devices().home(process.platform === 'darwin', unlock === true));
   handle('devices:forget', (id: unknown) => {
     if (!isDeviceId(id)) return false;
     let forgotten = false;
@@ -543,7 +558,7 @@ function runDesktopApp(): void {
       const name = device ? device.name : cleanName(hostName, 'Remote computer');
       helper = { connected: true, reconnecting: false, hostName: name, grants: parseGrants(grants) };
       resetHelperWork();
-      // Saving never fails the pairing; problems show through devices.error().
+      // Saving never fails the pairing; problems show on the home screen.
       // The saved id (if any) lets the window offer Reconnect if this connection is lost.
       let deviceId: string | undefined;
       if (device) {

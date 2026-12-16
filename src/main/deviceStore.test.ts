@@ -85,3 +85,23 @@ test('ignores malformed ids', () => {
   assert.equal(store.get('../x', 'host'), undefined);
   assert.equal(store.forget({}), false);
 });
+
+test('Mac home leaves Keychain alone until requested and preserves locked pairings', t => {
+  const file = tmpFile();
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  new DeviceStore(file, codec()).add({ role: 'helper', name: 'PC', secret: SECRET });
+  const original = fs.readFileSync(file);
+  let attempts = 0;
+  const key = codec(false);
+  const restarted = new DeviceStore(file, { ...key, available: () => { attempts++; return key.on; } });
+  assert.deepEqual(restarted.home(true, false), { locked: true, devices: [], warning: '' });
+  assert.equal(attempts, 0);
+  assert.equal(restarted.home(true, true).locked, true);
+  assert.equal(restarted.home(true, false).locked, true);
+  assert.equal(attempts, 1);
+  key.on = true;
+  assert.equal(restarted.home(true, true).devices[0]?.name, 'PC');
+  assert.equal(restarted.home(true, false).locked, false);
+  assert.equal(attempts, 2);
+  assert.deepEqual(fs.readFileSync(file), original);
+});

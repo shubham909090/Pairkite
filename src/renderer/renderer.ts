@@ -27,7 +27,6 @@ interface AppConfig {
   /** Set when network.json exists but cannot be used. Sharing and joining stay off until restart. */
   networkError?: string;
   agentCommand: { command: string; args: string[] };
-  accessibility: boolean;
 }
 
 const api = window.harbor;
@@ -78,6 +77,10 @@ function show(name: string): void {
   $<HTMLDetailsElement>('names').open = false;
   // Every view starts at its top; focus below must not scroll it away again.
   document.querySelector('main')!.scrollTop = 0;
+  if (name !== 'home') {
+    $('ax-row').hidden = true;
+    $('ax-toggle').setAttribute('aria-expanded', 'false');
+  }
   syncAccessWatch();
   if (name === 'home') {
     updateInviteHint();
@@ -872,23 +875,29 @@ const SAVED_ICON = {
 let savedLoad = 0;
 
 /** Reads saved devices and storage warnings; shows the list only when there is something saved. */
-async function refreshSaved(): Promise<void> {
+async function refreshSaved(unlock = false): Promise<void> {
   const load = ++savedLoad;
-  let devices: SavedDevice[] = [];
-  let warning = '';
+  const button = $<HTMLButtonElement>('saved-unlock');
+  button.disabled = true;
   try {
-    const listed = await api.devices.list();
-    devices = Array.isArray(listed) ? listed : [];
+    const result = await api.devices.home(unlock);
+    if (load !== savedLoad) return;
+    button.hidden = !result.locked;
+    $('saved-title').hidden = result.locked;
+    if (result.locked) {
+      renderSaved([], result.warning ? 'Saved devices are locked. Allow Keychain access to reconnect.' : '');
+      button.textContent = result.warning ? 'Unlock saved devices' : 'Show saved devices';
+      $('saved').hidden = false;
+    } else {
+      renderSaved(result.devices, result.warning);
+    }
   } catch (error) {
+    if (load !== savedLoad) return;
     console.error(error);
+    renderSaved([], 'Could not load saved devices.');
+  } finally {
+    if (load === savedLoad) button.disabled = false;
   }
-  try {
-    warning = String((await api.devices.error()) ?? '');
-  } catch {
-    warning = '';
-  }
-  if (load !== savedLoad) return;
-  renderSaved(devices, warning.trim());
 }
 
 /** Short ids of saved devices that share a name, as last shown on home. */
@@ -1190,8 +1199,17 @@ async function init(): Promise<void> {
 
   $('app-version').textContent = `Version ${config.version}`;
   initUpdates();
-  // macOS: one live Accessibility row under Create invite, read silently while home is showing.
-  $('ax-row').hidden = config.platform !== 'darwin';
+  // Helping another computer never requires this Mac's Accessibility grant.
+  $('ax-toggle').hidden = config.platform !== 'darwin';
+  $('ax-toggle').onclick = () => {
+    const row = $('ax-row');
+    row.hidden = !row.hidden;
+    $('ax-toggle').setAttribute('aria-expanded', String(!row.hidden));
+    syncAccessWatch();
+  };
+  $('saved-unlock').onclick = event => {
+    if (event.isTrusted && view === 'home') void refreshSaved(true);
+  };
   if (config.networkError) {
     $('network-error-text').textContent = `${config.networkError} Fix or delete the file, then restart. Sharing and joining are off until then.`;
     $('network-error').hidden = false;
@@ -1321,7 +1339,7 @@ let axRequested = false;
 
 /** Poll only while home is on screen on macOS; stop (and drop answers in flight) otherwise. */
 function syncAccessWatch(): void {
-  if (config?.platform === 'darwin' && view === 'home' && document.visibilityState === 'visible') accessWatch.start();
+  if (config?.platform === 'darwin' && view === 'home' && !$('ax-row').hidden && document.visibilityState === 'visible') accessWatch.start();
   else accessWatch.stop();
 }
 

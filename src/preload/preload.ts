@@ -66,10 +66,12 @@ const api = {
   },
   devices: {
     /** Remembered devices, most recent first. `role` is this computer's role. Never includes secrets. */
-    list: () => invoke('devices:list') as Promise<Array<{ id: string; role: 'host' | 'helper'; name: string; lastUsed: number }>>,
+    home: (unlock = false) => invoke('devices:home', unlock) as Promise<{
+      locked: boolean;
+      devices: Array<{ id: string; role: 'host' | 'helper'; name: string; lastUsed: number }>;
+      warning: string;
+    }>,
     forget: (id: string) => invoke('devices:forget', id) as Promise<boolean>,
-    /** Empty when remembered devices can be stored securely. */
-    error: () => invoke('devices:error') as Promise<string>,
   },
   updates: {
     status: () => invoke('updates:status') as Promise<UpdateStatus>,
