@@ -22,9 +22,9 @@ Drag the live bar anywhere on screen. Shrink it to keep only the live indicator,
 
 ## Downloads
 
-**Pairkite 0.3.1** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.3.1/Pairkite-Setup-0.3.1-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.3.1/Pairkite-0.3.1-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.3.1)
+**Pairkite 0.4.0** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.4.0/Pairkite-Setup-0.4.0-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.4.0/Pairkite-0.4.0-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.0)
 
-Install the same version on both computers. Quit any older Pairkite or WindowHarbor app first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
+Install the same version on both computers. From 0.3.1, install this upgrade once by hand. Future previews [download inside Pairkite](docs/preview-updates.md). Quit any older Pairkite or WindowHarbor app first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
 This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
@@ -50,7 +50,7 @@ For individual command review, turn off **For this session**.
 
 Open **Agent setup → Copy for agent**. Paste it into a local coding agent. The same button appears after you connect. The agent starts by checking the session and permissions. It can use the app's command line immediately if MCP is unavailable.
 
-An agent can [find windows by app or title, compare up to five views and check a control after a change](docs/guide.md#work-across-apps). The bundled [agent guide](skills/pairkite/SKILL.md) covers all seven tools and what to do if pairing stalls.
+An agent can open an installed app by name, send shortcuts, scroll, and [find windows by app or title, compare up to five views and check a control after a change](docs/guide.md#work-across-apps). The bundled [agent guide](skills/pairkite/SKILL.md) covers the desktop and terminal tools and what to do if pairing stalls.
 
 ## Before you share
 

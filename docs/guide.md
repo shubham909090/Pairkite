@@ -114,7 +114,7 @@ Use **Copy for agent** on the helper computer. You can ask “Compare the total 
 
 Use real window IDs and refs from the current session. App and title filters match parts of names without regard to case. If several windows match, the agent gets candidates to choose from. A multi-window read returns separate results in sequence. Use `role`, `query` and `interactive` to trim large views. A missing item in a partial view may still be present in the app.
 
-Several agent clients can share one approved connection. Assign each a separate window ID. The host can run up to three desktop operations at once across distinct windows. Older hosts queue all requests. Each window runs one operation at a time, and shell commands have their own single queue. Clients share permissions, so this is not isolation between users.
+Several agent clients can share one approved connection. Assign each a separate window ID. The host can run up to three desktop operations at once across distinct windows. Older hosts queue all requests. Pairkite processes one operation per window at a time. Actions that send input or change focus also wait for one another across windows. Terminal commands have their own queue. Clients share permissions, so this is not isolation between users.
 
 Each new snapshot replaces that window's previous refs. Verification reads the same window once after the action. Seeing expected text helps check the result, but the text might already have been there. If a dialog opens, list windows again. Never repeat a write on the assumption that a timeout means nothing happened.
 

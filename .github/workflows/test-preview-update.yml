@@ -1,0 +1,26 @@
+name: Verify published Windows update
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main' && github.repository == 'shubham909090/Pairkite'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- --production
+      - name: Build lower-version disposable client
+        run: npx --no-install electron-builder --win --x64 --publish never -c.extraMetadata.version=0.3.99
+      - name: Update from the public release through the installed UI
+        shell: powershell
+        run: ./qa/packaged/windows-update.ps1

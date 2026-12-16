@@ -4,6 +4,10 @@ Use [GitHub private vulnerability reporting](https://github.com/shubham909090/Pa
 
 Keep invite codes, tokens, relay credentials, real command output and screenshots of private apps out of reports. Reproduce with accounts and computers you control or have permission to test.
 
+## Update integrity
+
+From 0.4.0, preview updates require a [signed manifest and matching package hash](docs/preview-updates.md). Report a suspected signing key compromise privately. Never include key material. The project signature applies to in-app downloads. OS publisher signing and Apple notarization are still pending.
+
 ## Before testing
 
 Pairkite (formerly WindowHarbor) is an early preview. Start with a spare account and a disposable dataset. Grant only what you intend to share. Access to windows covers multiple applications. Close private windows first.

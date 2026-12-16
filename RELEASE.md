@@ -1,5 +1,13 @@
 # Pairkite verification
 
+## Pairkite 0.4.0 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.0) · [Windows and Mac checks](https://github.com/shubham909090/Pairkite/actions/runs/49892742092) · [Build source](https://github.com/shubham909090/Pairkite/commit/4fabfaa235646175e88ee42e29c45c6cac3aa60b)
+
+Both hosted jobs passed. Windows verified installation, the running application, MCP, uninstall and native controls. The Apple silicon app also passed a local multi-window rehearsal. Agent clients can read separate windows concurrently. Input actions remain ordered. [The guide](docs/guide.md#agent-interface) describes the new launch, shortcut and navigation tools.
+
+Install 0.4.0 manually on both computers. Subsequent [preview updates](docs/preview-updates.md) use a signed manifest and require a restart you initiate. Operating system publisher certificates, Mac notarization and independent external review remain outstanding.
+
 ## Pairkite 0.3.1 preview
 
 [Download 0.3.1](https://github.com/shubham909090/Pairkite/releases/tag/v0.3.1) · [Windows verification](https://github.com/shubham909090/Pairkite/actions/runs/49884079377/job/153727179950) · [Mac verification](https://github.com/shubham909090/Pairkite/actions/runs/49882345724/job/153721046161) · [Build source](https://github.com/shubham909090/Pairkite/commit/cd8bf56)
@@ -83,13 +91,13 @@ Download the installer and `SHA256SUMS` from the same release. From the folder c
 On Windows in PowerShell, run
 
 ```powershell
-Get-FileHash .\Pairkite-Setup-0.3.1-x64.exe -Algorithm SHA256
+Get-FileHash .\Pairkite-Setup-0.4.0-x64.exe -Algorithm SHA256
 ```
 
 On macOS, run
 
 ```sh
-shasum -a 256 Pairkite-0.3.1-arm64.dmg
+shasum -a 256 Pairkite-0.4.0-arm64.dmg
 ```
 
 ## Reproduce
