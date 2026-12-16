@@ -2,12 +2,20 @@
 // This process computes proofs and verifies them without sending the secret to the peer.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { formatInvite, parseInvite } from '../shared/protocol';
+import { parseInvite } from '../shared/protocol';
+import { createShortInvite, parseShortInvite } from './shortInvite';
 
 export type Role = 'host' | 'helper';
 
 export const INVITE_TTL_MS = 15 * 60 * 1000;
 export const MAX_FAILED_ATTEMPTS = 5;
+const PAIR_PEER_ID_LABEL = 'WindowHarbor/pair/peer-id';
+const PAIR_SECRET_LABEL = 'WindowHarbor/pair/secret';
+
+/** A fresh 256-bit pairing secret, created by the host after a first approval it opted to remember. */
+export function newPairSecret(): string {
+  return randomBytes(32).toString('hex');
+}
 
 export class InviteKey {
   private constructor(
@@ -16,14 +24,28 @@ export class InviteKey {
   ) {}
 
   static generate(): { key: InviteKey; invite: string } {
-    const idHex = randomBytes(16).toString('hex');
-    const secret = randomBytes(32);
-    return { key: new InviteKey(secret, `td${idHex}`), invite: formatInvite(idHex, secret.toString('hex')) };
+    const { invite, peerId, secret } = createShortInvite();
+    return { key: new InviteKey(secret, peerId), invite };
   }
 
+  /** Accepts a short WH2 invite or the older WH1 form. */
   static fromInvite(invite: string): InviteKey {
+    const short = parseShortInvite(invite);
+    if (short) return new InviteKey(short.secret, short.peerId);
     const parsed = parseInvite(invite);
     return new InviteKey(Buffer.from(parsed.secretHex, 'hex'), parsed.peerId);
+  }
+
+  /**
+   * Reconnect key for a remembered device. Both sides derive the same rendezvous id and
+   * proof key from the stored pairing secret under separate HMAC domains, so the id that
+   * is visible to the signalling server reveals nothing about the proof key.
+   */
+  static fromPairSecret(pairSecretHex: string): InviteKey {
+    if (!/^[0-9a-f]{64}$/.test(pairSecretHex)) throw new Error('Invalid pairing secret.');
+    const root = Buffer.from(pairSecretHex, 'hex');
+    const mac = (label: string) => createHmac('sha256', root).update(label).digest();
+    return new InviteKey(mac(PAIR_SECRET_LABEL), `td${mac(PAIR_PEER_ID_LABEL).subarray(0, 16).toString('hex')}`);
   }
 
   private mac(label: string, transcript: string): Buffer {

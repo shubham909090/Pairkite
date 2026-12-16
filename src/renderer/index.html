@@ -7,7 +7,7 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>WindowHarbor</title>
+    <title>Pairkite</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body data-view="home">
@@ -16,19 +16,26 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>
         Back
       </button>
-      <span class="brand">WindowHarbor</span>
+      <span class="brand">Pairkite</span>
     </header>
 
     <main>
       <!-- Home: one centered stack for both roles -->
       <section data-view="home" class="view home">
         <img class="app-icon" src="icon.png" alt="" width="96" height="96" draggable="false" />
-        <h1 class="title">WindowHarbor</h1>
+        <h1 class="title">Pairkite</h1>
 
         <div class="network-error" id="network-error" role="alert" hidden>
           <strong>Network settings need fixing</strong>
           <p id="network-error-text"></p>
         </div>
+
+        <!-- Saved devices: one tap reconnects, no invite needed. Filled from api.devices.list(). -->
+        <section class="saved" id="saved" aria-labelledby="saved-title" hidden>
+          <h2 class="eyebrow" id="saved-title">Saved</h2>
+          <ul class="saved-list" id="saved-list"></ul>
+          <p class="saved-warning" id="saved-warning" role="alert" hidden></p>
+        </section>
 
         <div class="stack">
           <div class="role host" role="group" aria-labelledby="choose-host">
@@ -93,6 +100,10 @@
               <label class="field">
                 <span>Your name when giving help</span>
                 <input id="helper-name" maxlength="60" placeholder="Helper" autocomplete="off" />
+              </label>
+              <label class="grant inline">
+                <span class="grant-text"><strong>Remember computers I help</strong><small>Reconnect later without an invite</small></span>
+                <input type="checkbox" class="switch" id="helper-remember" checked />
               </label>
             </div>
           </details>
@@ -180,9 +191,9 @@
       <!-- Host: waiting with invite -->
       <section data-view="host-invite" class="view">
         <span class="beacon" aria-hidden="true"><span></span></span>
-        <h1>Invite ready</h1>
-        <p class="lead">Send it only to someone you trust.</p>
-        <div class="invite-box">
+        <h1 id="host-invite-title">Invite ready</h1>
+        <p class="lead" id="host-invite-lead">Send it only to someone you trust.</p>
+        <div class="invite-box" id="invite-box">
           <code id="invite-code" class="invite masked" aria-label="Invite code"></code>
           <button class="reveal" id="invite-reveal" aria-pressed="false" aria-controls="invite-code">Show</button>
         </div>
@@ -195,7 +206,11 @@
       <!-- Host: approve helper -->
       <section data-view="host-approve" class="view">
         <h1 class="ask"><span class="peer-name" id="approve-name"></span> <span>wants to help</span></h1>
-        <p class="lead">Allow only if their code matches.</p>
+        <p class="remembered" id="approve-remembered" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.9.9" /><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9" /></svg>
+          Paired device<span class="remembered-tag" id="approve-tag" title="Device ID" hidden></span>
+        </p>
+        <p class="lead" id="approve-lead">Allow only if their code matches.</p>
         <div class="sas" id="approve-code"></div>
         <fieldset class="grants card">
           <legend class="sr-only">Allow</legend>
@@ -208,10 +223,18 @@
             <input type="checkbox" class="switch" id="g-interact" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Run commands</strong><small>Runs as you · approve each command</small></span>
+            <span class="grant-text"><strong>Run commands</strong><small id="g-terminal-note">Runs as you</small></span>
             <input type="checkbox" class="switch" id="g-terminal" />
           </label>
+          <label class="grant sub risk" id="g-session-row" hidden>
+            <span class="grant-text"><strong>For this session</strong><small id="g-session-note">No prompts until the session ends</small></span>
+            <input type="checkbox" class="switch" id="g-session" checked />
+          </label>
         </fieldset>
+        <label class="grant remember" id="g-remember-row">
+          <span class="grant-text"><strong>Remember this helper</strong></span>
+          <input type="checkbox" class="switch" id="g-remember" checked />
+        </label>
         <div class="actions">
           <button class="secondary" id="approve-deny">Deny</button>
           <button class="primary" id="approve-allow">Allow</button>
@@ -237,10 +260,15 @@
             <input type="checkbox" class="switch" id="a-interact" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Run commands</strong><small>Runs as you · approve each command</small></span>
+            <span class="grant-text"><strong>Run commands</strong><small id="a-terminal-note">Runs as you</small></span>
             <input type="checkbox" class="switch" id="a-terminal" />
           </label>
+          <label class="grant sub risk" id="a-session-row" hidden>
+            <span class="grant-text"><strong>For this session</strong><small id="a-session-note">No prompts until the session ends</small></span>
+            <input type="checkbox" class="switch" id="a-session" checked />
+          </label>
         </fieldset>
+        <p class="quiet-line" id="active-saved-note" hidden></p>
         <details class="log card" open>
           <summary>Activity</summary>
           <ol class="activity" id="host-activity"><li class="empty">Nothing yet.</li></ol>
@@ -284,11 +312,13 @@
 
       <!-- Ended / errors -->
       <section data-view="notice" class="view">
-        <span class="notice-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" /></svg>
+        <span class="notice-mark" id="notice-mark" data-kind="done" aria-hidden="true">
+          <svg class="mark-done" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" /></svg>
+          <svg class="mark-retry" viewBox="0 0 24 24"><path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6" /><path d="M17.2 3.8v3.9h-3.9" /></svg>
         </span>
         <h1 id="notice-title"></h1>
         <p class="lead" id="notice-text"></p>
+        <button class="primary big" id="notice-retry" hidden>Try again</button>
         <button class="primary big" id="notice-home">Done</button>
       </section>
     </main>

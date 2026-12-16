@@ -27,7 +27,7 @@ const SUPPORTED = new Set(['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x
 
 export function binaryNames(platform: string, arch: string): { binary: string; helper?: string } {
   const key = `${platform}-${arch}`;
-  if (!SUPPORTED.has(key)) throw new Error(`WindowHarbor does not support ${key} yet.`);
+  if (!SUPPORTED.has(key)) throw new Error(`Pairkite does not support ${key} yet.`);
   if (platform === 'win32') return { binary: `agent-desktop-${key}.exe` };
   if (platform === 'darwin') return { binary: `agent-desktop-${key}`, helper: `agent-desktop-macos-helper-${key}` };
   return { binary: `agent-desktop-${key}` };
@@ -38,18 +38,18 @@ function verifySidecar(file: string): void {
   if (!existsSync(sidecar)) throw new Error(`Missing checksum for ${path.basename(file)}`);
   const expected = readFileSync(sidecar, 'utf8').trim().split(/\s+/)[0].toLowerCase();
   const actual = createHash('sha256').update(readFileSync(file)).digest('hex');
-  if (expected !== actual) throw new Error(`${path.basename(file)} failed its checksum; reinstall WindowHarbor.`);
+  if (expected !== actual) throw new Error(`${path.basename(file)} failed its checksum; reinstall Pairkite.`);
 }
 
 export function locateNativeBinary(options: LocateOptions): NativeBinary {
   const names = binaryNames(options.platform, options.arch);
   const binary = path.join(options.binDir, names.binary);
-  if (!existsSync(binary)) throw new Error(`The desktop helper is missing at ${binary}; reinstall WindowHarbor.`);
+  if (!existsSync(binary)) throw new Error(`The desktop helper is missing at ${binary}; reinstall Pairkite.`);
   const env: Record<string, string> = {};
   const files = [binary];
   if (names.helper) {
     const helper = path.join(options.binDir, names.helper);
-    if (!existsSync(helper)) throw new Error(`The macOS helper is missing at ${helper}; reinstall WindowHarbor.`);
+    if (!existsSync(helper)) throw new Error(`The macOS helper is missing at ${helper}; reinstall Pairkite.`);
     env.AGENT_DESKTOP_MACOS_HELPER_PATH = helper;
     files.push(helper);
   }

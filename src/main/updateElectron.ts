@@ -64,7 +64,7 @@ async function createSigned(): Promise<SignedUpdater> {
   // Windows publisherName that electron-updater checks every downloaded installer against.
   const feed = { provider: 'github', owner: UPDATE_OWNER, repo: UPDATE_REPO, releaseType: 'release', private: false } as const;
   const updater = process.platform === 'win32' ? new NsisUpdater(feed) : new MacUpdater(feed);
-  updater.logger = { info: () => {}, debug: () => {}, warn: (m: unknown) => console.warn('WindowHarbor updater:', m), error: (m: unknown) => console.error('WindowHarbor updater:', m) };
+  updater.logger = { info: () => {}, debug: () => {}, warn: (m: unknown) => console.warn('Pairkite updater:', m), error: (m: unknown) => console.error('Pairkite updater:', m) };
   updater.autoDownload = false; // downloaded by the controller so a session can cancel it
   updater.autoInstallOnAppQuit = false; // never on an ordinary quit, lock or suspend
   updater.autoRunAppAfterInstall = true;

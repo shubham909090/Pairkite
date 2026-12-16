@@ -79,13 +79,13 @@ function verifyPinned(file, manifest = loadManifest()) {
 /** Executable names (without .sha256) a packaged app ships for one platform/arch. */
 function nativeNames(platform, arch) {
   if (!SUPPORTED_ARCHES.has(arch)) {
-    throw new Error(`WindowHarbor packaging supports x64 and arm64 only (got ${arch}).`);
+    throw new Error(`Pairkite packaging supports x64 and arm64 only (got ${arch}).`);
   }
   if (platform === 'darwin' || platform === 'mas') {
     return [`agent-desktop-darwin-${arch}`, `agent-desktop-macos-helper-darwin-${arch}`];
   }
   if (platform === 'win32') return [`agent-desktop-win32-${arch}.exe`];
-  throw new Error(`WindowHarbor packaging does not support ${platform} yet.`);
+  throw new Error(`Pairkite packaging does not support ${platform} yet.`);
 }
 
 function sha256(file) {

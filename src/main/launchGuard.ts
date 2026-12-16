@@ -1,5 +1,5 @@
 // Launch flags the installed app refuses. Remote debugging would let any local process (or,
-// with remote-allow-origins, a web page) drive WindowHarbor's windows and approve a session.
+// with remote-allow-origins, a web page) drive Pairkite's windows and approve a session.
 // Checked at module load, before ready: Chromium opens the DevTools endpoint after the main
 // script has run, so exiting here means the port or pipe is never opened.
 
@@ -43,5 +43,5 @@ export function launchRefusal(deps: LaunchGuardDeps): string | undefined {
     }
   }
   if (found.size === 0) return undefined;
-  return `WindowHarbor will not start with ${[...found].map((name) => `--${name}`).join(', ')}: remote debugging is not allowed in the installed app.`;
+  return `Pairkite will not start with ${[...found].map((name) => `--${name}`).join(', ')}: remote debugging is not allowed in the installed app.`;
 }

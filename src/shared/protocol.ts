@@ -2,7 +2,12 @@
 // Pure TypeScript: no Electron or Node imports, so the renderer can use it too.
 
 export type Grant = 'view' | 'interact' | 'terminal';
-export type Grants = Record<Grant, boolean>;
+/**
+ * The three permission switches, plus `terminalSession` when the host also allowed a
+ * long-lived terminal session. That key is present (and `true`) only together with
+ * `terminal`; it is never sent or stored as `false`.
+ */
+export type Grants = Record<Grant, boolean> & { terminalSession?: true };
 
 export const NO_GRANTS: Grants = { view: false, interact: false, terminal: false };
 
@@ -72,11 +77,14 @@ export function parseGrants(input: unknown): Grants {
   const grants = { view: g.view === true, interact: g.interact === true, terminal: g.terminal === true };
   // Interacting needs element refs, which only come from a snapshot.
   if (grants.interact) grants.view = true;
+  // A terminal session is an extension of the terminal grant, never a grant of its own.
+  if (grants.terminal && g.terminalSession === true) return { ...grants, terminalSession: true };
   return grants;
 }
 
-/** True when any permission that was on in `before` is off in `after`. */
+/** True when any permission that was on in `before` is off in `after`, including `terminalSession`. */
 export function grantsReduced(before: Grants, after: Grants): boolean {
+  if (before.terminalSession === true && after.terminalSession !== true) return true;
   return (Object.keys(NO_GRANTS) as Grant[]).some((name) => before[name] && !after[name]);
 }
 
@@ -118,8 +126,8 @@ export function describeRequest(r: EngineRequest): string {
 export const PROTOCOL_VERSION = 1;
 
 export type PeerMessage =
-  | { t: 'hello'; v: number; name: string; proof: string }
-  | { t: 'welcome'; name: string; grants: Grants; proof: string }
+  | { t: 'hello'; v: number; name: string; proof: string; remember?: boolean }
+  | { t: 'welcome'; name: string; grants: Grants; proof: string; pairSecret?: string }
   | { t: 'deny'; reason: string }
   | { t: 'grants'; grants: Grants }
   | { t: 'req'; id: number; request: EngineRequest }
@@ -165,7 +173,7 @@ export type HelloCheck = { ok: true; name: unknown; proof: unknown } | { ok: fal
 export function checkHello(message: Record<string, unknown>): HelloCheck {
   if (message.t !== 'hello') return { ok: false, reason: 'Expected a hello.' };
   if (message.v !== PROTOCOL_VERSION) {
-    return { ok: false, reason: 'The two computers run incompatible WindowHarbor versions. Update both, then try again.' };
+    return { ok: false, reason: 'The two computers run incompatible Pairkite versions. Update both, then try again.' };
   }
   return { ok: true, name: message.name, proof: message.proof };
 }
@@ -183,12 +191,42 @@ export interface ParsedInvite {
 export function parseInvite(input: string): ParsedInvite {
   const compact = input.replace(/\s+/g, '').toLowerCase();
   const match = /^wh1-([0-9a-f]{32})-([0-9a-f]{64})$/.exec(compact);
-  if (!match) throw new ProtocolError('That does not look like a WindowHarbor invite code.');
+  if (!match) throw new ProtocolError('That does not look like a Pairkite invite code.');
   return { peerId: `td${match[1]}`, secretHex: match[2] };
 }
 
 export function formatInvite(peerIdHex: string, secretHex: string): string {
   return `${INVITE_PREFIX}-${peerIdHex}-${secretHex}`;
+}
+
+/**
+ * Compact first-time invite: `WH2-` and 22 characters, the canonical unpadded base64url
+ * form of 128 random bits. The body is case-sensitive; the peer id and secret are derived
+ * from it in the main process (src/main/shortInvite.ts).
+ */
+export const SHORT_INVITE_PREFIX = 'WH2';
+export const SHORT_INVITE_BODY_LENGTH = 22;
+// 22 characters carry 132 bits; for 128 bits the last character's low 4 bits must be zero,
+// which leaves A, Q, g or w. Any other last character is a non-canonical encoding.
+const SHORT_INVITE = /^[Ww][Hh]2-([A-Za-z0-9_-]{21}[AQgw])$/;
+
+/** The 22-character body of a canonical WH2 invite, or undefined. Whitespace is ignored; case is kept. */
+export function shortInviteBody(input: string): string | undefined {
+  if (typeof input !== 'string') return undefined;
+  const match = SHORT_INVITE.exec(input.replace(/\s+/g, ''));
+  return match ? match[1] : undefined;
+}
+
+/** True for a well-formed WH1 or canonical WH2 invite. Shape only: nothing is derived or checked against a host. */
+export function isInviteCode(input: string): boolean {
+  if (typeof input !== 'string') return false;
+  if (shortInviteBody(input) !== undefined) return true;
+  try {
+    parseInvite(input);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---- Framing: large messages are split so they fit the data channel's message limit ----

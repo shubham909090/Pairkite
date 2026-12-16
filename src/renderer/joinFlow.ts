@@ -114,7 +114,7 @@ export function joinControl(state: { valid: boolean; empty: boolean; busy: boole
   if (state.busy) return { disabled: true, label: 'Joining…', hint: 'Joining…', tone: '' };
   if (state.valid) return { disabled: state.blocked, label: 'Join', hint: state.blocked ? '' : 'Ready. Press Join or Enter.', tone: state.blocked ? '' : 'ok' };
   if (state.empty) return { disabled: true, label: 'Join', hint: '', tone: '' };
-  return { disabled: true, label: 'Join', hint: 'Incomplete code. Copy all of it, from WH1-', tone: 'warn' };
+  return { disabled: true, label: 'Join', hint: 'Incomplete code. Copy the whole invite, starting with WH.', tone: 'warn' };
 }
 
 /** Shown when main refuses an invite. Never echoes the invite or main's error text. */

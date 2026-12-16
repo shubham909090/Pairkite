@@ -12,6 +12,7 @@ import {
   NO_GRANTS,
   ProtocolError,
   describeRequest,
+  grantsReduced,
   parseEngineRequest,
   parseGrants,
 } from '../shared/protocol';
@@ -33,7 +34,6 @@ export interface HostSessionDeps {
   onActivity(activity: Activity): void;
 }
 
-const GRANT_NAMES = Object.keys(NO_GRANTS) as (keyof Grants)[];
 const MAX_ERROR_TEXT = 500;
 
 /** Engines report failures as `{ ok: false, error: { code, message } }` instead of throwing. */
@@ -95,7 +95,8 @@ export class HostSession {
   setGrants(grants: unknown): Grants {
     if (!this.active) throw new Error('No active session');
     const next = parseGrants(grants);
-    const reduced = GRANT_NAMES.some((name) => this.grants[name] && !next[name]);
+    // Includes dropping terminalSession while terminal itself stays on.
+    const reduced = grantsReduced(this.grants, next);
     this.grants = next;
     // Fail closed: any withdrawn permission stops in-flight work (including
     // running commands), drops queued requests and forgets snapshot refs.

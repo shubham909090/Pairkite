@@ -1,6 +1,7 @@
 // The only bridge between the sandboxed pages and the main process.
 import { contextBridge, ipcRenderer } from 'electron';
 import { type HelperStage, parseHelperStage } from '../shared/helperStage';
+import type { Grants } from '../shared/protocol';
 import type { UpdateStatus } from '../shared/updates';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
@@ -26,10 +27,17 @@ const api = {
     register: (client: 'claude' | 'codex') => invoke('app:setup', 'register', client),
   },
   host: {
-    createInvite: () => invoke('host:invite'),
+    /** With a remembered device id: a reconnect invite (`invite` is empty; nothing to copy). */
+    createInvite: (deviceId?: string) => invoke('host:invite', deviceId),
     cancel: () => invoke('host:cancel'),
     check: (transcript: string, proof: unknown) => invoke('host:check', transcript, proof),
-    approve: (transcript: string, helperName: string, grants: unknown) => invoke('host:approve', transcript, helperName, grants),
+    approve: (transcript: string, helperName: string, grants: unknown, remember?: boolean) =>
+      invoke('host:approve', transcript, helperName, grants, remember) as Promise<{
+        proof: string;
+        grants: Grants;
+        pairSecret?: string;
+        saveFailed?: boolean;
+      }>,
     setGrants: (grants: unknown) => invoke('host:grants', grants),
     end: () => invoke('host:end'),
     request: (request: unknown) => invoke('host:request', request),
@@ -37,10 +45,11 @@ const api = {
     onForceEnd: (cb: () => void) => on('host:forceEnd', cb),
   },
   helper: {
-    join: (invite: string) => invoke('helper:join', invite),
+    /** With a remembered device id the invite is ignored and `name` is the locally remembered name. */
+    join: (invite: string, deviceId?: string) => invoke('helper:join', invite, deviceId) as Promise<{ peerId: string; name?: string }>,
     proof: (transcript: string) => invoke('helper:proof', transcript),
-    verifyHost: (transcript: string, proof: unknown, hostName: unknown, grants: unknown) =>
-      invoke('helper:verifyHost', transcript, proof, hostName, grants),
+    verifyHost: (transcript: string, proof: unknown, hostName: unknown, grants: unknown, pairSecret?: unknown, remember?: boolean) =>
+      invoke('helper:verifyHost', transcript, proof, hostName, grants, pairSecret, remember) as Promise<boolean>,
     setGrants: (grants: unknown) => invoke('helper:grants', grants),
     respond: (id: number, response: unknown) => invoke('helper:respond', id, response),
     end: () => invoke('helper:end'),
@@ -48,6 +57,13 @@ const api = {
     stage: (stage: HelperStage | null) => invoke('helper:stage', parseHelperStage(stage) ?? null),
     onRequest: (cb: (r: { id: number; request: unknown }) => void) => on('helper:request', cb),
     onActivity: (cb: (a: any) => void) => on('helper:activity', cb),
+  },
+  devices: {
+    /** Remembered devices, most recent first. `role` is this computer's role. Never includes secrets. */
+    list: () => invoke('devices:list') as Promise<Array<{ id: string; role: 'host' | 'helper'; name: string; lastUsed: number }>>,
+    forget: (id: string) => invoke('devices:forget', id) as Promise<boolean>,
+    /** Empty when remembered devices can be stored securely. */
+    error: () => invoke('devices:error') as Promise<string>,
   },
   updates: {
     status: () => invoke('updates:status') as Promise<UpdateStatus>,
@@ -60,6 +76,8 @@ const api = {
   banner: {
     end: () => invoke('banner:end'),
     focus: () => invoke('banner:focus'),
+    /** Shrinks the session bar to a small pill (true) or restores the full bar (false). */
+    collapse: (collapsed: boolean) => invoke('banner:collapse', collapsed === true),
     onState: (cb: (s: any) => void) => on('banner:state', cb),
   },
 };

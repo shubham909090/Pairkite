@@ -1,6 +1,6 @@
 # Third-party notices
 
-WindowHarbor includes the following third-party software.
+Pairkite includes the following third-party software.
 
 ## agent-desktop 1.4.1
 
@@ -8,7 +8,7 @@ WindowHarbor includes the following third-party software.
 - Copyright: the agent-desktop authors (see the source repository)
 - License: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
 
-WindowHarbor includes the native executables (`agent-desktop` and, on macOS, `agent-desktop-macos-helper`)
+Pairkite includes the native executables (`agent-desktop` and, on macOS, `agent-desktop-macos-helper`)
 from the npm package `agent-desktop@1.4.1`. They are verified against the package checksums before use.
 
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use these files except in

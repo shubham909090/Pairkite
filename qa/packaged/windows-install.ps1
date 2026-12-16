@@ -1,12 +1,12 @@
 #Requires -Version 7.2
 <#
 .SYNOPSIS
-  Real install / launch / agent-entry / uninstall smoke test for the WindowHarbor NSIS installer (Windows x64).
+  Real install / launch / agent-entry / uninstall smoke test for the Pairkite NSIS installer (Windows x64).
 
 .DESCRIPTION
   Runs only on an ephemeral GitHub-hosted Windows x64 runner, or on a deliberately disposable
   account that is named explicitly (see -DisposableAccount). It refuses before changing anything when
-  WindowHarbor is already installed, its profile exists, its shortcuts exist, or it is running.
+  Pairkite (or an earlier WindowHarbor) is already installed, its profile exists, its shortcuts exist, or it is running.
 
   Steps (each bounded by a timeout):
     1. Preflight: environment guard, artifact checks (name, PE header, optional sha256), clean state.
@@ -18,7 +18,7 @@
     6. Private stdio MCP: initialize, tools/list (exactly the 7 tools), remote_session (connected=false),
        remote_status (isError, "not connected"); the server exits after stdin closes.
     7. Graceful close: the app exits, the endpoint file is removed, the CLI reports "not running" again.
-    8. Silent uninstall: "Uninstall WindowHarbor.exe /currentuser /S". Install dir, profile
+    8. Silent uninstall: "Uninstall Pairkite.exe /currentuser /S". Install dir, profile
        (deleteAppDataOnUninstall), registry entries and shortcuts are gone.
   On any failure, a scoped cleanup removes only what this run created (exact paths recorded at preflight).
 
@@ -28,11 +28,11 @@
   Exit codes: 0 PASS, 1 FAIL, 2 REFUSED/UNAVAILABLE (nothing was changed).
 
 .EXAMPLE
-  pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/WindowHarbor-Setup-0.2.0-x64.exe
+  pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/Pairkite-Setup-0.3.0-x64.exe
 #>
 [CmdletBinding()]
 param(
-  # The NSIS installer (WindowHarbor-Setup-<version>-x64.exe), or the folder that holds exactly one.
+  # The NSIS installer (Pairkite-Setup-<version>-x64.exe), or the folder that holds exactly one.
   [Parameter(Mandatory)][string]$Installer,
   # Optional: refuse unless the installer has exactly this sha256.
   [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSha256,
@@ -48,7 +48,12 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-$Product = 'WindowHarbor'
+$Product = 'Pairkite'
+# Kept from before the rename on purpose: the npm package name (windowharbor) still names the
+# per-user install folder and the installer cache, and old WindowHarbor installs, profiles,
+# shortcuts and processes must count as existing state too.
+$PackageName = 'windowharbor'
+$LegacyProduct = 'WindowHarbor'
 $ExpectedTools = @('remote_click', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_terminal', 'remote_windows')
 $UninstallRoots = @(
   'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
@@ -73,7 +78,7 @@ function Refuse([string]$m) { $e = [System.InvalidOperationException]::new($m); 
 function Annotate([string]$level, [string]$m) {
   if ($env:GITHUB_ACTIONS -eq 'true') {
     $e = $m.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-    Write-Host "::$level title=WindowHarbor Windows install smoke::$e"
+    Write-Host "::$level title=Pairkite Windows install smoke::$e"
   }
 }
 
@@ -119,7 +124,7 @@ function Get-ProductUninstallEntries {
     if (-not (Test-Path -LiteralPath $root)) { continue }
     foreach ($key in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue) {
       $p = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
-      if ($p -and $p.PSObject.Properties['DisplayName'] -and "$($p.DisplayName)" -match "^$Product(\s|$)") {
+      if ($p -and $p.PSObject.Properties['DisplayName'] -and "$($p.DisplayName)" -match "^($Product|$LegacyProduct)(\s|$)") {
         [pscustomobject]@{ Root = $root; Name = $key.PSChildName; Path = $key.PSPath; Props = $p }
       }
     }
@@ -155,16 +160,24 @@ if (-not $IsWindows -or -not $env:LOCALAPPDATA -or -not $env:APPDATA) {
 }
 
 $Paths = [ordered]@{
-  InstallDir   = Join-Path $env:LOCALAPPDATA "Programs\$Product"
+  # oneClick per-user NSIS names the folder after the package name, not productName.
+  InstallDir   = Join-Path $env:LOCALAPPDATA "Programs\$PackageName"
   ProfileDir   = Join-Path $env:APPDATA $Product
+  # Pairkite keeps using an existing WindowHarbor profile (src/main/profile.ts); the uninstaller
+  # removes it too ($APPDATA\windowharbor, case-insensitive).
+  LegacyProfileDir = Join-Path $env:APPDATA $LegacyProduct
   StartMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$Product.lnk"
   DesktopLnk   = Join-Path ([Environment]::GetFolderPath('Desktop')) "$Product.lnk"
+  LegacyStartMenuLnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$LegacyProduct.lnk"
+  LegacyDesktopLnk   = Join-Path ([Environment]::GetFolderPath('Desktop')) "$LegacyProduct.lnk"
 }
 # electron-builder copies the installer here on install, and its uninstaller does not remove it.
-$UpdaterCacheDir = Join-Path $env:LOCALAPPDATA "$($Product.ToLowerInvariant())-updater"
+$UpdaterCacheDir = Join-Path $env:LOCALAPPDATA "$PackageName-updater"
 $MachinePaths = @(
   $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles $Product }),
-  $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} $Product })
+  $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} $Product }),
+  $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles $LegacyProduct }),
+  $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} $LegacyProduct })
 ) | Where-Object { $_ }
 
 $script:Changed = $false          # set right before the installer runs; cleared after a clean uninstall
@@ -192,7 +205,7 @@ function Assert-Environment {
   }
   if (-not $DisposableAccount) {
     Refuse ('Not an ephemeral GitHub-hosted runner (GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted). ' +
-      'This test really installs and uninstalls WindowHarbor for the current user and deletes its profile. ' +
+      'This test really installs and uninstalls Pairkite for the current user and deletes its profile. ' +
       'Run it on a hosted runner, or on a throwaway account with -DisposableAccount and WINDOWHARBOR_QA_DISPOSABLE_ACCOUNT set to that account name.')
   }
   if (-not $env:USERNAME -or $env:WINDOWHARBOR_QA_DISPOSABLE_ACCOUNT -cne $env:USERNAME) {
@@ -226,8 +239,8 @@ function Assert-CleanState {
   if (Test-Path -LiteralPath $UpdaterCacheDir) { $problems.Add("installer cache exists: $UpdaterCacheDir") }
   foreach ($m in $MachinePaths) { if (Test-Path -LiteralPath $m) { $problems.Add("machine-wide install exists: $m") } }
   foreach ($e in @(Get-ProductUninstallEntries)) { $problems.Add("uninstall entry exists: $($e.Root)\$($e.Name) ($($e.Props.DisplayName))") }
-  $running = @(Get-Process -Name $Product -ErrorAction SilentlyContinue)
-  if ($running.Count) { $problems.Add("$Product is running (pid $($running.Id -join ', '))") }
+  $running = @(Get-Process -Name $Product, $LegacyProduct -ErrorAction SilentlyContinue)
+  if ($running.Count) { $problems.Add("$Product or $LegacyProduct is running (pid $($running.Id -join ', '))") }
   if ($problems.Count) {
     Refuse ("An existing $Product install, profile or process would be affected. Nothing was changed. Use a fresh runner or disposable account. Found: " + ($problems -join '; '))
   }
@@ -440,7 +453,7 @@ function Uninstall-App {
   foreach ($k in $Paths.Keys) { if (Test-Path -LiteralPath $Paths[$k]) { $left.Add("$k still exists: $($Paths[$k])") } }
   if ($script:UninstallKey -and (Test-Path -LiteralPath $script:UninstallKey)) { $left.Add('HKCU uninstall entry still exists') }
   if ($script:AppKey -and (Test-Path -LiteralPath $script:AppKey)) { $left.Add("$($script:AppKey) still exists") }
-  if (@(Get-ProductUninstallEntries).Count) { $left.Add('a WindowHarbor uninstall entry still exists') }
+  if (@(Get-ProductUninstallEntries).Count) { $left.Add("a $Product uninstall entry still exists") }
   if (@(Get-Process -Name $Product -ErrorAction SilentlyContinue).Count) { $left.Add("$Product process still running") }
   if ($left.Count) { Fail ('Uninstall left state behind (nsis deleteAppDataOnUninstall should remove the profile): ' + ($left -join '; ')) }
   Pass 'uninstalled: install dir, profile, registry entries and shortcuts removed'

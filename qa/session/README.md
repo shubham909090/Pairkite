@@ -19,7 +19,7 @@ The default Mac rehearsal simulates the helper’s Accessibility reading changin
 | Invite, codes, approval, grants, revoke, stop | **Real**, driven by clicks in the app's own windows (Playwright). |
 | Helper `--cli` and `--mcp` | **Real** child processes talking to the running helper window over its private local IPC. |
 | Native engine `status` | **Real**, read-only (`agent-desktop status` on the host side). |
-| Shell command | **Real**. The host runs `printf QA-approved` on macOS or `[Console]::Write('QA-approved')` on Windows. |
+| Shell command | **Real**. The host prints fixed test markers using printf on macOS or Console.Write on Windows. |
 | Command approval | **Real**. Playwright checks the helper name, literal command text and default focus on **Don’t run**. It approves only the fixed marker. Unexpected native dialogs fail the run. |
 
 By default the rehearsal does not list or drive desktop windows. The Windows CI job enables an extra desktop test on a disposable GitHub-hosted runner. You can opt in locally on a Mac. It lists windows and selects only its own Electron fixture by PID and random title. It uses MCP to read the fixture controls, set a value and invoke a button. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
@@ -70,13 +70,14 @@ Each step prints `[session] PASS …`. By default only page errors and warnings 
 1. Both instances load their own local `network.json` (port check through `window.harbor.config()`).
 2. Before the session: `--cli session` says not connected, and `--cli status` fails. MCP `initialize` works, `tools/list` returns exactly the 7 tools, `remote_session` says not connected, and `remote_status` is an error.
 3. The host invites and the helper joins. The verification codes on both sides are equal. Before approval, the helper is still not connected.
-4. The host approves with **view only**. `--cli session` reports `helping: "QA Host"` and `{view: true, interact: false, terminal: false}`.
+4. The host approves with **view only**. `--cli session` reports `helping: "Studio Mac"` and `{view: true, interact: false, terminal: false}`.
 5. `--cli status` and MCP `remote_status` return the host's real native status, and the platform matches this OS.
 6. `terminal` without the grant is refused, and the host shows **no** prompt.
-7. The host enables terminal requests. The approved command returns `QA-approved` with exit code 0. The next requests are rejected by the button, Escape and withdrawing either view or terminal access while a review is open. The multiline command includes HTML that must remain plain text.
+7. The host enables session commands and two harmless markers run without prompts. The host switches to per-command review. The approved command returns `QA-approved` with exit code 0. The next requests are rejected by the button, Escape and withdrawing either view or terminal access while a review is open. The multiline command includes HTML that must remain plain text.
 8. The host unchecks view live, and `status` is refused afterwards.
 9. *End* on the banner stops the session. The helper shows its notice, and CLI and MCP report not connected.
-10. Neither instance attempted a non-loopback request, and the helper showed no dialog.
+10. On a normal stop, both apps restart in their disposable profiles. The helper tries a saved connection before the host starts listening, then retries. The host must still approve. The test verifies restored permissions, immediate commands, revocation, ending from the compact bar and forgetting both entries.
+11. Neither instance attempted a non-loopback request, and the helper showed no dialog.
 
 ## Cleanup and isolation
 

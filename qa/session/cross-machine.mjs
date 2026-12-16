@@ -69,7 +69,7 @@ async function run() {
     await page.click('#host-start');
     await page.locator('#host-wait-text').filter({hasText:/waiting/i}).waitFor();
     const invite = (await page.textContent('#invite-code')).trim();
-    assert.ok(invite.startsWith('WH1-'));
+    assert.ok(/^WH2-[A-Za-z0-9_-]{22}$/.test(invite));
     save('invitation.bin', publicEncrypt({key,oaepHash:'sha256'},Buffer.from(invite)));
     mark('waiting for Mac helper');
     await Promise.race([
@@ -95,7 +95,7 @@ async function run() {
   }
   const key = readFileSync(join(dir,'private.pem'));
   const invite = privateDecrypt({key,oaepHash:'sha256'},readFileSync(join(dir,'invitation.bin'))).toString();
-  assert.ok(invite.startsWith('WH1-'));
+  assert.ok(/^WH2-[A-Za-z0-9_-]{22}$/.test(invite));
   assert.equal((await cli('session')).connected,false);
   mark('joining from macOS over public signaling');
   await page.click('#edit-names');

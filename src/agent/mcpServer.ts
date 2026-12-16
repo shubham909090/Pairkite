@@ -9,7 +9,7 @@ import { type LocalRequest, SERVER_INSTRUCTIONS, TOOLS } from './tools';
 const GUIDE_RESOURCE = {
   uri: GUIDE_URI,
   name: 'windowharbor-guide',
-  title: 'WindowHarbor agent guide',
+  title: 'Pairkite agent guide',
   description: 'How to join, check grants, pick a window, act safely and verify results. Read before using the tools.',
   mimeType: GUIDE_MIME,
 };

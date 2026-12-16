@@ -79,3 +79,53 @@ test('requests run one at a time', async () => {
   await Promise.all([session.handle({ op: 'status' }), session.handle({ op: 'windows' }), session.handle({ op: 'status' })]);
   assert.equal(maxRunning, 1);
 });
+
+test('dropping terminalSession is a reduction: in-flight and queued work is cancelled', async () => {
+  for (const next of [{ terminal: true }, { terminal: true, terminalSession: false }, { terminal: true, terminalSession: 'yes' }]) {
+    let release!: () => void;
+    const { session, calls, closed } = setup(
+      () => new Promise((resolve) => (release = () => resolve({ ok: true }))),
+    );
+    assert.deepEqual(session.start('Sam', { terminal: true, terminalSession: true }), {
+      view: false,
+      interact: false,
+      terminal: true,
+      terminalSession: true,
+    });
+    const running = session.handle({ op: 'terminal', command: 'sleep 9' });
+    const queued = session.handle({ op: 'terminal', command: 'ls' });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(session.setGrants(next), { view: false, interact: false, terminal: true });
+    release();
+    const [a, b] = await Promise.all([running, queued]);
+    assert.equal(a.ok, false);
+    assert.match((a as { error: string }).error, /changed permissions/);
+    assert.equal(b.ok, false);
+    assert.equal(calls.length, 1, 'the queued command never reached the engine');
+    assert.equal(closed(), 1, 'the engine was closed');
+    assert.equal(session.isActive, true);
+    // Terminal itself is still allowed for new work.
+    const after = session.handle({ op: 'terminal', command: 'pwd' });
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    assert.equal((await after).ok, true);
+  }
+});
+
+test('adding or keeping terminalSession does not cancel work', async () => {
+  let release!: () => void;
+  const { session, closed } = setup(() => new Promise((resolve) => (release = () => resolve({ ok: true }))));
+  session.start('Sam', { terminal: true });
+  const running = session.handle({ op: 'terminal', command: 'ls' });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(session.setGrants({ terminal: true, terminalSession: true }).terminalSession, true);
+  session.setGrants({ terminal: true, terminalSession: true });
+  release();
+  assert.equal((await running).ok, true);
+  assert.equal(closed(), 0);
+});
+
+test('terminalSession without terminal is ignored', () => {
+  const { session } = setup();
+  assert.deepEqual(session.start('Sam', { view: true, terminalSession: true }), { view: true, interact: false, terminal: false });
+});

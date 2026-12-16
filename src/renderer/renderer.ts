@@ -2,12 +2,13 @@
 // main process; this page moves messages and shows people what is happening.
 import { Peer } from 'peerjs';
 import type { HarborApi } from '../preload/preload';
-import { type Grants, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, parseGrants, parseInvite } from '../shared/protocol';
+import { type Grants, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, isInviteCode, parseGrants } from '../shared/protocol';
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { homeAgentLine } from './homeAgent';
 import { Attempt, JOIN_REFUSED_TEXT, type WaitStage, joinControl, waitTimeoutText } from './joinFlow';
 import { Link } from './link';
 import { noConnectionText, peerOptions } from './network';
+import { type SavedDevice, deviceTag, grantLabels, savedRows, sessionNote } from './saved';
 import { updateLine } from './updateLine';
 import type { HelperStage } from '../shared/helperStage';
 import type { UpdateStatus } from '../shared/updates';
@@ -77,6 +78,7 @@ function show(name: string): void {
   syncAccessWatch();
   if (name === 'home') {
     updateInviteHint();
+    void refreshSaved();
     if (focusOnHome) $(focusOnHome).focus({ preventScroll: true });
     focusOnHome = undefined;
     return;
@@ -91,7 +93,7 @@ function show(name: string): void {
     (copy.disabled ? $('back') : copy).focus({ preventScroll: true });
     return;
   }
-  const first = document.querySelector<HTMLElement>(`[data-view="${name}"] .primary:not(:disabled), [data-view="${name}"] input`);
+  const first = document.querySelector<HTMLElement>(`[data-view="${name}"] .primary:not(:disabled):not([hidden]), [data-view="${name}"] input`);
   first?.focus({ preventScroll: true });
 }
 
@@ -126,10 +128,32 @@ function revealOpenedDetails(): void {
   );
 }
 
-function notice(title: string, text: string): void {
+/** The one retry the notice offers, for failures a second try can fix. Never after a denial. */
+let retryAction: (() => void) | undefined;
+
+function notice(title: string, text: string, retry?: () => void): void {
+  retryAction = retry;
   $('notice-title').textContent = title;
   $('notice-text').textContent = text;
+  // A retryable failure shows a retry mark, never a success check.
+  $('notice-mark').dataset.kind = retry ? 'retry' : 'done';
+  const retryButton = $<HTMLButtonElement>('notice-retry');
+  retryButton.hidden = !retry;
+  retryButton.disabled = false;
+  const done = $('notice-home');
+  done.className = `${retry ? 'secondary' : 'primary'} big`;
+  done.textContent = retry ? 'Not now' : 'Done';
   show('notice');
+}
+
+function runRetry(): void {
+  const retry = retryAction;
+  retryAction = undefined;
+  $<HTMLButtonElement>('notice-retry').disabled = true;
+  if (!retry || view !== 'notice') return;
+  // Whatever the failed try left behind goes first, so the new one starts clean.
+  stopNetwork();
+  retry();
 }
 
 function stopNetwork(): void {
@@ -187,24 +211,46 @@ function resetActivity(listId: string, emptyText: string): void {
   list.append(empty);
 }
 
+/** terminalSession is added only when commands are on and "For this session" is chosen. */
 function readGrants(prefix: string): Grants {
-  return parseGrants({
+  const grants = parseGrants({
     view: $<HTMLInputElement>(`${prefix}-view`).checked,
     interact: $<HTMLInputElement>(`${prefix}-interact`).checked,
     terminal: $<HTMLInputElement>(`${prefix}-terminal`).checked,
   });
+  delete grants.terminalSession;
+  if (grants.terminal && $<HTMLInputElement>(`${prefix}-session`).checked) grants.terminalSession = true;
+  return grants;
 }
 
-function writeGrants(prefix: string, grants: Grants): void {
+/** True only for an explicit terminalSession: true alongside terminal. */
+function hasSession(grants: unknown, terminal: boolean): boolean {
+  return terminal && (grants as { terminalSession?: unknown } | null)?.terminalSession === true;
+}
+
+function writeGrants(prefix: string, raw: unknown): void {
+  const grants = parseGrants(raw);
   $<HTMLInputElement>(`${prefix}-view`).checked = grants.view;
   $<HTMLInputElement>(`${prefix}-interact`).checked = grants.interact;
   $<HTMLInputElement>(`${prefix}-terminal`).checked = grants.terminal;
+  // With commands off, the switch rests on "For this session" so turning them on starts there.
+  $<HTMLInputElement>(`${prefix}-session`).checked = grants.terminal ? hasSession(raw, true) : true;
+  syncTerminalRows(prefix);
 }
 
-/** Interact needs view; turning view off turns interact off. */
+function syncTerminalRows(prefix: string): void {
+  const terminal = $<HTMLInputElement>(`${prefix}-terminal`).checked;
+  const session = $<HTMLInputElement>(`${prefix}-session`).checked;
+  $(`${prefix}-session-row`).hidden = !terminal;
+  $(`${prefix}-session-note`).textContent = sessionNote(session);
+}
+
+/** Interact needs view; turning view off turns interact off. Commands start "for this session". */
 function linkGrantBoxes(prefix: string, onChange?: () => void): void {
   const viewBox = $<HTMLInputElement>(`${prefix}-view`);
   const interactBox = $<HTMLInputElement>(`${prefix}-interact`);
+  const terminalBox = $<HTMLInputElement>(`${prefix}-terminal`);
+  const sessionBox = $<HTMLInputElement>(`${prefix}-session`);
   viewBox.addEventListener('change', () => {
     if (!viewBox.checked) interactBox.checked = false;
     onChange?.();
@@ -213,33 +259,56 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
     if (interactBox.checked) viewBox.checked = true;
     onChange?.();
   });
-  $<HTMLInputElement>(`${prefix}-terminal`).addEventListener('change', () => onChange?.());
+  terminalBox.addEventListener('change', () => {
+    if (terminalBox.checked) sessionBox.checked = true;
+    syncTerminalRows(prefix);
+    onChange?.();
+  });
+  sessionBox.addEventListener('change', () => {
+    syncTerminalRows(prefix);
+    onChange?.();
+  });
 }
 
 // ---------------------------------------------------------------- host role
 
-async function startHosting(): Promise<void> {
+/**
+ * Starts an invite, or with a saved helper's id, listens for only that helper (no invite to
+ * share: main returns an empty one). `savedName` is our own saved name for them.
+ */
+async function startHosting(deviceId?: string, savedName?: string): Promise<void> {
+  // A saved helper that shares its name with another is named with its short id, as on home.
+  const savedTag = deviceId === undefined ? undefined : savedTags.get(deviceId);
   stopNetwork();
   const hostName = $<HTMLInputElement>('host-name').value.trim() || 'Remote computer';
   const start = $<HTMLButtonElement>('host-start');
   if (config.networkError) return;
+  const reconnect = deviceId !== undefined;
+  const retry = () => void startHosting(deviceId, savedName);
+  const savedLabel = savedName ? labelWithTag(savedName, savedTag) : 'your helper';
   start.disabled = true;
   let created: { invite: string; peerId: string; expiresAt: number };
   try {
-    created = (await api.host.createInvite()) as typeof created;
+    created = (await api.host.createInvite(deviceId)) as typeof created;
   } catch (error) {
     console.error(error);
-    notice('Could not create an invite', 'Something went wrong. Try again.');
+    notice(reconnect ? 'Could not reconnect' : 'Could not create an invite', 'Something went wrong. Try again.', retry);
     return;
   } finally {
     start.disabled = false;
   }
   const { invite, peerId, expiresAt } = created;
-  $('invite-code').textContent = invite;
+  const span = reconnect ? 'Stops waiting in' : 'Expires in';
+  const suffix = reconnect ? '' : ' · Works once';
+  $('invite-code').textContent = reconnect ? '' : invite;
   setInviteRevealed(false);
+  $('invite-box').hidden = reconnect;
+  $('invite-copy').hidden = reconnect;
   $('invite-copy').textContent = 'Copy invite';
+  $('host-invite-title').textContent = reconnect ? `Waiting for ${savedLabel}` : 'Invite ready';
+  $('host-invite-lead').textContent = reconnect ? 'Ask them to tap Help next to your name. Only that device can connect.' : 'Send it only to someone you trust.';
   $('host-wait-text').textContent = 'Getting ready…';
-  $('invite-expiry').textContent = 'Expires in 15 min · Works once';
+  $('invite-expiry').textContent = `${span} 15 min${suffix}`;
   show('host-invite');
 
   const expiryTimer = setInterval(() => {
@@ -247,11 +316,12 @@ async function startHosting(): Promise<void> {
     if (left <= 0) {
       stopNetwork();
       api.host.cancel();
-      notice('Invite expired', 'Create a new one when your helper is ready.');
+      if (reconnect) notice('Stopped waiting', `${savedName ? savedLabel : 'Your helper'} did not connect in time.`, retry);
+      else notice('Invite expired', 'Create a new one when your helper is ready.');
       return;
     }
     const minutes = Math.ceil(left / 60_000);
-    $('invite-expiry').textContent = `Expires in ${minutes} min · Works once`;
+    $('invite-expiry').textContent = `${span} ${minutes} min${suffix}`;
   }, 1000);
   teardown = () => clearInterval(expiryTimer);
 
@@ -262,7 +332,7 @@ async function startHosting(): Promise<void> {
     stopNetwork();
     api.host.cancel();
     const { title, text } = waitTimeoutText('host', stage, config.network);
-    notice(title, text);
+    notice(title, text, retry);
   });
   attempt = a;
   a.wait('signal');
@@ -271,13 +341,13 @@ async function startHosting(): Promise<void> {
   peer = p;
   p.on('open', a.guard(() => {
     a.settle();
-    $('host-wait-text').textContent = 'Waiting for your helper to connect…';
+    $('host-wait-text').textContent = reconnect ? `Waiting for ${savedLabel} to connect…` : 'Waiting for your helper to connect…';
   }));
   p.on('error', a.guard((error) => {
     if (link) return; // errors after a helper connected are handled by the link
     stopNetwork();
     api.host.cancel();
-    notice('Could not start sharing', peerErrorText(error.type));
+    notice('Could not start sharing', peerErrorText(error.type), retry);
   }));
   p.on('connection', a.guard((conn) => {
     if (link) {
@@ -320,7 +390,7 @@ async function startHosting(): Promise<void> {
           current.close();
           return;
         }
-        let result: { ok: boolean; code?: string; reason?: string; inviteClosed?: boolean };
+        let result: { ok: boolean; code?: string; reason?: string; inviteClosed?: boolean; saved?: { name: string; grants: Grants } };
         try {
           result = (await api.host.check(transcript, hello.proof)) as typeof result;
         } catch (error) {
@@ -339,11 +409,26 @@ async function startHosting(): Promise<void> {
         }
         // The helper may have left while the proof was checked.
         if (link !== current) return;
-        helperName = cleanName(hello.name, 'Helper');
+        // Main returns `saved` only after the helper proved it is the saved device. Only then are
+        // its saved name and permissions used; the name it sends now is never trusted.
+        const saved = reconnect && result.saved ? result.saved : undefined;
+        helperName = saved ? cleanName(saved.name, 'Helper') : cleanName(hello.name, 'Helper');
         $('approve-name').textContent = helperName;
-        $('approve-code').textContent = result.code ?? '';
+        $('approve-code').textContent = saved ? '' : (result.code ?? '');
+        $('approve-code').hidden = Boolean(saved);
+        $('approve-remembered').hidden = !saved;
+        // The approval always names which saved device this is.
+        const approveTag = saved && deviceId !== undefined ? (savedTag ?? deviceTag(deviceId)) : undefined;
+        $('approve-tag').textContent = approveTag ?? '';
+        $('approve-tag').hidden = !approveTag;
+        $('approve-lead').textContent = saved ? 'Their last permissions are filled in.' : 'Allow only if their code matches.';
+        // Saving must be a joint choice. A helper who opts out cannot use a stored
+        // connection, so don't create an unusable record on the host either.
+        const canRemember = !saved && message.remember === true;
+        $('g-remember-row').hidden = !canRemember;
+        $<HTMLInputElement>('g-remember').checked = true;
         // Least privilege by default: only "see". Using apps and running commands are opt-in.
-        writeGrants('g', { view: true, interact: false, terminal: false });
+        writeGrants('g', saved ? saved.grants : { view: true, interact: false, terminal: false });
         const allow = $<HTMLButtonElement>('approve-allow');
         const deny = $<HTMLButtonElement>('approve-deny');
         allow.disabled = false;
@@ -354,9 +439,11 @@ async function startHosting(): Promise<void> {
           // One approval at a time: a second click would fail in main and tear down the first.
           allow.disabled = true;
           deny.disabled = true;
-          let granted: { proof: string; grants: Grants };
+          let granted: Awaited<ReturnType<typeof api.host.approve>>;
+          // First pairing: the person's choice. A saved helper is already remembered.
+          const remember = canRemember && $<HTMLInputElement>('g-remember').checked;
           try {
-            granted = (await api.host.approve(transcript, helperName, readGrants('g'))) as typeof granted;
+            granted = await api.host.approve(transcript, helperName, readGrants('g'), remember);
           } catch (error) {
             console.error(error);
             // Usually the invite expired while the prompt was open. Only clean up if
@@ -383,13 +470,27 @@ async function startHosting(): Promise<void> {
             return;
           }
           approved = true;
-          current.send({ t: 'welcome', name: hostName, grants: granted.grants, proof: granted.proof });
+          // The pairing secret travels only inside the verified, encrypted welcome. Never shown or logged.
+          const welcome: { t: 'welcome'; name: string; grants: Grants; proof: string; pairSecret?: string } = {
+            t: 'welcome',
+            name: hostName,
+            grants: granted.grants,
+            proof: granted.proof,
+          };
+          if (typeof granted.pairSecret === 'string' && granted.pairSecret) welcome.pairSecret = granted.pairSecret;
+          current.send(welcome);
           // Stop listening for anyone else; the direct connection stays up.
           p.disconnect();
           teardown?.();
           teardown = undefined;
           $('active-name').textContent = helperName;
           writeGrants('a', granted.grants);
+          const savedNote = $('active-saved-note');
+          savedNote.hidden = !(remember || granted.saveFailed);
+          savedNote.classList.toggle('warn', Boolean(granted.saveFailed));
+          savedNote.textContent = granted.saveFailed
+            ? `Couldn’t save ${helperName} on this computer. This session still works.`
+            : remember ? 'Saved for next time. Forget it on the home screen.' : '';
           resetActivity('host-activity', 'Nothing yet.');
           show('host-active');
         };
@@ -423,11 +524,10 @@ function endHosting(reason = 'The session has ended.'): void {
 
 // ---------------------------------------------------------------- helper role
 
-/** Checks the pasted invite locally so Connect is only offered for a complete code. */
+/** Checks the pasted invite locally (either invite format) so Join is only offered for a complete code. */
 function inviteLooksValid(text: string): boolean {
   try {
-    parseInvite(text);
-    return true;
+    return isInviteCode(text);
   } catch {
     return false;
   }
@@ -465,34 +565,51 @@ function peerErrorStage(type: string): HelperStage {
   return ['network', 'server-error', 'socket-error', 'socket-closed'].includes(type) ? 'failed_signaling' : 'failed';
 }
 
-async function startHelping(): Promise<void> {
-  const invite = $<HTMLInputElement>('helper-invite').value;
-  if (joinPending || !inviteLooksValid(invite) || view !== 'home' || config.networkError) return;
+/**
+ * Joins with a pasted invite, or with a saved host's id (no invite). `retryOf` carries the
+ * earlier try's invite when Try again is pressed; it is kept in memory only, never shown.
+ */
+async function startHelping(saved?: { id: string; tag?: string }, retryOf?: string): Promise<void> {
+  const reconnect = saved !== undefined;
+  const invite = reconnect ? '' : (retryOf ?? $<HTMLInputElement>('helper-invite').value);
+  const from = view;
+  if (joinPending || (!reconnect && !inviteLooksValid(invite)) || (from !== 'home' && from !== 'notice') || config.networkError) return;
   const name = $<HTMLInputElement>('helper-name').value.trim() || 'Helper';
+  const remember = $<HTMLInputElement>('helper-remember').checked;
   const errorBox = $('helper-join-error');
   errorBox.hidden = true;
   joinPending = true;
   updateInviteHint();
+  renderSavedBusy(true);
   let peerId: string;
+  /** Our own saved name for the host. On reconnect it replaces whatever the host sends. */
+  let savedName: string | undefined;
   try {
-    ({ peerId } = (await api.helper.join(invite)) as { peerId: string });
+    const joined = await api.helper.join(invite, saved?.id);
+    peerId = joined.peerId;
+    if (reconnect) savedName = labelWithTag(cleanName(joined.name, 'Remote computer'), saved.tag);
   } catch {
     // Main's error text is not shown or logged: it could quote the pasted invite.
-    errorBox.textContent = JOIN_REFUSED_TEXT;
-    errorBox.hidden = false;
     reportStage('failed_invite');
+    if (reconnect) notice('Could not reconnect', 'This saved computer can’t be used now. Forget it and pair again with a new invite.');
+    else if (from === 'notice') notice('Could not connect', JOIN_REFUSED_TEXT);
+    else {
+      errorBox.textContent = JOIN_REFUSED_TEXT;
+      errorBox.hidden = false;
+    }
     return;
   } finally {
     joinPending = false;
     updateInviteHint();
+    renderSavedBusy(false);
   }
   // The person moved on (e.g. opened Agent setup) while main checked the invite.
-  if (view !== 'home') {
+  if (view !== from) {
     api.helper.end();
     return;
   }
   stopNetwork();
-  helperWaitText('Connecting…', 'Reaching the connection service.');
+  helperWaitText(reconnect ? `Reconnecting to ${savedName}…` : 'Connecting…', 'Reaching the connection service.');
   $('helper-code-panel').hidden = true;
   show('helper-wait');
   reportStage('signaling');
@@ -501,19 +618,21 @@ async function startHelping(): Promise<void> {
   // which clears its timer and makes its late events do nothing.
   const a = new Attempt((stage) => {
     const { title, text } = waitTimeoutText('helper', stage, config.network);
-    fail(title, text, TIMEOUT_STAGE[stage]);
+    fail(title, text, TIMEOUT_STAGE[stage], true);
   });
   attempt = a;
-  const fail = (title: string, text: string, stage: HelperStage | null = 'failed') => {
+  const retry = () => void startHelping(saved, reconnect ? undefined : invite);
+  /** `canRetry` only for connection trouble; a denial or a failed trust check never retries. */
+  const fail = (title: string, text: string, stage: HelperStage | null = 'failed', canRetry = false) => {
     if (attempt !== a) return;
     stopNetwork();
     api.helper.end();
     if (stage) reportStage(stage);
-    notice(title, text);
+    notice(title, text, canRetry ? retry : undefined);
   };
   const failNoConnection = () => {
     const { title, text } = noConnectionText(config.network);
-    fail(title, text, 'failed_direct');
+    fail(title, text, 'failed_direct', true);
   };
   a.wait('signal');
 
@@ -521,12 +640,17 @@ async function startHelping(): Promise<void> {
   peer = p;
   p.on('error', a.guard((error) => {
     if (link && view === 'helper-active') return;
-    fail('Could not connect', peerErrorText(error.type), peerErrorStage(error.type));
+    if (reconnect && error.type === 'peer-unavailable') {
+      fail('Not available yet', `${savedName} isn’t waiting for you. Ask them to tap Get help next to your name, then try again.`, 'saved_offline', true);
+      return;
+    }
+    // A used or expired invite will not work again; only connection trouble retries.
+    fail('Could not connect', peerErrorText(error.type), peerErrorStage(error.type), error.type !== 'peer-unavailable');
   }));
   p.on('open', a.guard(() => {
     a.wait('direct');
     reportStage('contacting');
-    helperWaitText('Connecting…', 'Reaching the other computer.');
+    helperWaitText(reconnect ? `Reconnecting to ${savedName}…` : 'Connecting…', 'Reaching the other computer.');
     const conn = p.connect(peerId, { serialization: 'raw', reliable: true });
     const current = new Link(conn);
     link = current;
@@ -536,11 +660,11 @@ async function startHelping(): Promise<void> {
     conn.on('open', a.guard(async () => {
       a.wait('proof');
       reportStage('verifying');
-      helperWaitText('Connecting…', 'Securing the connection.');
+      helperWaitText(reconnect ? `Reconnecting to ${savedName}…` : 'Connecting…', 'Securing the connection.');
       try {
         transcript = current.transcript('helper');
       } catch {
-        fail('Could not connect', 'The connection could not be secured. Join again.', 'failed_proof');
+        fail('Could not connect', 'The connection could not be secured.', 'failed_proof', true);
         return;
       }
       let proof: string;
@@ -548,16 +672,18 @@ async function startHelping(): Promise<void> {
       try {
         ({ proof, code } = (await api.helper.proof(transcript)) as { proof: string; code: string });
       } catch {
-        fail('Could not connect', 'The connection could not be secured. Join again.', 'failed_proof');
+        fail('Could not connect', 'The connection could not be secured.', 'failed_proof', true);
         return;
       }
       if (!a.active || link !== current || current.isClosed) return;
       // From here the other person decides; that wait is never timed.
       a.settle();
-      $('helper-code').textContent = code;
-      $('helper-code-panel').hidden = false;
-      helperWaitText('Waiting for approval', 'They choose whether to let you in.');
-      current.send({ t: 'hello', v: PROTOCOL_VERSION, name, proof });
+      // A saved pair already proved itself; the six digits are only for a first pairing.
+      $('helper-code').textContent = reconnect ? '' : code;
+      $('helper-code-panel').hidden = reconnect;
+      if (reconnect) helperWaitText(`Waiting for ${savedName}`, 'They choose whether to let you in.');
+      else helperWaitText('Waiting for approval', 'They choose whether to let you in.');
+      current.send({ t: 'hello', v: PROTOCOL_VERSION, name, proof, remember: !reconnect && remember });
       reportStage('approval');
     }));
 
@@ -567,7 +693,7 @@ async function startHelping(): Promise<void> {
       if (connected) fail('Session ended', 'You are no longer connected.', null);
       // Closed before the channel ever opened: the computers never reached each other.
       else if (view === 'helper-wait' && !transcript) failNoConnection();
-      else if (view === 'helper-wait') fail('Could not connect', 'The connection closed before it was approved.');
+      else if (view === 'helper-wait') fail('Could not connect', 'The connection closed before it was approved.', 'failed', true);
     }));
 
     current.onMessage(async (message) => {
@@ -575,7 +701,15 @@ async function startHelping(): Promise<void> {
       switch (message.t) {
         case 'welcome': {
           if (connected) return;
-          const ok = await api.helper.verifyHost(transcript, message.proof, message.name, message.grants);
+          // The pairing secret goes straight to main; it is never shown or logged here.
+          const ok = await api.helper.verifyHost(
+            transcript,
+            message.proof,
+            message.name,
+            message.grants,
+            reconnect ? undefined : message.pairSecret,
+            reconnect ? undefined : remember,
+          );
           if (!a.active || link !== current) return; // cancelled or replaced while checking
           if (!ok) {
             fail('Connection not trusted', 'The other computer could not prove it holds the invite. Nothing was shared.');
@@ -585,8 +719,8 @@ async function startHelping(): Promise<void> {
           a.settle();
           p.disconnect();
           $<HTMLInputElement>('helper-invite').value = ''; // single use
-          $('helping-name').textContent = cleanName(message.name, 'Remote computer');
-          renderHelperGrants(parseGrants(message.grants));
+          $('helping-name').textContent = savedName ?? cleanName(message.name, 'Remote computer');
+          renderHelperGrants(message.grants);
           resetActivity('helper-activity', 'Waiting for your agent.');
           show('helper-active');
           return;
@@ -597,7 +731,7 @@ async function startHelping(): Promise<void> {
         case 'grants':
           if (!connected) return;
           await api.helper.setGrants(message.grants);
-          renderHelperGrants(parseGrants(message.grants));
+          renderHelperGrants(message.grants);
           addActivity('helper-activity', { at: Date.now(), summary: 'Permissions changed', outcome: 'done' });
           return;
         case 'res':
@@ -615,20 +749,168 @@ async function startHelping(): Promise<void> {
   }));
 }
 
-function renderHelperGrants(grants: Grants): void {
+function renderHelperGrants(raw: unknown): void {
+  const grants = parseGrants(raw);
   const box = $('helper-grants');
   box.replaceChildren();
   // Only what is allowed, in plain words.
-  const labels: string[] = [];
-  if (grants.view) labels.push(grants.interact || grants.terminal ? 'View windows' : 'View only');
-  if (grants.interact) labels.push('Use apps');
-  if (grants.terminal) labels.push('Commands with approval');
+  const labels = grantLabels({ ...grants, terminalSession: hasSession(raw, grants.terminal) });
   for (const label of labels.length ? labels : ['No access']) {
     const pill = document.createElement('span');
     pill.className = `pill ${labels.length ? 'on' : 'off'}`;
     pill.textContent = label;
     box.append(pill);
   }
+}
+
+// ---------------------------------------------------------------- saved devices
+
+const SAVED_ICON = {
+  // Someone who helped this computer.
+  host: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.6"/><path d="M3 13.5c.6-2.4 2.6-3.7 5-3.7s4.4 1.3 5 3.7"/></svg>',
+  // A computer this one helped.
+  helper: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/></svg>',
+};
+let savedLoad = 0;
+
+/** Reads saved devices and storage warnings; shows the list only when there is something saved. */
+async function refreshSaved(): Promise<void> {
+  const load = ++savedLoad;
+  let devices: SavedDevice[] = [];
+  let warning = '';
+  try {
+    const listed = await api.devices.list();
+    devices = Array.isArray(listed) ? listed : [];
+  } catch (error) {
+    console.error(error);
+  }
+  try {
+    warning = String((await api.devices.error()) ?? '');
+  } catch {
+    warning = '';
+  }
+  if (load !== savedLoad) return;
+  renderSaved(devices, warning.trim());
+}
+
+/** Short ids of saved devices that share a name, as last shown on home. */
+const savedTags = new Map<string, string>();
+
+/** A saved device's name with its short id when it has one, e.g. "Helper · 3F9A". */
+function labelWithTag(name: string, tag: string | undefined): string {
+  return tag ? `${name} · ${tag}` : name;
+}
+
+function renderSaved(devices: SavedDevice[], warning: string): void {
+  const list = $('saved-list');
+  const rows = savedRows(devices);
+  savedTags.clear();
+  for (const row of rows) if (row.tag) savedTags.set(row.id, row.tag);
+  list.replaceChildren();
+  for (const row of rows) {
+    const item = document.createElement('li');
+    item.className = 'saved-row';
+    item.dataset.id = row.id;
+    item.dataset.role = row.role;
+    const mark = document.createElement('span');
+    mark.className = 'saved-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.innerHTML = SAVED_ICON[row.role];
+    const text = document.createElement('span');
+    text.className = 'saved-text';
+    const nameLine = document.createElement('span');
+    nameLine.className = 'saved-name';
+    const name = document.createElement('span');
+    name.className = 'peer-name';
+    name.textContent = row.name;
+    name.title = row.name;
+    nameLine.append(name);
+    if (row.tag) {
+      const tag = document.createElement('span');
+      tag.className = 'saved-tag';
+      tag.textContent = row.tag;
+      tag.title = 'Device ID: another saved device has this name';
+      nameLine.append(tag);
+    }
+    const meta = document.createElement('small');
+    meta.textContent = row.meta;
+    text.append(nameLine, meta);
+    const go = document.createElement('button');
+    go.className = 'primary saved-go';
+    go.textContent = row.action;
+    go.setAttribute('aria-label', row.actionLabel);
+    go.disabled = Boolean(config?.networkError) || joinPending;
+    go.onclick = () => {
+      if (view !== 'home' || joinPending) return;
+      if (row.role === 'host') void startHosting(row.id, row.name);
+      else void startHelping({ id: row.id, tag: row.tag });
+    };
+    const forget = document.createElement('button');
+    forget.className = 'saved-forget';
+    forget.textContent = 'Forget';
+    forget.setAttribute('aria-label', `Forget ${row.name}${row.tag ? ` (${row.tag})` : ''}`);
+    let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+    forget.onclick = async () => {
+      // Two taps: the first asks, the second forgets.
+      if (forget.dataset.confirm === undefined) {
+        forget.dataset.confirm = '';
+        forget.textContent = 'Forget?';
+        confirmTimer = setTimeout(() => {
+          delete forget.dataset.confirm;
+          forget.textContent = 'Forget';
+        }, 3000);
+        return;
+      }
+      clearTimeout(confirmTimer);
+      forget.disabled = true;
+      try {
+        await api.devices.forget(row.id);
+      } catch (error) {
+        console.error(error);
+      }
+      await refreshSaved();
+      const next = $('saved-list').querySelector<HTMLElement>('.saved-go') ?? $('host-start');
+      next.focus({ preventScroll: true });
+    };
+    item.append(mark, text, go, forget);
+    list.append(item);
+  }
+  $('saved').hidden = rows.length === 0 && !warning;
+  list.hidden = rows.length === 0;
+  const warn = $('saved-warning');
+  warn.hidden = !warning;
+  warn.textContent = warning;
+  syncSavedScroll();
+}
+
+function renderSavedBusy(busy: boolean): void {
+  document.querySelectorAll<HTMLButtonElement>('#saved-list .saved-go').forEach((b) => (b.disabled = busy || Boolean(config?.networkError)));
+}
+
+/** A soft fade at the bottom while more rows are below. */
+function syncSavedScroll(): void {
+  const list = $('saved-list');
+  const scrolls = list.scrollHeight > list.clientHeight + 1;
+  list.classList.toggle('scrolls', scrolls);
+  list.classList.toggle('at-end', !scrolls || list.scrollTop + list.clientHeight >= list.scrollHeight - 2);
+}
+
+const HELPER_REMEMBER_KEY = 'helperRemember';
+
+function initHelperRemember(): void {
+  const box = $<HTMLInputElement>('helper-remember');
+  try {
+    box.checked = localStorage.getItem(HELPER_REMEMBER_KEY) !== 'off';
+  } catch {
+    box.checked = true;
+  }
+  box.addEventListener('change', () => {
+    try {
+      localStorage.setItem(HELPER_REMEMBER_KEY, box.checked ? 'on' : 'off');
+    } catch {
+      // Not saved: the switch still applies to this run.
+    }
+  });
 }
 
 // ---------------------------------------------------------------- agent setup
@@ -815,7 +1097,14 @@ async function init(): Promise<void> {
     if (event.key === 'Escape' && view === 'agent-setup' && !event.defaultPrevented) leaveSetup();
   });
   revealOpenedDetails();
-  $('notice-home').onclick = () => show('home');
+  $('notice-home').onclick = () => {
+    retryAction = undefined;
+    show('home');
+  };
+  $('notice-retry').onclick = () => runRetry();
+  $('saved-list').addEventListener('scroll', () => syncSavedScroll(), { passive: true });
+  window.addEventListener('resize', () => syncSavedScroll());
+  initHelperRemember();
   $('ax-button').onclick = (event) => void openAccessibilitySettings(event);
   $('ax-relaunch').onclick = (event) => void relaunchForAccessibility(event);
   window.addEventListener('focus', () => void accessWatch.check());
@@ -923,11 +1212,11 @@ function renderAccessibility(): void {
   $('ax-sep').hidden = !row.relaunch;
   $('ax-relaunch').hidden = !row.relaunch;
   $('ax-text').textContent = row.relaunch
-    ? 'Turn on WindowHarbor in Privacy & Security, Accessibility. If it is already on, relaunch. If it stays off, remove WindowHarbor from that list and open Settings again.'
+    ? 'Turn on Pairkite in Privacy & Security, Accessibility. If it is already on, relaunch. If it stays off, remove Pairkite (and any older WindowHarbor entry) from that list and open Settings again.'
     : row.open
       ? 'Needed before a helper can see or use apps.'
       : '';
-  box.title = row.relaunch ? 'Already on in Settings? Relaunch WindowHarbor.' : '';
+  box.title = row.relaunch ? 'Already on in Settings? Relaunch Pairkite.' : '';
 }
 
 /** Only a real click opens Settings; main opens one fixed pane and takes no arguments. */

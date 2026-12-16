@@ -138,7 +138,7 @@ const processes = new Map();
 
 async function launch(role, network) {
   const dir = path.join(root, role);
-  mkdirSync(dir, { mode: 0o700 });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(path.join(dir, 'network.json'), JSON.stringify(network));
   const app = await _electron.launch({
     executablePath: exe,
@@ -179,7 +179,7 @@ async function launch(role, network) {
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => console.log(`[${role}:pageerror] ${clip(e.message)}`));
   page.on('console', (m) => {
-    if (VERBOSE || m.type() === 'error' || m.type() === 'warning') console.log(`[${role}:${m.type()}] ${clip(m.text())}`);
+    if (VERBOSE || m.type() === 'error' || m.type() === 'warning') console.log(`[${role}:${m.type()}] ${clip(m.text().replace(/td[0-9a-f]{32}/gi, '[peer]'))}`);
   });
   await page.locator('#choose-host').waitFor();
   const cfg = await page.evaluate(() => window.harbor.config());
@@ -373,6 +373,113 @@ async function checkAccessibilityUpdates(helper) {
 }
 
 // ---------------------------------------------------------------- the rehearsal
+// Only fixed, harmless output markers run without a per-command prompt in this fixture.
+async function runSessionCommands(host, helper) {
+  const windows = [];
+  const record = w => windows.push(w);
+  host.app.on('window', record);
+  try {
+    for (const marker of ['QA-one', 'QA-two']) {
+      const result = await cli(helper, 'terminal', APPROVED.replace('QA-approved', marker));
+      assert.equal(result.stdout, marker);
+      assert.equal(result.exitCode, 0);
+    }
+    assert.equal(windows.length, 0, 'unexpected review in session mode');
+    pass('two commands completed under one host grant without additional prompts');
+  } finally {
+    host.app.off('window', record);
+  }
+}
+
+async function exerciseBar(host, banner) {
+  const width = () => host.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('banner.html')).getBounds().width);
+  const full = await width();
+  assert.equal(await banner.locator('.grip').evaluate(el => getComputedStyle(el).webkitAppRegion), 'drag');
+  assert.equal(await banner.locator('#end').evaluate(el => getComputedStyle(el).webkitAppRegion), 'no-drag');
+  const canMove = await host.app.evaluate(({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('banner.html'));
+    const { x, y } = win.getBounds();
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    win.setPosition(x, Math.min(y + 70, area.y + area.height - 50));
+    return win.isMovable() && win.getBounds().y !== y;
+  });
+  assert.ok(canMove, 'sharing bar cannot move');
+  await banner.click('#collapse');
+  await banner.locator('#expand').waitFor();
+  await eventually('compact native bar', async () => assert.ok((await width()) < full * 0.75));
+  assert.equal(await banner.isVisible('#end'), true);
+  await shot(banner, '05-mini');
+  await banner.click('#expand');
+  await eventually('expanded native bar', async () => assert.equal(await width(), full));
+  pass('sharing strip shrinks the native window, keeps End visible and expands again');
+}
+
+async function reconnect(host, helper, network) {
+  const devices = inst => inst.page.evaluate(() => window.harbor.devices.list());
+  for (const inst of [host, helper]) {
+    const items = await devices(inst);
+    assert.equal(items.length, 1, inst.role + ' did not save device');
+    assert.deepEqual(Object.keys(items[0]).sort(), ['id','lastUsed','name','role']);
+    assert.equal(items[0].role, inst.role);
+    assert.equal(items[0].name, inst === host ? 'Mira' : 'Studio Mac');
+    assert.deepEqual((await qaState(inst)).blocked, []);
+    assert.deepEqual((await qaState(inst)).prompts, []);
+  }
+  // Restart from the same two disposable profiles. A saved row must survive a full restart.
+  await Promise.all([host.app.close(), helper.app.close()]);
+  Object.assign(host, await launch('host', network));
+  Object.assign(helper, await launch('helper', network));
+  assert.equal((await cli(helper, 'session')).connected, false);
+  const row = inst => inst.page.locator('.saved-go').first();
+  await row(host).waitFor();
+  await row(helper).waitFor();
+  await shot(helper.page, '06-saved');
+  await shot(host.page, '06-saved-host');
+  // Start with the host offline to exercise retry without pasting an invite.
+  await row(helper).click();
+  await helper.page.locator('#notice-retry').waitFor({timeout: 40000});
+  const offline = await cli(helper, 'session');
+  assert.equal(offline.stage, 'saved_offline');
+  await shot(helper.page, '06-retry');
+  await row(host).click();
+  await host.page.locator('#host-wait-text').filter({hasText:/waiting/i}).waitFor();
+  await helper.page.click('#notice-retry');
+  await host.page.locator('#approve-allow').waitFor({timeout: 15000});
+  await shot(host.page, '07-reconnect');
+  assert.equal(await host.page.isVisible('#approve-code'), false);
+  assert.equal(await host.page.isChecked('#g-view'), false);
+  assert.equal(await host.page.isChecked('#g-terminal'), true);
+  assert.equal(await host.page.isChecked('#g-session'), true);
+  assert.equal((await cli(helper, 'session')).connected, false);
+  await cliFails(helper, /not connected/i, 'terminal', DENIED);
+  await host.page.click('#approve-allow');
+  await helper.page.locator('#helper-end').waitFor();
+  const session = await cli(helper, 'session');
+  assert.equal(session.connected, true);
+  assert.equal(session.grants.terminalSession, true);
+  await runSessionCommands(host, helper);
+  await shot(host.page, '08-session');
+  await shot(helper.page, '08-helper');
+  await host.page.uncheck('#a-terminal');
+  await eventually('revoke on reconnect', async () => assert.equal((await cli(helper, 'session')).grants.terminal, false));
+  await cliFails(helper, /allowed|permission/i, 'terminal', DENIED);
+  const bar = host.app.windows().find(p => p.url().endsWith('banner.html'));
+  await bar.click('#collapse');
+  await bar.locator('#expand').waitFor();
+  await bar.click('#end');
+  await helper.page.locator('#notice-home').waitFor();
+  await eventually('end from compact bar', async () => assert.equal((await cli(helper,'session')).connected, false));
+  for (const inst of [host,helper]) {
+    if (await inst.page.isVisible('#notice-home')) await inst.page.click('#notice-home');
+    await row(inst).waitFor();
+    await inst.page.locator('.saved-forget').first().click();
+    await inst.page.locator('.saved-forget[data-confirm]').first().click();
+    await eventually('forget device', async () => assert.equal((await devices(inst)).length, 0));
+  }
+  pass('saved permissions survive restart and retry, require fresh approval and can be forgotten');
+}
+
 async function rehearse() {
   preflight();
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -414,6 +521,11 @@ async function rehearse() {
 
   // Host invites; helper joins with the code; both sides show the same verification code.
   await shot(host.page, '01-home');
+  if (SHOTS) {
+    await host.page.emulateMedia({ colorScheme: 'dark' });
+    await shot(host.page, '01-home-dark');
+    await host.page.emulateMedia({ colorScheme: 'light' });
+  }
   await helper.page.click('#choose-setup');
   const copyPrompt = async selector => {
     await helper.page.click(selector);
@@ -442,11 +554,13 @@ async function rehearse() {
   await helper.page.fill('#helper-invite', 'WH1-incomplete');
   assert.equal(await helper.page.isDisabled('#helper-connect'), true);
   await host.page.click('#edit-names');
-  await host.page.fill('#host-name', 'QA Host');
+  await host.page.fill('#host-name', 'Studio Mac');
   await host.page.click('#edit-names');
   await host.page.click('#host-start');
   await host.page.locator('#invite-code').filter({ hasText: /\S/ }).waitFor({ timeout: 10_000 });
   const invite = (await host.page.textContent('#invite-code')).trim();
+  assert.ok(/^WH2-[A-Za-z0-9_-]{22}$/.test(invite), 'expected a compact private invite');
+  await shot(host.page, '01-invite');
   const reveal = host.page.locator('#invite-reveal');
   assert.equal(await reveal.getAttribute('aria-pressed'), 'false');
   await reveal.click();
@@ -455,7 +569,8 @@ async function rehearse() {
   assert.equal(await reveal.getAttribute('aria-pressed'), 'false');
   await host.page.locator('#host-wait-text').filter({ hasText: /waiting/i }).waitFor();
   await helper.page.click('#edit-names');
-  await helper.page.fill('#helper-name', 'QA Helper');
+  await helper.page.fill('#helper-name', 'Mira');
+  if (process.env.TD_QA_STOP) await helper.page.uncheck('#helper-remember');
   await helper.page.click('#edit-names');
   await helper.page.fill('#helper-invite', invite);
   assert.equal(await helper.page.isEnabled('#helper-connect'), true);
@@ -479,21 +594,33 @@ async function rehearse() {
   const progress = JSON.stringify(pending);
   const code = (await helper.page.textContent('#helper-code')).trim();
   assert.ok(!progress.includes(invite) && !progress.includes(code) && !progress.includes(code.replace(/\s/g, '')));
-  assert.ok(!progress.includes('QA Host') && !progress.includes('QA Helper'));
+  assert.ok(!progress.includes('Studio Mac') && !progress.includes('Mira'));
   assert.deepEqual(toolJson((await mcp(helper, mcpCalls.slice(0, 3)))[2]), pending);
   pass('agent sees Join and approval progress without invite, comparison code or peer names');
   assert.equal(await host.page.isChecked('#g-interact'), false);
   assert.equal(await host.page.isChecked('#g-terminal'), false);
+  if (process.env.TD_QA_STOP) assert.equal(await host.page.isVisible('#g-remember-row'), false);
+  else await host.page.check('#g-remember');
+  if (SHOTS) {
+    await host.page.check('#g-terminal');
+    assert.equal(await host.page.isChecked('#g-session'), true);
+    await shot(host.page, '02-once');
+    await host.page.uncheck('#g-terminal');
+  }
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor({ timeout: 10_000 });
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
-  assert.equal(session.helping, 'QA Host');
+  assert.equal(session.helping, 'Studio Mac');
+  if (process.env.TD_QA_STOP) {
+    for (const inst of [host, helper]) assert.deepEqual(await inst.page.evaluate(() => window.harbor.devices.list()), []);
+    pass('helper opted out, neither computer saved a pairing');
+  }
   assert.deepEqual(session.grants, { view: true, interact: false, terminal: false });
   await shot(helper.page, '03-agent-handoff');
   const connectedPrompt = await copyPrompt('#helper-agent-copy');
   assert.equal(connectedPrompt, prompt, 'copying while connected must not add session information');
-  assert.ok(!connectedPrompt.includes(invite) && !connectedPrompt.includes('QA Host') && !connectedPrompt.includes('QA Helper'));
+  assert.ok(!connectedPrompt.includes(invite) && !connectedPrompt.includes('Studio Mac') && !connectedPrompt.includes('Mira'));
   pass('one prompt works from setup and the active session with no remote information');
   await shot(helper.page, '03-connected');
   pass('host approval with view-only grants reached the helper CLI');
@@ -516,7 +643,20 @@ async function rehearse() {
 
   // Approve a real command, then exercise decline, Escape, revocation and a long, literal command.
   await host.page.check('#a-terminal');
-  await eventually('terminal grant reaches helper', async () => assert.equal((await cli(helper, 'session')).grants.terminal, true));
+  await eventually('session commands reach helper', async () =>
+    assert.equal((await cli(helper, 'session')).grants.terminalSession, true));
+  await runSessionCommands(host, helper);
+  await shot(host.page, '03-session-commands');
+  if (SHOTS) {
+    const activeBar = host.app.windows().find(p => p.url().endsWith('banner.html'));
+    await shot(activeBar, '03-bar');
+  }
+  await host.page.uncheck('#a-session');
+  await eventually('switching to per-command review reaches helper', async () => {
+    const { grants } = await cli(helper, 'session');
+    assert.equal(grants.terminal, true);
+    assert.equal(grants.terminalSession, undefined);
+  });
   async function review(command, action) {
     const prompt = host.app.waitForEvent('window', { timeout: 9000 });
     const request = action === 'run' ? cli(helper, 'terminal', command) :
@@ -526,7 +666,7 @@ async function rehearse() {
     page.setDefaultTimeout(8000);
     await page.locator('#command-text').filter({ hasText: /QA-/ }).waitFor();
     assert.equal(await page.textContent('#command-text'), command);
-    assert.equal(await page.textContent('#command-helper'), 'QA Helper');
+    assert.equal(await page.textContent('#command-helper'), 'Mira');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'command-decline');
     const closed = page.waitForEvent('close');
     if (action === 'run') {
@@ -589,6 +729,7 @@ async function rehearse() {
     return w;
   });
   await shot(banner, '05-banner');
+  await exerciseBar(host, banner);
   const stop = process.env.TD_QA_STOP || 'button';
   assert.ok(['button', 'lock-screen', 'suspend', 'banner-loss', 'reload', 'banner-reload'].includes(stop), 'unsupported TD_QA_STOP');
   const hostState = await qaState(host);
@@ -619,6 +760,7 @@ async function rehearse() {
   assert.equal(toolJson((await mcp(helper, mcpCalls.slice(0, 3)))[2]).connected, false);
   await cliFails(helper, /not connected/i, 'status');
   pass(`${stop} ended the session for helper UI, CLI and MCP`);
+  if (stop === 'button') await reconnect(host, helper, network);
 
   for (const inst of [host, helper]) {
     const { blocked, prompts } = inst === host && ['lock-screen', 'suspend'].includes(stop) ? hostState : await qaState(inst);

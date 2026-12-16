@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HostInvite, INVITE_TTL_MS, InviteKey, MAX_FAILED_ATTEMPTS } from './auth';
+import { HostInvite, INVITE_TTL_MS, InviteKey, MAX_FAILED_ATTEMPTS, newPairSecret } from './auth';
 
 const T = 'WindowHarbor/v1|host=AA|helper=BB';
 
@@ -53,4 +53,35 @@ test('a host invite expires and closes after repeated wrong codes', () => {
   const last = guessed.checkHelper(T, '0'.repeat(64));
   assert.equal(last.ok === false && last.inviteClosed, true);
   assert.equal(guessed.usable, false);
+});
+
+test('reconnect keys come from the pairing secret, separate from its rendezvous id', () => {
+  const secret = newPairSecret();
+  assert.match(secret, /^[0-9a-f]{64}$/);
+  const host = InviteKey.fromPairSecret(secret);
+  const helper = InviteKey.fromPairSecret(secret);
+  assert.equal(host.peerId, helper.peerId);
+  assert.match(host.peerId, /^td[0-9a-f]{32}$/);
+  assert.ok(!secret.includes(host.peerId.slice(2)), 'the public id is derived, not a slice of the secret');
+  assert.ok(helper.verify('host', T, host.proof('host', T)));
+  assert.equal(helper.verify('helper', T, host.proof('host', T)), false, 'role-bound');
+  assert.notEqual(InviteKey.fromPairSecret(newPairSecret()).peerId, host.peerId);
+  assert.throws(() => InviteKey.fromPairSecret('nothex'));
+});
+
+test('a reconnect still uses a one-shot host invite bound to a fresh transcript', () => {
+  const secret = newPairSecret();
+  const hostInvite = new HostInvite(InviteKey.fromPairSecret(secret));
+  const helper = InviteKey.fromPairSecret(secret);
+  assert.equal(hostInvite.checkHelper(T, helper.proof('helper', T)).ok, true);
+  assert.ok(helper.verify('host', T, hostInvite.approve(T)));
+  assert.equal(hostInvite.checkHelper(T, helper.proof('helper', T)).ok, false, 'consumed');
+});
+
+test('short invites are generated and older WH1 invites still parse', () => {
+  const { key, invite } = InviteKey.generate();
+  assert.match(invite, /^WH2-/);
+  assert.equal(InviteKey.fromInvite(invite).peerId, key.peerId);
+  const wh1 = `WH1-${'1'.repeat(32)}-${'2'.repeat(64)}`;
+  assert.equal(InviteKey.fromInvite(wh1).peerId, `td${'1'.repeat(32)}`);
 });

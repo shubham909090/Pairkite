@@ -10,6 +10,7 @@ export const HELPER_STAGES = [
   'verifying', // securing the connection and preparing the comparison code
   'approval', // waiting for the other person to Allow
   'failed_signaling', // the connection service did not answer
+  'saved_offline', // the saved device has not started listening
   'failed_invite', // the invite expired, was used or is not active
   'failed_direct', // the computers could not open a direct connection
   'failed_proof', // the secure check did not finish
@@ -31,6 +32,7 @@ const HINTS: Readonly<Record<HelperStage, string>> = Object.freeze({
   approval:
     'Waiting for the other person to select Allow. The user compares the six-digit code with them. Check again once they say it is done; do not poll.',
   failed_signaling: 'Join failed: the connection service did not answer. Check the internet connection, then press Join again.',
+  saved_offline: 'Ask the host to select Get help next to this helper in Saved, then use Try again. No invite needed.',
   failed_invite: 'Join failed: the invite expired, was already used or is no longer active. Ask the other person for a fresh invite.',
   failed_direct:
     'Join failed: the computers could not connect directly over the internet. Try another network or a phone hotspot on either side, or a relay, then join with a fresh invite.',

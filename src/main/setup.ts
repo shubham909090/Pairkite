@@ -1,4 +1,4 @@
-// Agent setup: tells the person how to add WindowHarbor to their coding agent, and
+// Agent setup: tells the person how to add Pairkite to their coding agent, and
 // (only after an explicit click and a native confirmation) runs the agent's own
 // official CLI to add it. Pure logic with injected effects so it can be tested
 // with fakes; Electron wiring lives in setupIpc.ts.
@@ -10,7 +10,8 @@
 //  - No shell. On Windows only a real .exe is run; npm .cmd shims get manual instructions,
 //    unless the official package's own native .exe sits behind the shim.
 //  - Detection only reads files and folders. Nothing is executed until the person confirms.
-//  - An entry for a different WindowHarbor (stale path) is reported, never replaced.
+//  - An entry for a different copy (stale path, e.g. an earlier WindowHarbor install) is reported, never replaced.
+//  - The entry keeps its pre-rename name "windowharbor" so existing registrations keep working.
 //  - Success is reported only when the entry is actually in the config afterwards.
 
 import path from 'node:path';
@@ -69,7 +70,7 @@ export interface ClientStatus {
   configPath: string;
   cliPath?: string;
   registration: Registration;
-  /** True when an entry exists but points to a different WindowHarbor (reported as 'unknown'). */
+  /** True when an entry exists but points to a different copy, e.g. an earlier WindowHarbor (reported as 'unknown'). */
   stale?: boolean;
   /** The command line of an existing entry, when it could be read. */
   registeredCommand?: string;
@@ -149,9 +150,9 @@ export function cliInvocation(agent: AgentCommand, sub: 'guide' | 'session', pla
 export function agentPromptText(agent: AgentCommand, platform: NodeJS.Platform): string {
   const shell = platform === 'win32' ? 'PowerShell' : 'a terminal';
   return [
-    'Connect to WindowHarbor, which lets you help on another computer with that person\'s approval.',
+    'Connect to Pairkite, which lets you help on another computer with that person\'s approval.',
     '',
-    '1. If you have the WindowHarbor MCP tools, call remote_session.',
+    '1. If you have the Pairkite MCP tools (server "windowharbor"), call remote_session.',
     `2. Otherwise, run these in ${shell}: the guide (read it), then the session check.`,
     `   ${cliInvocation(agent, 'guide', platform)}`,
     `   ${cliInvocation(agent, 'session', platform)}`,
@@ -465,10 +466,10 @@ export function findCli(id: ClientId, deps: SetupDeps): FoundCli | undefined {
 
 export function validateAgentCommand(agent: AgentCommand, platform: NodeJS.Platform): void {
   const p = platform === 'win32' ? path.win32 : path.posix;
-  if (!p.isAbsolute(agent.command)) throw new Error('The WindowHarbor path is not absolute.');
+  if (!p.isAbsolute(agent.command)) throw new Error('The Pairkite path is not absolute.');
   const last = agent.args.at(-1);
   if (last !== '--mcp' || agent.args.length > 2 || agent.args.slice(0, -1).some((arg) => !p.isAbsolute(arg))) {
-    throw new Error('Unexpected WindowHarbor command.');
+    throw new Error('Unexpected Pairkite command.');
   }
 }
 
@@ -476,7 +477,7 @@ export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps,
   const file = configPath(id, deps);
   const entry = readEntry(id, file, deps);
   const stale = entry.registration === 'registered' && sameEntry(entry, agent, deps.platform) === false;
-  // A stale entry is not "Ready": the agent would start a WindowHarbor that is not this one.
+  // A stale entry is not "Ready": the agent would start a Pairkite that is not this one.
   const registration: Registration = stale ? 'unknown' : entry.registration;
   const registeredCommand = entry.command !== undefined ? commandLine([entry.command, ...(entry.args ?? [])], deps.platform) : undefined;
   const removeCommand = commandLine([id, ...removeArgs(id)], deps.platform);
@@ -486,12 +487,12 @@ export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps,
   if (registration === 'registered') reason = undefined;
   else if (stale)
     reason =
-      `${CLIENT_NAMES[id]} already has a "${SERVER_NAME}" entry for a different WindowHarbor (${registeredCommand}), so WindowHarbor will not change it. ` +
+      `${CLIENT_NAMES[id]} already has a "${SERVER_NAME}" entry for a different copy of Pairkite or an earlier WindowHarbor install (${registeredCommand}), so Pairkite will not change it. ` +
       `To update it, run: ${removeCommand} and then the command below.`;
   else if (!allowRegister) reason = 'One-click setup is available in the installed app.';
-  else if (registration === 'unknown') reason = `Could not read ${file}, so WindowHarbor will not change it.`;
+  else if (registration === 'unknown') reason = `Could not read ${file}, so Pairkite will not change it.`;
   else if (!cli) reason = `${CLIENT_NAMES[id]} was not found on this computer.`;
-  else if (!cli.runnable) reason = `${CLIENT_NAMES[id]} is installed as a script, which WindowHarbor does not run for you.`;
+  else if (!cli.runnable) reason = `${CLIENT_NAMES[id]} is installed as a script, which Pairkite does not run for you.`;
   return {
     id,
     name: CLIENT_NAMES[id],
@@ -546,10 +547,10 @@ export function confirmPrompt(status: ClientStatus, program?: ResolvedProgram): 
       (program.resolved && program.resolved !== program.path ? `\n(resolves to ${program.resolved})` : '')
     : '';
   return {
-    title: `Add WindowHarbor to ${status.name}?`,
-    message: `Add WindowHarbor to ${status.name}?`,
+    title: `Add Pairkite to ${status.name}?`,
+    message: `Add Pairkite to ${status.name}?`,
     detail:
-      `WindowHarbor will run ${status.name}'s own setup command once:\n\n${status.manualCommand}${programText}\n\n` +
+      `Pairkite will run ${status.name}'s own setup command once:\n\n${status.manualCommand}${programText}\n\n` +
       `This adds one entry named "${SERVER_NAME}" to ${status.scope}. Nothing else is changed.\n\n` +
       `Your agent can only reach another computer while this window is connected and that person has approved it. ` +
       `To undo later, run: ${status.removeCommand}`,
@@ -579,7 +580,7 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
   const clientId = id as ClientId;
   const before = clientStatus(clientId, agent, deps, allowRegister);
   if (before.registration === 'registered') {
-    return { outcome: 'exists', message: `WindowHarbor is already set up in ${before.name}. Nothing was changed.`, status: before };
+    return { outcome: 'exists', message: `Pairkite is already set up in ${before.name}. Nothing was changed.`, status: before };
   }
   if (!before.canRegister || !before.cliPath) {
     return { outcome: 'unavailable', message: before.reason ?? 'Use the command below instead.', status: before };
@@ -595,7 +596,7 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
     const fresh = clientStatus(clientId, agent, deps, allowRegister);
     // The program shown must be the program run: a path or link that moved while the dialog was open runs nothing.
     if (fresh.registration !== 'not-registered' || fresh.cliPath !== before.cliPath || !fresh.canRegister || realpath(before.cliPath, deps) !== program.resolved) {
-      return { outcome: 'exists', message: `${fresh.name}'s settings changed. Nothing was changed by WindowHarbor.`, status: fresh };
+      return { outcome: 'exists', message: `${fresh.name}'s settings changed. Nothing was changed by Pairkite.`, status: fresh };
     }
     const result = await deps.run(before.cliPath, addArgs(clientId, agent), { env: runEnv(before.cliPath, deps), timeoutMs: 30_000 });
     const after = clientStatus(clientId, agent, deps, allowRegister);
@@ -609,7 +610,7 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
       const why = after.stale ? `it points to ${after.registeredCommand}` : `it was not found in ${after.configPath}`;
       return {
         outcome: 'failed',
-        message: `${before.name} reported success, but the WindowHarbor entry could not be confirmed (${why}). Check with: ${commandLine([clientId, 'mcp', 'list'], deps.platform)}`,
+        message: `${before.name} reported success, but the Pairkite entry could not be confirmed (${why}). Check with: ${commandLine([clientId, 'mcp', 'list'], deps.platform)}`,
         status: after,
       };
     }

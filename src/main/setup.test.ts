@@ -3,8 +3,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { type ConfirmPrompt, type SetupDeps, cliInvocation, findCli, invocation, readRegistration, registerClient, setupStatus, shellQuote } from './setup';
 
-const MAC_AGENT = { command: '/Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor', args: ['--mcp'] };
-const WIN_AGENT = { command: 'C:\\Program Files\\WindowHarbor\\WindowHarbor.exe', args: ['--mcp'] };
+const MAC_AGENT = { command: '/Applications/Pairkite.app/Contents/MacOS/Pairkite', args: ['--mcp'] };
+const WIN_AGENT = { command: 'C:\\Users\\me\\AppData\\Local\\Programs\\windowharbor\\Pairkite.exe', args: ['--mcp'] };
 
 type FakeOptions = Partial<SetupDeps> & { files?: Record<string, string>; bins?: string[]; links?: Record<string, string>; dirs?: Record<string, string[]>; answer?: boolean };
 
@@ -48,7 +48,7 @@ test('status only reads files and finds CLIs outside the minimal Finder PATH', (
   assert.equal(claude.canRegister, true);
   assert.equal(claude.registration, 'not-registered');
   assert.match(claude.scope, /\/Users\/me\/\.claude\.json/);
-  assert.equal(claude.manualCommand, 'claude mcp add --scope user windowharbor -- /Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor --mcp');
+  assert.equal(claude.manualCommand, 'claude mcp add --scope user windowharbor -- /Applications/Pairkite.app/Contents/MacOS/Pairkite --mcp');
   assert.equal(codex.cliPath, '/opt/homebrew/bin/codex');
   assert.match(codex.scope, /\/Users\/me\/\.codex\/config\.toml/);
   assert.deepEqual(JSON.parse(status.jsonSnippet), { mcpServers: { windowharbor: MAC_AGENT } });
@@ -151,7 +151,7 @@ test('Windows: runs a real .exe, but only gives instructions for npm .cmd shims'
   assert.equal(findCli('codex', shim.deps)?.runnable, false);
   const status = setupStatus(WIN_AGENT, shim.deps, true).clients[1];
   assert.equal(status.canRegister, false);
-  assert.equal(status.manualCommand, 'codex mcp add windowharbor -- "C:\\Program Files\\WindowHarbor\\WindowHarbor.exe" --mcp');
+  assert.equal(status.manualCommand, 'codex mcp add windowharbor -- C:\\Users\\me\\AppData\\Local\\Programs\\windowharbor\\Pairkite.exe --mcp');
   assert.equal((await registerClient('codex', WIN_AGENT, shim.deps, true)).outcome, 'unavailable');
   assert.equal(shim.runs.length, 0);
 });
@@ -212,14 +212,14 @@ test('Windows: a genuine .exe beats an earlier .cmd shim, and a shim\'s own nati
   assert.deepEqual(findCli('codex', behind.deps), { path: native, runnable: true });
 });
 
-test('an entry for a different WindowHarbor is reported, not trusted or replaced', async () => {
+test('an entry for an earlier WindowHarbor install is reported, not trusted or replaced', async () => {
   const toml = '[mcp_servers.windowharbor]\ncommand = "/Old/WindowHarbor"\nargs = ["--mcp"]\n';
   const { deps, runs, prompts } = fakes({ bins: ['/usr/bin/codex'], files: { '/Users/me/.codex/config.toml': toml } });
   const codex = setupStatus(MAC_AGENT, deps, true).clients[1];
   assert.equal(codex.registration, 'unknown');
   assert.equal(codex.stale, true);
   assert.equal(codex.canRegister, false);
-  assert.match(codex.reason!, /\/Old\/WindowHarbor --mcp.*codex mcp remove windowharbor/);
+  assert.match(codex.reason!, /earlier WindowHarbor install \(\/Old\/WindowHarbor --mcp\), so Pairkite will not change it.*codex mcp remove windowharbor/);
   assert.equal((await registerClient('codex', MAC_AGENT, deps, true)).outcome, 'unavailable');
   assert.equal(prompts.length + runs.length, 0);
   // The current command is recognised as set up.
@@ -253,8 +253,8 @@ test('Copy for agent: MCP first, then exact CLI lines from this app, nothing rem
   const { deps, runs } = fakes();
   const status = setupStatus(MAC_AGENT, deps, true);
   assert.equal(runs.length, 0);
-  assert.equal(status.cliGuide, '/Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor --cli guide');
-  assert.equal(status.cliSession, '/Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor --cli session');
+  assert.equal(status.cliGuide, '/Applications/Pairkite.app/Contents/MacOS/Pairkite --cli guide');
+  assert.equal(status.cliSession, '/Applications/Pairkite.app/Contents/MacOS/Pairkite --cli session');
   const prompt = status.agentPrompt;
   assert.ok(prompt.indexOf('remote_session') < prompt.indexOf('--cli guide'), 'MCP before CLI');
   assert.ok(prompt.indexOf('--cli guide') < prompt.indexOf('--cli session'), 'guide before session');
@@ -279,7 +279,7 @@ test('Copy for agent: dev builds keep the app path; spaces and quotes stay liter
 test('Copy for agent: Windows lines use the PowerShell call operator and literal quotes', () => {
   const { deps } = fakes({ platform: 'win32', homedir: 'C:\\Users\\me', env: { Path: 'C:\\tools' } });
   const status = setupStatus(WIN_AGENT, deps, true);
-  assert.equal(status.cliGuide, `& 'C:\\Program Files\\WindowHarbor\\WindowHarbor.exe' --cli guide`);
+  assert.equal(status.cliGuide, `& 'C:\\Users\\me\\AppData\\Local\\Programs\\windowharbor\\Pairkite.exe' --cli guide`);
   assert.match(status.agentPrompt, /in PowerShell/);
   const dev = { command: 'C:\\Users\\O\'Neil\\electron.exe', args: ['C:\\dev\\Window Harbor\u2019s', '--mcp'] };
   assert.equal(cliInvocation(dev, 'guide', 'win32'), `& 'C:\\Users\\O''Neil\\electron.exe' 'C:\\dev\\Window Harbor\u2019\u2019s' --cli guide`);

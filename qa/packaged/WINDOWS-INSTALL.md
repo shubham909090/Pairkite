@@ -2,17 +2,17 @@
 
 `windows-install.ps1` installs the real NSIS installer, opens the app, checks the agent entry points, and
 uninstalls the app again, all on one machine. It is for **ephemeral GitHub-hosted Windows x64 runners**. It
-installs software for the current user and deletes that user's WindowHarbor profile.
+installs software for the current user and deletes that user's Pairkite profile (and any earlier WindowHarbor profile).
 
 ## Run
 
 PowerShell 7.2 or later (`pwsh`), Windows x64:
 
 ```powershell
-pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/WindowHarbor-Setup-0.2.0-x64.exe
+pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/Pairkite-Setup-0.3.0-x64.exe
 ```
 
-`-Installer` takes the installer file, or a folder that holds exactly one `WindowHarbor-Setup-<version>-x64.exe`
+`-Installer` takes the installer file, or a folder that holds exactly one `Pairkite-Setup-<version>-x64.exe`
 (for example `${{ steps.packaged.outputs.out_dir }}` from `verify-packaged.mjs`).
 
 | Option | Default | Meaning |
@@ -34,9 +34,11 @@ started.
   To run it on a throwaway account anyway, pass `-DisposableAccount` and set
   `WINDOWHARBOR_QA_DISPOSABLE_ACCOUNT` to that account's exact user name. Never use your own account or
   any other account that matters.
-- Any of these already exists: `%LOCALAPPDATA%\Programs\WindowHarbor`, `%APPDATA%\WindowHarbor`, a WindowHarbor
-  Start menu or desktop shortcut, the installer cache `%LOCALAPPDATA%\windowharbor-updater`, a WindowHarbor uninstall entry (HKCU or HKLM), a machine-wide install in
-  Program Files, or a running `WindowHarbor` process.
+- Any of these already exists: `%LOCALAPPDATA%\Programs\windowharbor`, `%APPDATA%\Pairkite`, `%APPDATA%\WindowHarbor`,
+  a Pairkite or WindowHarbor Start menu or desktop shortcut, the installer cache `%LOCALAPPDATA%\windowharbor-updater`,
+  a Pairkite or WindowHarbor uninstall entry (HKCU or HKLM), a machine-wide install in Program Files, or a running
+  `Pairkite` or `WindowHarbor` process. The install folder and installer cache keep the package name `windowharbor`
+  so earlier WindowHarbor installs upgrade in place.
 - The installer is missing, has an unexpected name, is not a PE executable, is smaller than 10 MiB, or does not
   match `-ExpectedSha256`.
 
@@ -45,7 +47,7 @@ started.
 1. Silent per-user install (`/S`): the install folder, the uninstall entry (`InstallLocation`, uninstaller path),
    the exe version matches the installer name, `app.asar` is present, and the bundled `agent-desktop` engine
    matches its sha256 sidecar.
-2. With the app closed, `--cli session` fails and says WindowHarbor is not running.
+2. With the app closed, `--cli session` fails and says Pairkite is not running.
 3. Launch: the main window appears, and the agent endpoint file is written by the process that was launched.
    The endpoint must be a `\\.\pipe\windowharbor-*` named pipe. The script checks only the shape of the
    endpoint and never prints it.
@@ -56,10 +58,10 @@ started.
    `connected: false`, and `remote_status` is an error that says "not connected". The server exits with code 0
    after stdin closes.
 6. The script closes the main window. The app and all of its child processes exit, the endpoint file is
-   removed, and `--cli session` says WindowHarbor is not running again.
-7. Silent uninstall (`Uninstall WindowHarbor.exe /currentuser /S`): the install folder, the profile
+   removed, and `--cli session` says Pairkite is not running again.
+7. Silent uninstall (`Uninstall Pairkite.exe /currentuser /S`): the install folder, the profile
    (`deleteAppDataOnUninstall`), the uninstall entry, the `HKCU\Software\<app guid>` key and the shortcuts
-   are all gone, and no WindowHarbor process is left. electron-builder's uninstaller does not remove the
+   are all gone, and no Pairkite process is left. electron-builder's uninstaller does not remove the
    installer copy in `%LOCALAPPDATA%\windowharbor-updater`. The script reports that folder as a warning
    (`::warning` on Actions) and then deletes it, because this run created it.
 

@@ -1,4 +1,4 @@
-/* WindowHarbor: a quiet, luminous utility. Cool white light, deep ink, one restrained cobalt.
+/* Pairkite: a quiet, luminous utility. Cool white light, deep ink, one restrained cobalt.
    Every view is a single centered column. Remote names always sit inside a bordered chip so
    they can never pass for app text. */
 :root {
@@ -141,7 +141,7 @@ body:not([data-view="home"]) main {
 .view.top { justify-content: flex-start; }
 /* Home is one centered block: balanced padding (the drag bar floats over the top edge and the
    icon beneath it is inert), so short windows fit without a scrollbar. */
-.view.home { padding-block: 40px 28px; }
+.view.home { padding-block: 24px 16px; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .view, .beacon span, .spinner, .live-dot, .ax-wait, .update-wait { animation: none !important; } .update-bar > span { transition: none; } }
 
@@ -195,8 +195,8 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 .card { background: var(--surface); box-shadow: var(--shadow-card); border-radius: 14px; backdrop-filter: blur(20px); }
 
 /* ---- home */
-.app-icon { width: 92px; height: 92px; filter: drop-shadow(0 1px 1px rgb(16 24 48 / 0.12)) drop-shadow(0 14px 22px var(--icon-shadow)); user-select: none; -webkit-user-drag: none; }
-.title { font-size: 26px; font-weight: 700; letter-spacing: -0.028em; margin: 12px 0 30px; }
+.app-icon { width: 64px; height: 64px; filter: drop-shadow(0 1px 1px rgb(16 24 48 / 0.12)) drop-shadow(0 14px 22px var(--icon-shadow)); user-select: none; -webkit-user-drag: none; }
+.title { font-size: 26px; font-weight: 700; letter-spacing: -0.028em; margin: 8px 0 22px; }
 .stack { width: var(--col); max-width: 100%; display: flex; flex-direction: column; align-items: stretch; }
 .role { display: flex; flex-direction: column; align-items: center; }
 .eyebrow { font-size: 12px; font-weight: 600; color: var(--faint); letter-spacing: 0.01em; margin: 0 0 8px; }
@@ -437,7 +437,8 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 
 /* ---- notice */
 .notice-mark { width: 44px; height: 44px; margin-bottom: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--cobalt-soft); color: var(--cobalt); }
-.notice-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.notice-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; display: none; }
+.notice-mark[data-kind="done"] .mark-done, .notice-mark[data-kind="retry"] .mark-retry { display: block; }
 
 /* ---- agent setup */
 /* One grouped list, rows split by hairlines: quieter than a stack of cards. */
@@ -490,8 +491,8 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 
 /* The hint keeps a reserved line under the invite field, so the footer margin above stays small. */
 @media (max-height: 600px) {
-  .app-icon { width: 72px; height: 72px; }
-  .title { font-size: 24px; margin: 10px 0 18px; }
+  .app-icon { width: 52px; height: 52px; }
+  .title { font-size: 24px; margin: 6px 0 16px; }
   .eyebrow { margin-bottom: 6px; }
   .home .quiet-line { margin-top: 8px; }
   .ax { margin-top: 8px; }
@@ -503,12 +504,86 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 }
 /* Windows client areas can drop to ~500px. */
 @media (max-height: 520px) {
-  .view.home { padding-block: 36px 20px; }
-  .app-icon { width: 60px; height: 60px; }
-  .title { margin: 8px 0 14px; }
+  .view.home { padding-block: 20px 12px; }
+  .app-icon { width: 44px; height: 44px; }
+  .title { margin: 4px 0 12px; }
   .home .quiet-line { margin-top: 6px; }
   .ax { margin-top: 6px; }
   .divider { margin: 10px 0 8px; }
   .home-foot { margin-top: 6px; }
   .version { margin-top: 4px; }
+}
+
+/* ---- saved devices: a compact list above the two roles. Rows scroll inside a soft-edged
+   box once there are more than about three, so home stays one centered block. */
+.saved { width: var(--col); max-width: 100%; margin: -8px 0 18px; text-align: left; }
+.saved .eyebrow { text-align: center; }
+.saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0;
+  max-height: 172px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  border-radius: 14px;
+}
+.saved-list.scrolls { mask-image: linear-gradient(180deg, #000 calc(100% - 22px), transparent); }
+.saved-list.scrolls.at-end { mask-image: none; }
+.saved-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 7px 8px 7px 12px; }
+.saved-row + .saved-row { border-top: 1px solid var(--line); }
+.saved-mark { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--well); color: var(--muted); }
+.saved-row[data-role="helper"] .saved-mark { background: var(--cobalt-soft); color: var(--cobalt); }
+.saved-mark svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.saved-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.saved-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.saved-name .peer-name { max-width: 100%; font-size: 13px; padding: 0 7px 1px; border-radius: 6px; }
+.saved-tag { flex: none; font: 600 10.5px/16px var(--mono); padding: 0 5px; border-radius: 5px; background: var(--well); color: var(--muted); }
+.saved-text small { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.saved-go { flex: none; padding: 5px 12px; font-size: 12.5px; border-radius: 8px; white-space: nowrap; }
+.saved-forget { flex: none; padding: 4px 6px; font-size: 12px; font-weight: 500; color: var(--faint); border-radius: 6px; }
+.saved-forget:hover { color: var(--danger); background: var(--danger-soft); }
+.saved-forget[data-confirm] { color: var(--danger); background: var(--danger-soft); font-weight: 600; }
+.saved-warning { margin-top: 8px; font-size: 12px; color: var(--warn); text-align: center; overflow-wrap: anywhere; }
+
+/* ---- grants: the session sub-switch sits indented under "Run commands" */
+/* Nested under "Run commands" by a hairline rule, no box: on = one session scope, off = ask
+   per command. Its note stays quiet; the amber line above already marks the risk. */
+.grant.sub { position: relative; padding-top: 0; padding-left: 30px; }
+.grant.sub::before { content: ""; position: absolute; left: 16px; top: 0; bottom: 10px; width: 2px; border-radius: 1px; background: var(--line-strong); }
+.grant.sub + .grant, .grant + .grant.sub { border-top-color: transparent; }
+.grant:has(+ .grant.sub:not([hidden])) { padding-bottom: 6px; }
+.grant.sub strong { font-size: 12.5px; }
+.grants .grant.sub.risk small { color: var(--muted); }
+.grant.remember { width: var(--col); max-width: 100%; margin-top: 6px; padding: 6px 14px; text-align: left; }
+.grant.remember strong { font-size: 13px; font-weight: 550; color: var(--muted); }
+.grant.inline { padding: 0; cursor: pointer; }
+.grant.inline strong { font-size: 12.5px; color: var(--ink); }
+.grant.inline small { font-size: 11.5px; font-weight: 450; line-height: 1.35; }
+
+/* A returning helper: our own badge, not a remote claim; the comparison code is skipped. */
+/* A shared key, not a verified person: neutral, with the device's short id. */
+.remembered { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 12px; padding: 3px 5px 3px 8px; border-radius: 999px; background: var(--well); color: var(--muted); font-size: 12px; font-weight: 600; }
+.remembered-tag { font: 600 10.5px/16px var(--mono); padding: 0 6px; border-radius: 999px; background: var(--surface-solid); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.remembered:has(.remembered-tag[hidden]) { padding-right: 11px; }
+.remembered svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.remembered + .lead { margin-bottom: 14px; }
+/* Approval: the whole panel and both buttons fit a 640px-tall window. */
+.view[data-view="host-approve"] { padding-block: 48px 20px; }
+[data-view="host-approve"] .lead { margin-bottom: 12px; }
+[data-view="host-approve"] .sas { font-size: 34px; padding-block: 0 2px; margin-bottom: 12px; }
+[data-view="host-approve"] .grant:not(.remember) { padding-block: 8px; }
+[data-view="host-approve"] .grant:has(+ .grant.sub:not([hidden])) { padding-bottom: 4px; }
+[data-view="host-approve"] .grant.sub { padding-top: 0; }
+[data-view="host-approve"] .actions { margin-top: 12px; }
+
+#notice-retry + #notice-home { margin-top: 10px; }
+#active-saved-note { margin-top: 10px; }
+#active-saved-note.warn { color: var(--warn); }
+
+@media (max-height: 600px) {
+  .saved { margin: -8px 0 12px; }
+  .saved-list { max-height: 112px; }
 }

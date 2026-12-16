@@ -1,5 +1,5 @@
-// Private local channel between the running WindowHarbor window and the agent
-// entry point (`WindowHarbor --mcp` / `--cli`). It is a Unix domain socket
+// Private local channel between the running Pairkite window and the agent
+// entry point (`Pairkite --mcp` / `--cli`). It is a Unix domain socket
 // (macOS/Linux) or a named pipe (Windows), never a TCP port, so web pages cannot
 // reach it. Each run uses a fresh random endpoint and token that are written to
 // a file only the current user can read.
@@ -145,7 +145,7 @@ function safeWrite(socket: net.Socket, payload: Record<string, unknown>, end = f
   try {
     line = `${JSON.stringify(payload)}\n`;
   } catch {
-    line = `${JSON.stringify({ id: payload.id ?? null, ok: false, error: 'WindowHarbor could not encode the reply.' })}\n`;
+    line = `${JSON.stringify({ id: payload.id ?? null, ok: false, error: 'Pairkite could not encode the reply.' })}\n`;
   }
   if (socket.destroyed || !socket.writable) return;
   if (end) socket.end(line);
@@ -236,7 +236,7 @@ export class AgentIpcServer {
 export class IpcUnavailableError extends Error {}
 
 const NOT_RUNNING =
-  'WindowHarbor is not running on this computer. Ask the user to open WindowHarbor, choose "Give help", and join the session.';
+  'Pairkite is not running on this computer. Ask the user to open Pairkite, choose "Give help", and join the session.';
 
 export function readEndpoint(userDataDir: string): Endpoint {
   try {
@@ -254,7 +254,7 @@ export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs = 1
     const socket = net.connect(endpoint.path);
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new Error('Timed out waiting for WindowHarbor.'));
+      reject(new Error('Timed out waiting for Pairkite.'));
     }, timeoutMs);
     const finish = (fn: () => void) => {
       clearTimeout(timer);
@@ -268,13 +268,13 @@ export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs = 1
     lines(socket, (line) => {
       try {
         const reply = JSON.parse(line) as { ok?: unknown; result?: unknown; error?: unknown } | null;
-        if (!reply || typeof reply !== 'object') throw new Error('WindowHarbor sent an unreadable reply.');
+        if (!reply || typeof reply !== 'object') throw new Error('Pairkite sent an unreadable reply.');
         const error = typeof reply.error === 'string' && reply.error ? reply.error : 'Request failed';
         finish(() => (reply.ok === true ? resolve(reply.result) : reject(new Error(error))));
       } catch (error) {
         finish(() => reject(error));
       }
     });
-    socket.on('close', () => finish(() => reject(new Error('WindowHarbor closed the connection.'))));
+    socket.on('close', () => finish(() => reject(new Error('Pairkite closed the connection.'))));
   });
 }

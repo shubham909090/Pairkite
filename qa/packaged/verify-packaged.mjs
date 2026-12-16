@@ -117,10 +117,12 @@ function checkOfflineGuide(app, resources) {
   const guide = normalize(readFileSync(path.join(REPO, rel), 'utf8'));
   if (!guide || normalize(readFileSync(path.join(resources, rel), 'utf8')) !== guide)
     return fail('The packaged agent skill differs from the source guide.');
+  // The executable is named after productName (Pairkite); the package name stays windowharbor.
+  const product = JSON.parse(readFileSync(path.join(REPO, 'package.json'), 'utf8')).productName;
   const exe = platform === 'darwin'
-    ? path.join(app, 'Contents', 'MacOS', 'WindowHarbor')
-    : path.join(app, 'WindowHarbor.exe');
-  const profile = mkdtempSync(path.join(tmpdir(), 'harbor offline guide '));
+    ? path.join(app, 'Contents', 'MacOS', product)
+    : path.join(app, `${product}.exe`);
+  const profile = mkdtempSync(path.join(tmpdir(), 'pairkite offline guide '));
   try {
     const result = spawnSync(exe, [`--user-data-dir=${profile}`, '--cli', 'guide'], {
       encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
@@ -200,7 +202,7 @@ function checkEngine(resources, version) {
   for (const f of runnable) { log(`engine file ${path.relative(resources, f)}`); checkSidecar(f); }
   if (platform === 'darwin' && !helpers.length) fail('macOS helper executable is missing');
 
-  const home = mkdtempSync(path.join(tmpdir(), 'harbor-qa-home-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'pairkite-qa-home-'));
   const env = { ...process.env, HOME: home, USERPROFILE: home, AGENT_DESKTOP_HOME: home };
   if (helpers[0]) env.AGENT_DESKTOP_MACOS_HELPER_PATH = helpers[0];
   let good;

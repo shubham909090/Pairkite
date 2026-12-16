@@ -11,6 +11,7 @@
 import type { UpdateStatus } from '../shared/updates';
 
 export const UPDATE_OWNER = 'shubham909090';
+// The GitHub repository keeps its pre-rename name; releases and update feeds live there.
 export const UPDATE_REPO = 'WindowHarbor';
 export const RELEASES_URL = `https://github.com/${UPDATE_OWNER}/${UPDATE_REPO}/releases`;
 export const RELEASES_API = `https://api.github.com/repos/${UPDATE_OWNER}/${UPDATE_REPO}/releases?per_page=20`;
@@ -234,8 +235,8 @@ export class UpdateController {
         const version = newestRelease(this.deps.currentVersion, await this.deps.fetchReleases());
         this.set(
           version
-            ? { phase: 'available', version, message: `WindowHarbor ${version} is out. Download it from GitHub Releases.` }
-            : { phase: 'current', message: 'WindowHarbor is up to date.' },
+            ? { phase: 'available', version, message: `Pairkite ${version} is out. Download it from GitHub Releases.` }
+            : { phase: 'current', message: 'Pairkite is up to date.' },
         );
         return;
       }
@@ -243,22 +244,22 @@ export class UpdateController {
       const updater = await this.signed;
       const version = await updater.check();
       if (!version) {
-        this.set({ phase: 'current', message: 'WindowHarbor is up to date.' });
+        this.set({ phase: 'current', message: 'Pairkite is up to date.' });
         return;
       }
       if (this.deps.busy() || this.stopped) {
-        this.set({ phase: 'available', version, message: `WindowHarbor ${version} is available.` });
+        this.set({ phase: 'available', version, message: `Pairkite ${version} is available.` });
         return;
       }
       await this.fetchSigned(updater, version);
     } catch (error) {
-      this.deps.log?.('WindowHarbor: update check failed:', error);
+      this.deps.log?.('Pairkite: update check failed:', error);
       this.set({ phase: 'error', version: this.state.version, message: describeError(error) });
     }
   }
 
   private async fetchSigned(updater: SignedUpdater, version: string): Promise<void> {
-    this.set({ phase: 'downloading', version, progress: 0, message: `Downloading WindowHarbor ${version}…` });
+    this.set({ phase: 'downloading', version, progress: 0, message: `Downloading Pairkite ${version}…` });
     const job = updater.download((percent) => {
       const progress = Math.max(0, Math.min(100, Math.floor(percent)));
       if (this.state.phase === 'downloading' && progress !== this.state.progress) this.set({ ...this.state, progress });
@@ -266,7 +267,7 @@ export class UpdateController {
     this.download = job;
     try {
       await job.done;
-      this.set({ phase: 'ready', version, message: `WindowHarbor ${version} is ready. Restart to update.` });
+      this.set({ phase: 'ready', version, message: `Pairkite ${version} is ready. Restart to update.` });
     } catch (error) {
       if (!(error instanceof CancelledError)) throw error;
       this.set({ phase: 'available', version, message: 'Download paused for the session. It resumes later.' });

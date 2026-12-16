@@ -1,5 +1,5 @@
 {
-  "_comment": "Pinned upstream (unsigned) bytes of the agent-desktop executables WindowHarbor packages. Computed from `npm pack agent-desktop@1.4.1 --ignore-scripts` whose tarball integrity equals package-lock.json. Enforced by scripts/native-resources.cjs before signing. Update only together with the agent-desktop version in package.json/package-lock.json, after re-verifying the same way.",
+  "_comment": "Pinned upstream (unsigned) bytes of the agent-desktop executables Pairkite packages. Computed from `npm pack agent-desktop@1.4.1 --ignore-scripts` whose tarball integrity equals package-lock.json. Enforced by scripts/native-resources.cjs before signing. Update only together with the agent-desktop version in package.json/package-lock.json, after re-verifying the same way.",
   "package": "agent-desktop",
   "version": "1.4.1",
   "integrity": "sha512-LgqsrBxJlaSb7cFoBL1O5zKJLeCCUJ9h7geFGKCAAAlSKINBwvHy41aZGlTLJiKB2D9igg1T3PbbKt/TPa7Yaw==",

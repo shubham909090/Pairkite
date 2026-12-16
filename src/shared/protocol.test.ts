@@ -8,10 +8,12 @@ import {
   cleanName,
   grantsReduced,
   frameMessage,
+  isInviteCode,
   parseEngineRequest,
   parseGrants,
   parseInvite,
   sdpFingerprint,
+  shortInviteBody,
 } from './protocol';
 
 test('parseEngineRequest keeps only known fields and rejects bad input', () => {
@@ -63,6 +65,63 @@ test('invite parsing tolerates whitespace and rejects junk', () => {
   assert.deepEqual(parseInvite(` WH1-${id}-\n${secret} `), { peerId: `td${id}`, secretHex: secret });
   assert.throws(() => parseInvite(`WH1-${id}-${secret.slice(1)}`));
   assert.throws(() => parseInvite('hello'));
+});
+
+test('terminalSession is granted only when terminal and terminalSession are both strictly true', () => {
+  assert.deepEqual(parseGrants({ terminal: true, terminalSession: true }), { view: false, interact: false, terminal: true, terminalSession: true });
+  for (const input of [
+    { terminal: true },
+    { terminal: true, terminalSession: false },
+    { terminal: true, terminalSession: 'true' },
+    { terminal: true, terminalSession: 1 },
+    { terminal: 1, terminalSession: true },
+    { terminalSession: true },
+    { view: true, interact: true, terminalSession: true },
+  ]) {
+    const grants = parseGrants(input);
+    assert.equal(Object.hasOwn(grants, 'terminalSession'), false, JSON.stringify(input));
+  }
+  assert.deepEqual(Object.keys(parseGrants(null)), ['view', 'interact', 'terminal']);
+});
+
+test('grantsReduced counts losing terminalSession as a reduction', () => {
+  const terminal = { view: false, interact: false, terminal: true };
+  const session = { ...terminal, terminalSession: true as const };
+  assert.equal(grantsReduced(session, terminal), true);
+  assert.equal(grantsReduced(session, parseGrants({ terminal: true, terminalSession: false })), true);
+  assert.equal(grantsReduced(session, session), false);
+  assert.equal(grantsReduced(terminal, session), false);
+  assert.equal(grantsReduced(session, { ...session, view: true }), false);
+});
+
+test('isInviteCode accepts WH1 and canonical WH2 shapes only', () => {
+  const wh1 = `WH1-${'a'.repeat(32)}-${'b'.repeat(64)}`;
+  assert.equal(isInviteCode(wh1), true);
+  assert.equal(isInviteCode(` ${wh1.toUpperCase().replace('WH1', 'wh1')}\n`), true);
+  for (const good of ['WH2-AAAAAAAAAAAAAAAAAAAAAA', 'WH2-_-z9Zz09_-aBcDeFgHiJkw', ' WH2-abcdefghij\nklmnopqrstuQ ', 'wh2-AAAAAAAAAAAAAAAAAAAAAg']) {
+    assert.equal(isInviteCode(good), true, good);
+  }
+  for (const bad of [
+    '',
+    'hello',
+    `WH1-${'a'.repeat(31)}-${'b'.repeat(64)}`,
+    'WH2-AAAAAAAAAAAAAAAAAAAAAB', // non-canonical trailing bits
+    'WH2-AAAAAAAAAAAAAAAAAAAAAq', // case matters in the body
+    'WH2-AAAAAAAAAAAAAAAAAAAAA',
+    'WH2-AAAAAAAAAAAAAAAAAAAAAAA',
+    'WH2-AAAAAAAAAAAAAAAAAAAAA=',
+    'WH2-AAAAAAAAAAAAAAAAAAAA+A',
+    'WH2-AAAAAAAAAAAAAAAAAAAAAA==',
+    'WH3-AAAAAAAAAAAAAAAAAAAAAA',
+  ]) {
+    assert.equal(isInviteCode(bad), false, bad);
+  }
+  assert.equal(isInviteCode(undefined as unknown as string), false);
+  assert.equal(shortInviteBody(' WH2-abcdefghij klmnopqrstuQ'), 'abcdefghijklmnopqrstuQ');
+});
+
+test('parseInvite stays WH1-only', () => {
+  assert.throws(() => parseInvite('WH2-AAAAAAAAAAAAAAAAAAAAAA'));
 });
 
 const FP = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0')).join(':');

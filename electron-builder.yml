@@ -2,8 +2,11 @@
 # Default builds are unsigned and local: signing only happens when the usual
 # electron-builder environment (CSC_LINK / CSC_NAME, APPLE_ID, ...) is provided, and
 # nothing is ever published (publish: null here, --publish never in every npm script).
+# appId and the npm package name (windowharbor) stay unchanged on purpose: the Windows
+# installer derives its registry GUID and install folder from them, and macOS ties the
+# Accessibility grant to the bundle id, so existing WindowHarbor installs upgrade in place.
 appId: app.windowharbor.desktop
-productName: WindowHarbor
+productName: Pairkite
 copyright: Copyright © 2026 Shubham Temak
 directories:
   output: release
@@ -25,7 +28,7 @@ electronLanguages: [en]
 
 # Electron fuses, flipped in the packaged binary right before signing.
 # runAsNode off: an inherited ELECTRON_RUN_AS_NODE=1 (set by some agent hosts) cannot turn
-# `WindowHarbor --cli/--mcp` into a plain Node runtime. NODE_OPTIONS and --inspect are
+# `Pairkite --cli/--mcp` into a plain Node runtime. NODE_OPTIONS and --inspect are
 # ignored, and only the integrity-checked app.asar can be loaded.
 electronFuses:
   runAsNode: false
@@ -75,7 +78,7 @@ mac:
         - agent-desktop-macos-helper-darwin-${arch}.sha256
 
 dmg:
-  title: WindowHarbor
+  title: Pairkite
 
 win:
   target:

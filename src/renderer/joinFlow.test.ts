@@ -141,6 +141,8 @@ test('join control: obvious label, Enter hint only when ready, busy blocks doubl
   const bad = joinControl({ valid: false, empty: false, busy: false, blocked: false });
   assert.equal(bad.disabled, true);
   assert.equal(bad.tone, 'warn');
+  assert.match(bad.hint, /whole invite/);
+  assert.doesNotMatch(bad.hint, /WH1/, 'the hint must fit WH1 and WH2 codes');
   const ready = joinControl({ valid: true, empty: false, busy: false, blocked: false });
   assert.deepEqual(ready, { disabled: false, label: 'Join', hint: 'Ready. Press Join or Enter.', tone: 'ok' });
   assert.equal(joinControl({ valid: true, empty: false, busy: false, blocked: true }).disabled, true);

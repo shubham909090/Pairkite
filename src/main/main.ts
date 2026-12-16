@@ -1,8 +1,8 @@
 // Electron main process. Two ways to start:
-//   WindowHarbor                  the window (get help / give help)
-//   WindowHarbor --mcp | --cli    agent entry points that talk to the running window over private local IPC
+//   Pairkite                      the window (get help / give help)
+//   Pairkite --mcp | --cli        agent entry points that talk to the running window over private local IPC
 
-import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, screen, session, shell, systemPreferences } from 'electron';
+import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
 import { type CliCommand, parseCliArgs } from '../agent/cli';
@@ -15,12 +15,15 @@ import { type HelperStage, helperStageHint, parseHelperStage } from '../shared/h
 import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, grantsReduced, parseEngineRequest, parseGrants } from '../shared/protocol';
 import { createAccessibility } from './accessibility';
 import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
-import { HostInvite, InviteKey } from './auth';
+import { HostInvite, InviteKey, newPairSecret } from './auth';
+import { BANNER_SIZE, type BannerMode, type Rect, clampToArea, defaultBannerBounds, resizeAnchored, sameRect } from './bannerGeometry';
 import { CommandPrompt, commandPromptPaths, isTrustedSender } from './commandPrompt';
+import { DeviceStore, isDeviceId, isPairSecret } from './deviceStore';
 import { HostSession } from './hostSession';
 import { launchRefusal } from './launchGuard';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
 import { type NetworkConfigResult, loadNetworkConfig } from './networkConfig';
+import { keepLegacyProfile } from './profile';
 import { setupHandler } from './setupIpc';
 import { createAppUpdates } from './updateElectron';
 
@@ -41,8 +44,11 @@ if (refusal) {
     // No stderr (e.g. started from Finder): exit anyway.
   }
   app.exit(1);
-} else if (agentMode) runAgentEntry(agentMode);
-else runDesktopApp();
+} else {
+  keepLegacyProfile(app);
+  if (agentMode) runAgentEntry(agentMode);
+  else runDesktopApp();
+}
 
 // ---------------------------------------------------------------- agent entry
 
@@ -76,7 +82,7 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
     // Not process.stdin: on Windows Electron replaces it with a stream already at EOF.
     const stdin = openStdin();
     serveStdio(call, app.getVersion(), stdin.stream, process.stdout).then(() => {
-      process.stderr.write(`windowharbor --mcp: stdin (${stdin.kind}) closed, exiting\n`, () => app.exit(0));
+      process.stderr.write(`Pairkite --mcp: stdin (${stdin.kind}) closed, exiting\n`, () => app.exit(0));
     }, fatal);
     return;
   }
@@ -109,7 +115,7 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
 // Shown to the local agent while no session is connected. Generic steps only: never an invite,
 // name, address or connection detail, which the agent has no need for.
 const DISCONNECTED_HINT =
-  'Not connected. No code yet: the person who needs help opens WindowHarbor, chooses "Create invite" and sends it to the user privately. ' +
+  'Not connected. If paired, the host chooses Get help in Saved and the helper chooses Help. Wait for Allow. For a new pairing, the host chooses "Create invite" and sends it to the user privately. ' +
   'Then the user pastes it in "Give help" and presses Join (pasting alone does nothing), compares the six-digit code with them and waits for them to select Allow. ' +
   'Call remote_session again once the user says it is done; do not poll. If it cannot reach the other computer, try another network or a fresh invite. ' +
   'Never ask for or share the invite code.';
@@ -122,6 +128,10 @@ function runDesktopApp(): void {
 
   let mainWindow: BrowserWindow | undefined;
   let banner: BrowserWindow | undefined;
+  // Bar or pill. Every new session starts as the full bar; only the last spot carries over.
+  let bannerMode: BannerMode = 'expanded';
+  let bannerLast: Rect | undefined;
+  let bannerDisplaysWatched = false;
   const mainPage = path.join(__dirname, 'renderer', 'index.html');
   const bannerPage = path.join(__dirname, 'renderer', 'banner.html');
   let agentIpc: AgentIpcServer | undefined;
@@ -130,6 +140,9 @@ function runDesktopApp(): void {
 
   // ---- host state (this computer is being helped)
   let hostInvite: HostInvite | undefined;
+  // Remembered device behind the pending reconnect invite, then behind the active session.
+  let hostInviteDevice: string | undefined;
+  let hostSessionDevice: string | undefined;
   const hostSession = new HostSession({
     createEngine: () => {
       const native = locateNativeBinary({
@@ -138,7 +151,7 @@ function runDesktopApp(): void {
         binDir: nativeBinDir(app.isPackaged, process.resourcesPath, app.getAppPath()),
       });
       Object.assign(process.env, native.env);
-      // WindowHarbor's own windows (approval, permissions, banner) must never be driven remotely.
+      // Pairkite's own windows (approval, permissions, banner) must never be driven remotely.
       const protectedPids = app.getAppMetrics().map((metric) => metric.pid);
       return createEngine({ binary: native.binary, confirmCommand, protectedPids });
     },
@@ -147,6 +160,8 @@ function runDesktopApp(): void {
 
   // ---- helper state (this computer gives help; its local agent drives the remote one)
   let helperKey: InviteKey | undefined;
+  // Remembered host behind helperKey (a reconnect). Its local name and record win over anything the peer claims.
+  let helperKeyDevice: { id: string; name: string } | undefined;
   let helper: { connected: boolean; hostName: string; grants: Grants } = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
   // Advisory join progress reported by the main window's page; never decides connected or grants.
   let helperStage: HelperStage | undefined;
@@ -167,6 +182,9 @@ function runDesktopApp(): void {
 
   async function confirmCommand(command: string): Promise<boolean> {
     if (!hostSession.isActive || !hostSession.currentGrants.terminal) return false;
+    // The host allowed the terminal for this whole approved session: no per-command review.
+    const granted = hostSession.currentGrants;
+    if (granted.terminal && granted.terminalSession === true) return true;
     const helperName = hostSession.helperName;
     const approved = await commandPrompt.ask(helperName, command);
     return approved && hostSession.isActive && hostSession.currentGrants.terminal && hostSession.helperName === helperName;
@@ -178,6 +196,8 @@ function runDesktopApp(): void {
     commandPrompt.cancel();
     hostInvite?.cancel();
     hostInvite = undefined;
+    hostInviteDevice = undefined;
+    hostSessionDevice = undefined;
     closeBanner();
     if (wasActive && notifyRenderer) send('host:forceEnd');
     updates.busyChanged();
@@ -192,7 +212,7 @@ function runDesktopApp(): void {
   // down right away, then quit cleanly. Nothing in progress: leave the app alone.
   function interruptSessions(reason: string): void {
     if (!sessionInProgress()) return;
-    console.error(`WindowHarbor: ending session (${reason}).`);
+    console.error(`Pairkite: ending session (${reason}).`);
     endHostSession(false);
     endHelperSession();
     app.quit();
@@ -202,13 +222,14 @@ function runDesktopApp(): void {
   // connection and the consent UI is gone, so nothing in progress may outlive it.
   function dropSessions(reason: string): void {
     if (!sessionInProgress()) return;
-    console.error(`WindowHarbor: ending session (${reason}).`);
+    console.error(`Pairkite: ending session (${reason}).`);
     endHostSession(false);
     endHelperSession();
   }
 
   function endHelperSession(): void {
     helperKey = undefined;
+    helperKeyDevice = undefined;
     helperStage = undefined;
     helper = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
     for (const [id, entry] of pending) {
@@ -241,7 +262,7 @@ function runDesktopApp(): void {
           : { connected: false, hint: DISCONNECTED_HINT, guide: 'windowharbor://guide (or --cli guide)' };
     }
     if (local?.kind !== 'engine') throw new Error('Unknown request');
-    if (!helper.connected) throw new Error(`WindowHarbor is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
+    if (!helper.connected) throw new Error(`Pairkite is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
     const request = parseEngineRequest(local.request);
     const id = ++requestSeq;
     send('helper:activity', { at: Date.now(), summary: describeRequest(request), outcome: 'sent' });
@@ -305,8 +326,56 @@ function runDesktopApp(): void {
   handle('updates:check', () => updates.check());
   handle('updates:apply', () => updates.apply());
 
-  handle('host:invite', () => {
+  // Remembered devices. Only on the person's own click: never listens or connects by itself.
+  // Created on first use, which is always after ready (safeStorage needs it).
+  let deviceStore: DeviceStore | undefined;
+  function devices(): DeviceStore {
+    deviceStore ??= new DeviceStore(path.join(app.getPath('userData'), 'devices.bin'), {
+      // Linux without a keyring falls back to a hard-coded key: treat that as unavailable.
+      available: () =>
+        safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (data) => safeStorage.decryptString(data),
+    });
+    return deviceStore;
+  }
+  function tryRemember(fn: () => void): boolean {
+    try {
+      fn();
+      return true;
+    } catch (error) {
+      console.error('Pairkite: could not save remembered devices:', error instanceof Error ? error.message : error);
+      return false;
+    }
+  }
+  // Public fields only: the pairing secrets never cross IPC.
+  handle('devices:list', () => devices().list());
+  handle('devices:error', () => devices().error);
+  handle('devices:forget', (id: unknown) => {
+    if (!isDeviceId(id)) return false;
+    let forgotten = false;
+    tryRemember(() => {
+      forgotten = devices().forget(id);
+    });
+    if (!forgotten) return false;
+    // A pending reconnect for it stops; a running session continues but is no longer recorded.
+    if (hostInviteDevice === id && !hostSession.isActive) endHostSession(false);
+    if (hostSessionDevice === id) hostSessionDevice = undefined;
+    if (helperKeyDevice?.id === id) endHelperSession();
+    return true;
+  });
+
+  handle('host:invite', (deviceId?: unknown) => {
     endHostSession(false);
+    if (deviceId !== undefined && deviceId !== null) {
+      // Reconnect: the same one-shot, expiring, fresh-transcript invite, keyed from the stored pairing secret.
+      const record = devices().get(deviceId, 'host');
+      if (!record) throw new Error('That device is no longer remembered.');
+      const key = InviteKey.fromPairSecret(record.secret);
+      hostInvite = new HostInvite(key);
+      hostInviteDevice = record.id;
+      return { invite: '', peerId: key.peerId, expiresAt: hostInvite.expiresAt };
+    }
     const { key, invite } = InviteKey.generate();
     hostInvite = new HostInvite(key);
     return { invite, peerId: key.peerId, expiresAt: hostInvite.expiresAt };
@@ -314,31 +383,75 @@ function runDesktopApp(): void {
   handle('host:cancel', () => endHostSession(false));
   handle('host:check', (transcript: string, proof: unknown) => {
     if (!hostInvite) return { ok: false, reason: 'Not sharing right now.', inviteClosed: true };
-    return hostInvite.checkHelper(String(transcript), proof);
+    const checked = hostInvite.checkHelper(String(transcript), proof);
+    if (!checked.ok || !hostInviteDevice) return checked;
+    const record = devices().get(hostInviteDevice, 'host');
+    return record ? { ...checked, saved: { name: record.name, grants: parseGrants(record.grants) } } : checked;
   });
-  handle('host:approve', (transcript: string, helperName: unknown, grants: unknown) => {
+  // Every connection, remembered or not, needs a verified proof and this explicit approval.
+  handle('host:approve', (transcript: string, helperName: unknown, grants: unknown, remember?: unknown) => {
     if (!hostInvite) throw new Error('Not sharing right now.');
     const proof = hostInvite.approve(String(transcript));
+    const deviceId = hostInviteDevice;
     hostInvite = undefined;
-    const granted = hostSession.start(cleanName(helperName, 'Helper'), grants);
+    hostInviteDevice = undefined;
+    // On reconnect the helper is named by our own record, never by what it claims now.
+    const record = deviceId ? devices().get(deviceId, 'host') : undefined;
+    const name = record ? record.name : cleanName(helperName, 'Helper');
+    const granted = hostSession.start(name, grants);
     showBanner();
-    return { proof, grants: granted };
+    if (record) {
+      hostSessionDevice = record.id;
+      const saved = tryRemember(() => devices().touch(record.id, granted));
+      return saved ? { proof, grants: granted } : { proof, grants: granted, saveFailed: true };
+    }
+    if (remember !== true || deviceId) return { proof, grants: granted };
+    // First pairing the host opted to remember: a new device-specific secret, sent once in the welcome.
+    const pairSecret = newPairSecret();
+    let id = '';
+    if (!tryRemember(() => (id = devices().add({ role: 'host', name, secret: pairSecret, grants: granted })))) {
+      return { proof, grants: granted, saveFailed: true };
+    }
+    hostSessionDevice = id;
+    return { proof, grants: granted, pairSecret };
   });
   handle('host:grants', (grants: unknown) => {
     const before = hostSession.currentGrants;
     const updated = hostSession.setGrants(grants);
     // Any withdrawn permission invalidates host work, including a command awaiting review.
     if (grantsReduced(before, updated)) commandPrompt.cancel();
+    if (hostSessionDevice) {
+      const id = hostSessionDevice;
+      tryRemember(() => devices().touch(id, updated));
+    }
     updateBanner();
     return updated;
   });
   handle('host:end', () => endHostSession(false));
   handle('host:request', (request: unknown) => hostSession.handle(request));
   handle('banner:end', () => endHostSession(true), true);
-  handle('banner:focus', () => mainWindow?.show(), true);
+  handle(
+    'banner:focus',
+    () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    },
+    true,
+  );
+  // Only a strict `true` collapses; anything else expands.
+  handle('banner:collapse', (collapsed: unknown) => setBannerMode(collapsed === true ? 'collapsed' : 'expanded'), true);
 
-  handle('helper:join', (invite: unknown) => {
+  handle('helper:join', (invite: unknown, deviceId?: unknown) => {
     endHelperSession();
+    if (deviceId !== undefined && deviceId !== null) {
+      const record = devices().get(deviceId, 'helper');
+      if (!record) throw new Error('That computer is no longer remembered.');
+      helperKey = InviteKey.fromPairSecret(record.secret);
+      helperKeyDevice = { id: record.id, name: record.name };
+      return { peerId: helperKey.peerId, name: record.name };
+    }
     helperKey = InviteKey.fromInvite(String(invite));
     return { peerId: helperKey.peerId };
   });
@@ -346,16 +459,28 @@ function runDesktopApp(): void {
     if (!helperKey) throw new Error('No invite');
     return { proof: helperKey.proof('helper', String(transcript)), code: helperKey.verificationCode(String(transcript)) };
   });
-  handle('helper:verifyHost', (transcript: string, proof: unknown, hostName: unknown, grants: unknown) => {
-    if (!helperKey || !helperKey.verify('host', String(transcript), proof)) {
-      endHelperSession();
-      return false;
-    }
-    helperKey = undefined;
-    helperStage = undefined;
-    helper = { connected: true, hostName: cleanName(hostName, 'Remote computer'), grants: parseGrants(grants) };
-    return true;
-  });
+  handle(
+    'helper:verifyHost',
+    (transcript: string, proof: unknown, hostName: unknown, grants: unknown, pairSecret?: unknown, remember?: unknown) => {
+      if (!helperKey || !helperKey.verify('host', String(transcript), proof)) {
+        endHelperSession();
+        return false;
+      }
+      const device = helperKeyDevice;
+      helperKey = undefined;
+      helperKeyDevice = undefined;
+      helperStage = undefined;
+      const name = device ? device.name : cleanName(hostName, 'Remote computer');
+      helper = { connected: true, hostName: name, grants: parseGrants(grants) };
+      // Saving never fails the pairing; problems show through devices.error().
+      if (device) tryRemember(() => devices().touch(device.id));
+      // A pairing secret is taken only with the first valid host proof of a fresh invite, and only if this person opted in.
+      else if (remember === true && isPairSecret(pairSecret)) {
+        tryRemember(() => devices().add({ role: 'helper', name, secret: pairSecret }));
+      }
+      return true;
+    },
+  );
   handle('helper:grants', (grants: unknown) => {
     if (helper.connected) helper.grants = parseGrants(grants);
   });
@@ -380,7 +505,7 @@ function runDesktopApp(): void {
       minWidth: 760,
       minHeight: 540,
       show: false,
-      title: 'WindowHarbor',
+      title: 'Pairkite',
       backgroundColor: '#00000000',
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       vibrancy: process.platform === 'darwin' ? 'sidebar' : undefined,
@@ -417,13 +542,14 @@ function runDesktopApp(): void {
       updateBanner();
       return;
     }
-    const display = screen.getPrimaryDisplay().workArea;
-    const width = 560;
+    watchBannerDisplays();
+    bannerMode = 'expanded';
+    const bounds = bannerLast
+      ? resizeAnchored(bannerLast, 'expanded', screen.getDisplayMatching(bannerLast).workArea)
+      : defaultBannerBounds(screen.getPrimaryDisplay().workArea);
+    bannerLast = bounds;
     const b = new BrowserWindow({
-      width,
-      height: 52,
-      x: Math.round(display.x + (display.width - width) / 2),
-      y: display.y + 8,
+      ...bounds,
       frame: false,
       resizable: false,
       movable: true,
@@ -434,7 +560,13 @@ function runDesktopApp(): void {
       alwaysOnTop: true,
       show: false,
       transparent: true,
+      backgroundColor: '#00000000',
       hasShadow: true,
+      // Never takes keyboard focus or activates the app; clicks and drags still work.
+      // On macOS a non-activating panel also floats over full-screen apps.
+      focusable: false,
+      acceptFirstMouse: true,
+      type: process.platform === 'darwin' ? 'panel' : undefined,
       webPreferences: secureWebPreferences(),
     });
     banner = b;
@@ -461,8 +593,16 @@ function runDesktopApp(): void {
       b.showInactive();
       updateBanner();
     });
+    // Dragged natively (the page's drag regions): once it comes to rest, pull it wholly
+    // back onto the display it mostly sits on, so End can always be reached.
+    let settle: NodeJS.Timeout | undefined;
+    b.on('move', () => {
+      clearTimeout(settle);
+      settle = setTimeout(() => settleBanner(b), 250);
+    });
     b.webContents.on('render-process-gone', failed);
     b.on('closed', () => {
+      clearTimeout(settle);
       if (banner !== b) return;
       banner = undefined;
       // Closing the banner any other way still ends the session: no invisible sessions.
@@ -472,8 +612,46 @@ function runDesktopApp(): void {
 
   function updateBanner(): void {
     if (banner && !banner.isDestroyed()) {
-      banner.webContents.send('banner:state', { helperName: hostSession.helperName, grants: hostSession.currentGrants });
+      banner.webContents.send('banner:state', {
+        helperName: hostSession.helperName,
+        grants: hostSession.currentGrants,
+        collapsed: bannerMode === 'collapsed',
+      });
     }
+  }
+
+  /** Bar <-> pill: the window itself resizes, keeping the edge nearest the screen edge in place. */
+  function setBannerMode(mode: BannerMode): void {
+    const b = banner;
+    if (!b || b.isDestroyed()) return;
+    if (mode === bannerMode) return updateBanner();
+    const current = b.getBounds();
+    const next = resizeAnchored(current, mode, screen.getDisplayMatching(current).workArea);
+    bannerMode = mode;
+    updateBanner();
+    b.setBounds(next);
+    bannerLast = next;
+  }
+
+  /** Keeps the current banner at its mode's size, wholly inside the work area of its display. */
+  function settleBanner(b: BrowserWindow): void {
+    if (b !== banner || b.isDestroyed()) return;
+    const current = b.getBounds();
+    const next = clampToArea({ ...current, ...BANNER_SIZE[bannerMode] }, screen.getDisplayMatching(current).workArea);
+    if (!sameRect(current, next)) b.setBounds(next);
+    bannerLast = next;
+  }
+
+  // Resolution, scaling, Dock/taskbar or arrangement changes, and a display unplugged under the banner.
+  function watchBannerDisplays(): void {
+    if (bannerDisplaysWatched) return;
+    bannerDisplaysWatched = true;
+    const resettle = () => {
+      if (banner) settleBanner(banner);
+    };
+    screen.on('display-metrics-changed', resettle);
+    screen.on('display-removed', resettle);
+    screen.on('display-added', resettle);
   }
 
   function closeBanner(): void {
@@ -511,7 +689,7 @@ function runDesktopApp(): void {
     try {
       await agentIpc.start();
     } catch (error) {
-      console.error('WindowHarbor: local agent channel unavailable:', error);
+      console.error('Pairkite: local agent channel unavailable:', error);
     }
     createMainWindow();
     powerMonitor.on('lock-screen', () => interruptSessions('screen locked'));
@@ -529,7 +707,7 @@ function runDesktopApp(): void {
   function networkConfig(): NetworkConfigResult {
     if (!network) {
       network = loadNetworkConfig(path.join(app.getPath('userData'), 'network.json'));
-      if (network.error) console.error('WindowHarbor: network.json is invalid:', network.error);
+      if (network.error) console.error('Pairkite: network.json is invalid:', network.error);
     }
     return network;
   }
