@@ -20,6 +20,7 @@ jobs:
       - run: npm ci
       - run: npm run build -- --production
       - name: Build lower-version disposable client
+        shell: bash
         run: npx --no-install electron-builder --win --x64 --publish never -c.extraMetadata.version=0.3.99
       - name: Update from the public release through the installed UI
         shell: powershell
