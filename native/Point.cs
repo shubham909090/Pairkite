@@ -39,6 +39,7 @@ class PointAction {
     int pid=int.Parse(args[1]);
     var p=new Point{x=int.Parse(args[2]),y=int.Parse(args[3])};
     Rect client;
+    if(!GetClientRect(w,out client))return 3;
     Point c=p, actual;
     if(!Matches(w,pid,p)||!ScreenToClient(w,ref c)||c.x<0||c.y<0||c.x>=client.r||c.y>=client.b)return 5;
     if(!SetCursorPos(p.x,p.y)||!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y||!Matches(w,pid,p))return 6;
