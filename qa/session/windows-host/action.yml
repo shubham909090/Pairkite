@@ -1,0 +1,5 @@
+name: Windows host for cross-machine QA
+description: Keep the host and both encrypted artifact transfers in one process lifetime.
+runs:
+  using: node24
+  main: run.cjs
