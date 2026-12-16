@@ -29,7 +29,12 @@ class PointAction {
       GetAncestor(WindowFromPoint(p),2)==w;
   }
   static int Main(string[] args) {
-    if(args.Length!=6) return 1;
+    if(args.Length!=6 && args.Length!=7) return 1;
+    string text="";
+    if(args.Length==7){
+      using(var reader=new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8)) text=reader.ReadToEnd();
+      if(text.Length<1||text.Length>256)return 1;
+    }
     long id=long.Parse(args[0]); int pid=int.Parse(args[1]), width=int.Parse(args[2]),height=int.Parse(args[3]);
     int x=int.Parse(args[4]), y=int.Parse(args[5]);
     if(id<=0||pid<=0||x<0||x>=width||y<0||y>=height)return 2;
@@ -44,6 +49,19 @@ class PointAction {
     if(!Matches(w,pid,p)||!ScreenToClient(w,ref c)||c.x<0||c.y<0||c.x>=client.r||c.y>=client.b)return 5;
     if(!SetCursorPos(p.x,p.y)||!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y||!Matches(w,pid,p))return 6;
     var events=new Input[2]; events[0].mouse.flags=2; events[1].mouse.flags=4;
-    return SendInput(2,events,Marshal.SizeOf(typeof(Input)))==2?0:7;
+    int size=Marshal.SizeOf(typeof(Input));
+    if(SendInput(2,events,size)!=2)return 7;
+    if(text.Length==0)return 0;
+    System.Threading.Thread.Sleep(100);
+    if(!Matches(w,pid,p)||!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y)return 8;
+    // KEYEVENTF_UNICODE delivers literal text only. INPUT's union begins
+    // at mouse.x, with wVk=0 and wScan in the high half of that DWORD.
+    var keys=new Input[2*text.Length];
+    for(int i=0;i<keys.Length;i++){
+      keys[i].type=1;
+      keys[i].mouse.x=((int)text[i/2])<<16;
+      keys[i].mouse.y=4|(i%2==0?0:2);
+    }
+    return SendInput((uint)keys.Length,keys,size)==keys.Length?0:9;
   }
 }

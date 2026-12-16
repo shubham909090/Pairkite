@@ -865,8 +865,8 @@ function runDesktopApp(): void {
   });
 
   app.whenReady().then(async () => {
-    session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-    session.defaultSession.setPermissionCheckHandler(() => false);
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(visual.mayCapture(wc,permission)));
+    session.defaultSession.setPermissionCheckHandler((wc,permission) => visual.mayCapture(wc,permission));
     visual.install(session.defaultSession);
     agentIpc = new AgentIpcServer(app.getPath('userData'), handleLocalAgent);
     try {

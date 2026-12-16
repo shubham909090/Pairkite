@@ -29,6 +29,10 @@ export class Visual {
     changed:()=>void;
   }){}
   get status(){return this.ready ? (this.busy?'Capturing':'Sharing') : '';}
+  mayCapture(wc: WebContents|null,permission:string){
+    return permission==='display-capture' && !!wc && wc===this.deps.contents() &&
+      !!(this.armed||this.active) && !this.ready && this.deps.allowed();
+  }
   install(s:Session){
     s.setDisplayMediaRequestHandler((req,callback)=>{
       const current=this.armed;
@@ -128,9 +132,10 @@ export class Visual {
         const path=join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),process.platform==='win32'?'PairkitePoint.exe':'PairkitePoint');
         const args=[win.windowId.slice(2),win.pid,prior.width,prior.height,r.x,r.y].map(String);
         await new Promise<void>((resolve,reject)=>{
-          this.job=execFile(path,args,{timeout:4000,windowsHide:true},err=>err?reject(Error('Could not confirm click. Check foreground, window size, occlusion and permissions. Inspect before trying again.')):resolve());
+          this.job=execFile(path,r.text?[...args,'1']:args,{timeout:4000,windowsHide:true},err=>err?reject(Error('Could not confirm click. Check foreground, window size, occlusion and permissions. Inspect before trying again.')):resolve());
+          this.job.stdin?.on('error',()=>{}).end(r.text??'');
         });
-        return {ok:true,next:'Click sent. Inspect the selected window before proceeding.'};
+        return {ok:true,typed:!!r.text,next:'Input sent. Inspect the selected window before proceeding.'};
       }
       if(!(data.bytes instanceof Uint8Array)||data.bytes.length<8||data.bytes.length>4*1024*1024)throw Error('No image received or clip too large. Try a shorter clip.');
       const bytes=Buffer.from(data.bytes);

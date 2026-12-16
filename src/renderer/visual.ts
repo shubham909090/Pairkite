@@ -62,24 +62,30 @@ export function initVisual(api:HarborApi) {
     el('pick-options').hidden=true;
     el('pick-stop').hidden=false;
     const label=menu.selectedOptions[0].text;
+    let stage='selection';
     try {
       await api.visual.arm(menu.value,point.checked);
       if(current!==epoch)return;
+      stage='permission';
       const media=await navigator.mediaDevices.getDisplayMedia({audio:false,video:{frameRate:{ideal:12,max:15},width:{max:1920},height:{max:1080}}});
       if(current!==epoch){media.getTracks().forEach(t=>t.stop());return;}
       stream=media;
+      stage='window';
       const track=media.getVideoTracks()[0];
       if(!track||track.getSettings().displaySurface==='monitor')throw Error();
       track.onended=()=>{if(current===epoch)stop();};
+      stage='playback';
       video.srcObject=media;
       await video.play();
       if(current!==epoch)return;
       await api.visual.started();
       if(current===epoch)message('Sharing · '+label);
-    } catch {
+    } catch(error) {
       if(current!==epoch)return;
-      stop();
-      message('Capture unavailable. Check screen recording permission and try again.');
+      console.warn('Window capture stopped during '+stage+' ('+(error instanceof Error ? error.name : 'unknown')+').');
+      reset();
+      await api.visual.stop();
+      if(epoch===current+1||epoch===current+2)message('Capture unavailable. Check screen recording permission and try again.');
     }
   };
   function frame(){

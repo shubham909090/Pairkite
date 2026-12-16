@@ -5,7 +5,7 @@ import ApplicationServices
 // foremost, originally selected application, including when screens overlap.
 func click() -> Bool {
     let args = CommandLine.arguments.dropFirst().compactMap { Int($0) }
-    guard args.count == 6, args.allSatisfy({ $0 >= 0 }), args[2] > args[4], args[3] > args[5],
+    guard (args.count == 6 || args.count == 7), args.allSatisfy({ $0 >= 0 }), args[2] > args[4], args[3] > args[5],
           AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
           Int(app.processIdentifier) == args[1],
           let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else {return false}
@@ -25,8 +25,23 @@ func click() -> Bool {
           NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
           let down = CGEvent(mouseEventSource:nil, mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
           let up = CGEvent(mouseEventSource:nil, mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else {return false}
+    let units = args.count == 7 ? Array((String(data:FileHandle.standardInput.readDataToEndOfFile(),encoding:.utf8) ?? "").utf16) : []
+    guard units.count <= 256, args.count == 6 || !units.isEmpty else { return false }
     down.post(tap:.cghidEventTap)
     up.post(tap:.cghidEventTap)
+    if !units.isEmpty {
+        Thread.sleep(forTimeInterval:0.10)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+              let now = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]],
+              let front = now.first(where:{ ($0[kCGWindowOwnerPID as String] as? Int)==args[1] && ($0[kCGWindowLayer as String] as? Int)==0 }),
+              (front[kCGWindowNumber as String] as? Int)==args[0],
+              let event = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true),
+              let release = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false) else {return false}
+        event.flags = []
+        event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
+        event.postToPid(app.processIdentifier)
+        release.postToPid(app.processIdentifier)
+    }
     return true
 }
 exit(click() ? 0 : 1)

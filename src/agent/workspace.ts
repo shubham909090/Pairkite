@@ -229,21 +229,24 @@ export class AgentWorkspace {
       const budget = Math.floor(WORKSPACE_LIMITS.responseChars / unique.length);
       const snapshots: unknown[] = [];
       let stopped: string | undefined;
-      for (const windowId of unique) {
+      // The host supports three parallel reads. Preserve caller order and
+      // never start another batch after a transport failure.
+      for (let offset=0; offset<unique.length; offset+=3) {
+        snapshots.push(...await Promise.all(unique.slice(offset,offset+3).map(async windowId => {
         if (stopped !== undefined) {
-          snapshots.push({ windowId, ok: false, error: { code: 'NOT_READ', message: 'Not read: an earlier window failed at the connection or session level.' } });
-          continue;
+          return { windowId, ok: false, error: { code: 'NOT_READ', message: 'Not read: an earlier window failed at the connection or session level.' } };
         }
         try {
-          snapshots.push(shape(await step({ op: 'snapshot', windowId }), filter, budget));
+          return shape(await step({ op: 'snapshot', windowId }), filter, budget);
         } catch (error) {
           if (error instanceof SessionChanged) throw error;
           const message = error instanceof Error ? error.message : String(error);
           const code = ENGINE_CODE.exec(message)?.[1];
           // A per-window engine failure (coded) lets the rest be read; anything else stops reading.
           if (!code || code === 'ENGINE_CLOSED') stopped = message;
-          snapshots.push({ windowId, ok: false, error: { code: code ?? 'REQUEST_FAILED', message } });
+          return { windowId, ok: false, error: { code: code ?? 'REQUEST_FAILED', message } };
         }
+        })));
       }
       const out: Obj = { ok: true, snapshots, next: 'Each snapshot replaces older refs for its window. Act on refs from these results.' };
       if (stopped !== undefined) out.next = 'Reading stopped after a connection or session error. Call remote_session before reading or acting again.';

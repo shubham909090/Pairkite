@@ -8,7 +8,7 @@ export type CliCommand = LocalRequest | { kind: 'guide' };
 
 export const CLI_USAGE = `Pairkite agent CLI
 
-  --cli photo | clip [seconds] | point <frame> <x> <y>   host-selected window
+  --cli photo | clip [seconds] | point <frame> <x> <y> [text]   host-selected window
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
   --cli launch <installed app name>  open an app, then list windows
   --cli surface <name>              open start-menu, taskbar or notification-center
@@ -96,7 +96,7 @@ export function parseCliArgs(args: string[]): CliCommand {
       return {kind:'engine',request:{op:'visual',action:command,seconds:rest.length?Number(rest[0]):undefined}};
     case 'point':
       need(3);
-      return {kind:'engine',request:{op:'visual',action:command,frame:rest[0],x:Number(rest[1]),y:Number(rest[2])}};
+      return {kind:'engine',request:{op:'visual',action:command,frame:rest[0],x:Number(rest[1]),y:Number(rest[2]),text:rest.length>3?rest.slice(3).join(" "):undefined}};
     case 'launch':
       need(1);
       return {kind:'engine',request:{op:'launch',app:rest.join(' ')}};

@@ -1,0 +1,72 @@
+// Fast path for developers. Uses the same authenticated local endpoint as the
+// desktop bridge. There is no network listener or authority to join or approve.
+import {homedir} from 'node:os';
+import {existsSync,lstatSync,statSync} from 'node:fs';
+import {join,isAbsolute} from 'node:path';
+import {spawn} from 'node:child_process';
+import {readEndpoint,callAgentIpc} from '../main/agentIpc';
+import {legacyProfileDir} from '../main/profile';
+import {parseCliArgs,CLI_USAGE} from './cli';
+import {serveStdio} from './mcpServer';
+import {guideMarkdown} from './guide';
+import type {LocalRequest} from './tools';
+import {version} from '../../package.json';
+
+const win=process.platform==='win32';
+const root=win?process.env.APPDATA:join(homedir(),'Library','Application Support');
+const download='https://github.com/shubham909090/Pairkite/releases';
+const appPaths=win?[process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','windowharbor','Pairkite.exe'),
+  process.env.ProgramFiles&&join(process.env.ProgramFiles,'Pairkite','Pairkite.exe')]:
+  ['/Applications/Pairkite.app',join(homedir(),'Applications','Pairkite.app')];
+const app=appPaths.find((p):p is string=>!!p&&isAbsolute(p)&&existsSync(p));
+function profile(){
+  const override=process.env.PAIRKITE_PROFILE;
+  if(override){
+    if(!isAbsolute(override))throw Error('PAIRKITE_PROFILE must be an absolute folder path.');
+    return override;
+  }
+  if(!root||(!win&&process.platform!=='darwin'))throw Error('Use Pairkite on Windows or macOS.');
+  const userData=join(root,'Pairkite');
+  return legacyProfileDir({platform:process.platform,appData:root,userData,explicit:false,
+    isDirectory:p=>lstatSync(p,{throwIfNoEntry:false})?.isDirectory()===true,
+    isFile:p=>statSync(p,{throwIfNoEntry:false})?.isFile()===true})??userData;
+}
+export async function call(request:LocalRequest){
+  return callAgentIpc(readEndpoint(profile()),request);
+}
+export async function run(...args:string[]) {
+  const req=parseCliArgs(args);
+  if(req.kind==='guide')return guideMarkdown();
+  const data=await call(req);
+  if(req.kind==='engine' && req.request.op==='visual' && data && typeof data==='object')Reflect.deleteProperty(data,'jpeg');
+  return data;
+}
+async function main(args:string[]) {
+  const command=args[0];
+  if(!command||['help','--help','-h'].includes(command)){
+    console.log('pairkite '+version+'   ·   macOS / Windows\n\n  pairkite doctor     Check setup and connection\n  pairkite open       Open the installed app\n  pairkite mcp        Start the agent bridge\n\n'+CLI_USAGE.replaceAll('--cli ','pairkite ').replace('--mcp ','pairkite mcp '));
+    return;
+  }
+  if(command==='--version')return console.log(version);
+  if(command==='mcp'||command==='--mcp')return serveStdio(call,version,process.stdin,process.stdout);
+  if(command==='doctor'){
+    try{
+      const session=await run('session');
+      console.log(JSON.stringify({version,app,running:true,session},null,2));
+    }catch(e){
+      console.log(JSON.stringify({version,app:app??null,running:false,reason:String(e),next:app?'pairkite open':download},null,2));
+      process.exitCode=1;
+    }
+    return;
+  }
+  if(command==='open'){
+    if(!app)throw Error('Install Pairkite first. '+download);
+    if(process.env.PAIRKITE_PROFILE)throw Error('Open the selected profile manually.');
+    const child=spawn(win?app:'/usr/bin/open',win?[]:[app],{stdio:'ignore',detached:true});
+    await new Promise<void>((resolve,reject)=>{child.once('error',reject);child.once('spawn',()=>{child.unref();resolve();});});
+    return;
+  }
+  const result=await run(...args);
+  console.log(typeof result==='string'?result:JSON.stringify(result,null,2));
+}
+if(require.main===module)void main(process.argv.slice(2)).catch(e=>{console.error(e instanceof Error?e.message:String(e));process.exitCode=1;});

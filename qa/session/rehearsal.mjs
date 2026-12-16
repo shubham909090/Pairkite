@@ -429,10 +429,12 @@ async function pairedDesktop(host, helper) {
       };
       verifyFile(photo.path,'ffd8ff');
       assert.ok(photo.width>50 && photo.height>50);
-      const targetPoint={action:'point',frame:photo.frame,x:Math.floor(photo.width/2),y:Math.floor(photo.height/2)};
+      const targetPoint={action:'point',text:'Pairkite QA 42',frame:photo.frame,x:Math.floor(photo.width/2),y:Math.floor(photo.height/2)};
       await call('remote_visual',targetPoint);
       fixture.stdin.write('{"type":"pointCount"}\\n');
       assert.equal((await receive('pointCount')).value,'1');
+      fixture.stdin.write('{"type":"pointText"}\n');
+      assert.equal((await receive('pointText')).value,'Pairkite QA 42');
       await cliFails(helper,/fresh photo/i,'point',photo.frame,String(targetPoint.x),String(targetPoint.y));
       const clip=await call('remote_visual',{action:'clip',seconds:2});
       verifyFile(clip.path,'1a45dfa3');

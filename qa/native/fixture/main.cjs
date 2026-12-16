@@ -108,6 +108,8 @@ app.whenReady().then(async () => {
       decoy.show();
       decoy.focus();
       send({type:'focused'});
+    }else if(req.type==='pointText'){
+      send({type:'pointText',value:await decoy.webContents.executeJavaScript("document.querySelector('input').value")});
     }else if(req.type==='pointCount'){
       send({type:'pointCount',value:await decoy.webContents.executeJavaScript("document.body.dataset.count || '0'")});
     }else if (req.type === 'state') {

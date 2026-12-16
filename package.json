@@ -8,6 +8,7 @@
   "author": "Shubham Temak",
   "main": "dist/main.js",
   "scripts": {
+    "build:cli": "node scripts/build-cli.mjs",
     "build": "node scripts/build.mjs",
     "start": "node scripts/start.mjs",
     "typecheck": "tsc --noEmit",

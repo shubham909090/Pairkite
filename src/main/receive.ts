@@ -9,6 +9,8 @@ export async function receiveCapture(request:EngineRequest,result:unknown,downlo
   if(request.op!=='visual'||!['photo','clip'].includes(request.action))return result;
   const photo=request.action==='photo';
   const first=result as Record<string,unknown>;
+  if(photo && ![first?.width,first?.height].every(n=>typeof n==='number' && Number.isSafeInteger(n) && n>=1 && n<=1920))
+    throw Error('Invalid photo dimensions.');
   const parts=photo?1:Number(first?.parts);
   if(!Number.isSafeInteger(parts)||parts<1||parts>22||typeof first?.frame!=='string'||!/^[a-f0-9]{32}$/.test(first.frame))
     throw Error('Invalid capture reply.');
