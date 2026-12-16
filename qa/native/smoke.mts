@@ -253,7 +253,16 @@ async function main(): Promise<number> {
     log(`PASS snapshot: field ${fieldRef}, button ${buttonRef}`);
 
     // 3. setValue -> DOM input value, focus untouched.
-    const setRes = await run({ op: 'setValue', ref: fieldRef, text });
+    const setRes = await run({ op: 'setValue', ref: fieldRef, text }).catch(async failure => {
+      // Never repeat a write after an uncertain delivery. Check the controlled
+      // fixture directly so a missed edit is distinct from late verification.
+      const current = await fixture.state();
+      const settled = current.value === text ? current :
+        await waitForState(fixture, 'edit never appeared', state => state.value === text).catch(() => null);
+      log('setValue failed; fixture value matched immediately=' + (current.value === text) +
+        ', after settle=' + (settled?.value === text) + ', target gained focus=' + (current.focusEvents.support > 0));
+      throw failure;
+    });
     let s = await waitForState(fixture, 'setValue did not reach the input', (x) => x.value === text);
     assertFocusUnchanged(s, 'setValue');
     log(`PASS setValue: input value set, decoy kept focus (delivery ${setRes?.delivery ?? 'n/a'})`);

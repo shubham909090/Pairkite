@@ -212,7 +212,9 @@ const shot = async (page, name) => SHOTS && page.screenshot({ path: path.join(SH
 function runChild(args, { input, timeoutMs = 10_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile(exe, [...appArgs, ...args], { cwd: REPO, env: childEnv, timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout, stderr) =>
-      err ? reject(new Error(stderr || err.message)) : resolve(stdout),
+      err ? reject(new Error(stderr || ('Child exited without diagnostics (exit=' + err.code +
+        ', signal=' + (err.signal || 'none') + ', killed=' + err.killed +
+        ', stdout bytes=' + Buffer.byteLength(stdout || '') + ')'))) : resolve(stdout),
     );
     children.add(child);
     child.on('exit', () => children.delete(child));
