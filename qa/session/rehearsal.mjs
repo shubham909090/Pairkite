@@ -8,12 +8,13 @@
 //            the native engine's read-only `status`; one harmless shell command (prints a fixed marker) run by the host.
 // The test drives the real command window, accepting only its fixed printable marker.
 // Optional stop variants simulate lifecycle events in the test instance.
-// OPTIONAL:  on disposable Windows CI only, drive the native fixture by pid and random title.
+// OPTIONAL:  on disposable Windows CI or explicitly on a Mac, drive the native fixture by pid and random title.
 // NEVER:     any non-loopback network request,
 //            the user's real profile, home folder or keychain.
 //
 // Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
 
+import { fixtureTarget, verifyFixtureTitle } from '../native/target.mjs';
 import { _electron } from 'playwright-core';
 import { PeerServer } from 'peer';
 import Turn from 'node-turn';
@@ -258,12 +259,16 @@ const mcpCalls = [
   ['tools/call', { name: 'remote_status', arguments: {} }],
 ];
 
-// The Windows CI desktop is disposable. Only select the exact nonce and pid we started.
-// Test the whole helper MCP -> WebRTC -> host -> UIA path, including live withdrawal.
+// Only act on a window with the exact nonce and pid we started.
+// Test the whole helper MCP -> WebRTC -> host -> native accessibility path, including live withdrawal.
 async function pairedDesktop(host, helper) {
-  assert.equal(process.platform, 'win32');
-  assert.equal(process.env.GITHUB_ACTIONS, 'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+  if (process.platform === 'darwin') {
+    assert.equal(process.env.WH_QA_PAIRED_UI, 'mac-fixture');
+  } else {
+    assert.equal(process.platform, 'win32');
+    assert.equal(process.env.GITHUB_ACTIONS, 'true');
+    assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted');
+  }
   await host.page.check('#a-interact');
   await eventually('interact grant', async () => assert.equal((await cli(helper, 'session')).grants.interact, true));
   const nonce = randomBytes(8).toString('hex');
@@ -308,9 +313,10 @@ async function pairedDesktop(host, helper) {
     assert.equal(ready.pid, fixture.pid);
     const { windows } = await call('remote_windows');
     assert.ok(!windows.some(w => w.pid === host.app.process().pid), 'host approval UI visible to helper');
-    const target = windows.find(w => w.pid === fixture.pid && w.title === 'WindowHarbor QA Fixture ' + nonce);
-    assert.ok(target, 'test fixture missing from remote_windows');
+    const title = 'WindowHarbor QA Fixture ' + nonce;
+    const target = fixtureTarget(windows, fixture.pid, title);
     const { controls } = await call('remote_snapshot', { windowId: target.windowId });
+    verifyFixtureTitle(target, title, controls);
     const field = controls.find(c => c.ref && c.name === 'QA Name' && /field|edit|text/i.test(c.role));
     const button = controls.find(c => c.ref && c.name === 'QA Apply' && /button/i.test(c.role));
     assert.ok(field && button, 'fixture field and button must have semantic refs');
@@ -449,7 +455,7 @@ async function rehearse() {
   await host.page.check('#a-terminal');
   pass('real command window approved the exact command, refused via button and Escape, closed on revoke');
 
-  if (process.env.WH_QA_PAIRED_UI === '1') await pairedDesktop(host, helper);
+  if (['1', 'mac-fixture'].includes(process.env.WH_QA_PAIRED_UI)) await pairedDesktop(host, helper);
 
   // Live revoke of "view".
   await host.page.uncheck('#a-view');

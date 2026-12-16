@@ -9,8 +9,7 @@ Electron window. It does not use Playwright, a network connection, or any new de
    - **WindowHarbor QA Fixture &lt;nonce&gt;**: a labeled `QA Name` input, a `QA Apply` button and a status line.
    - **WindowHarbor QA Decoy &lt;nonce&gt;**: placed in front and focused.
 2. In a separate Node process (`smoke.mts`, run by tsx) it loads `createEngine` from `src/engine.ts` and:
-   - runs `windows` and picks **only** the fixture window, matched by exact title and Electron's pid. Other
-     windows are never printed or snapshotted.
+   - runs `windows` and restricts the search to the fixture process. If macOS returns only the application name, the test selects that process’s unique background window while the decoy is focused. It verifies the random title in the accessibility tree before acting. It never prints or snapshots other applications.
    - runs `snapshot` on that window and finds the field and button refs.
    - runs `setValue` and checks the DOM value of the input.
    - runs `click` and checks the button handler ran exactly once.
@@ -58,7 +57,8 @@ Each step prints a `[qa] PASS …` line. The last line is one of:
 
 ## Files
 
-- `smoke.mts`: the test runner.
+- `smoke.mts` runs the checks.
+- `target.mjs` identifies the fixture for the native and paired tests.
 - `fixture/main.cjs`: the Electron main process. It reports DOM and focus state over stdin/stdout.
 - `fixture/support.html`, `fixture/support.js`: the support window.
 - `fixture/decoy.html`, `fixture/decoy.js`: the decoy foreground window.

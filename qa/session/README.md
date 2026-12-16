@@ -20,7 +20,7 @@ and `package.json`), not part of `npm test` or `npm run check`, and runs as a se
 | Shell command | **Real**. The host runs `printf QA-approved` on macOS or `[Console]::Write('QA-approved')` on Windows. |
 | Command approval | **Real**. Playwright checks the helper name, literal command text and default focus on **Don’t run**. It approves only the fixed marker. Unexpected native dialogs fail the run. |
 
-By default the rehearsal does not list or drive desktop windows. In the Windows CI job, `WH_QA_PAIRED_UI=1` adds a test on a disposable GitHub-hosted runner. It lists windows and selects only its own Electron fixture by PID and random title. It uses MCP to read the fixture controls, set a value and invoke a button. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
+By default the rehearsal does not list or drive desktop windows. The Windows CI job enables an extra desktop test on a disposable GitHub-hosted runner. You can opt in locally on a Mac. It lists windows and selects only its own Electron fixture by PID and random title. It uses MCP to read the fixture controls, set a value and invoke a button. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
 Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devtools:` or loopback, and the run fails if one was attempted.
 
 ## Prerequisites
@@ -29,7 +29,7 @@ Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devt
 - The repo's own dependencies are installed (`npm ci` in the repo root) and the app is built.
 - An unlocked desktop. Two WindowHarbor windows and a banner open for about 15–30 seconds. Don't click them.
 - Run it alone. Don't run a second copy or a normal WindowHarbor session at the same time.
-- No Accessibility permission is needed: `status` works without it, and the test never requests it.
+- Only the optional Mac desktop test requires Accessibility. The default rehearsal checks `status` without requesting permissions.
 
 ## Run
 
@@ -47,6 +47,7 @@ Options (environment variables):
 
 | Variable | Effect |
 | --- | --- |
+| `WH_QA_PAIRED_UI=mac-fixture` | On a Mac with Accessibility granted to the launcher, add the background control test. Run `WH_QA_PAIRED_UI=mac-fixture node qa/session/rehearsal.mjs` from the repo root. Use a test account with private apps closed. Window metadata crosses the local connection. Only the fixture is snapshotted and acted on. The value `1` is reserved for disposable Windows CI. |
 | `TD_QA_STOP` | Defaults to `button`. Set to `lock-screen`, `suspend` or `banner-loss` to simulate the matching Electron event in the test host instead of clicking End. This does not lock or suspend the machine. |
 | `TD_QA_VERBOSE=1` | Also print renderer console output, Electron stderr and TURN logs (each line truncated). |
 | `TD_QA_SHOTS=/abs/dir` | Save screenshots of the app's own windows (home, setup, approve, connected, command review, active, banner) to that folder. Review these files for local paths before sharing. |

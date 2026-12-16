@@ -8,6 +8,8 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { fixtureTarget, verifyFixtureTitle } from './target.mjs';
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
 const STEP_TIMEOUT_MS = 20_000;
@@ -213,11 +215,8 @@ async function main(): Promise<number> {
 
     // 1. Find the fixture window only; other windows are never printed or snapshotted.
     const windows = windowList(await run({ op: 'windows' }));
-    const target = windows.find((w) => w?.title === ready.supportTitle);
-    if (!target) throw new Error(`fixture window "${ready.supportTitle}" not found among ${windows.length} listed windows`);
-    if (typeof target.pid === 'number' && target.pid !== ready.pid) {
-      throw new Error(`window "${ready.supportTitle}" belongs to pid ${target.pid}, expected fixture pid ${ready.pid}`);
-    }
+    if (ready.pid !== fixture.child.pid) throw new Error('Unexpected fixture pid');
+    const target = fixtureTarget(windows, ready.pid, ready.supportTitle);
     const windowId = String(target.windowId ?? target.id);
     log(`PASS windows: fixture window id ${windowId}`);
 
@@ -240,6 +239,7 @@ async function main(): Promise<number> {
     if (snap?.windowId !== undefined && snap.windowId !== windowId) throw new Error('snapshot returned a different window');
     const nodes: Node[] = Array.isArray(snap?.controls) ? snap.controls : [];
     if (!nodes.length && snap?.tree) findNode(snap.tree, (n) => (nodes.push(n), false));
+    verifyFixtureTitle(target, ready.supportTitle, nodes);
     const field = nodes.find((n) => !!refOf(n) && /text|field|edit|combo/i.test(n.role ?? '') && (n.name ?? '').includes('QA Name'));
     const button = nodes.find((n) => !!refOf(n) && /button/i.test(n.role ?? '') && (n.name ?? '').includes('QA Apply'));
     if (!field || !button) {
