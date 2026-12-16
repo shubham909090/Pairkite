@@ -9,19 +9,26 @@ func click() -> Bool {
           AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
           Int(app.processIdentifier) == args[1],
           let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] else {return false}
-    var windows: [(Int,CGRect,Int)] = []
+    var windows: [(Int,CGRect,Int,Int)] = []
     for entry in entries {
         guard let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
               let rect = CGRect(dictionaryRepresentation: bounds),
               let id = entry[kCGWindowNumber as String] as? Int,
               let pid = entry[kCGWindowOwnerPID as String] as? Int else {continue}
-        windows.append((id,rect,pid))
+        windows.append((id,rect,pid,entry[kCGWindowLayer as String] as? Int ?? -1))
     }
     guard let win = windows.first(where: {$0.0 == args[0] && $0.2 == args[1]}),
           abs(win.1.width * CGFloat(args[3]) / CGFloat(args[2]) - win.1.height) < 3 else {return false}
     let point = CGPoint(x: win.1.minX + (CGFloat(args[4])+0.5)*win.1.width/CGFloat(args[2]),
                         y: win.1.minY + (CGFloat(args[5])+0.5)*win.1.height/CGFloat(args[3]))
-    guard windows.first(where: {$0.1.contains(point)})?.0 == args[0],
+    // The Dock owns a screen-sized, click-through tracking window. Bounds
+    // alone cannot tell what receives input. Verify the actual AX hit PID
+    // and require the frontmost matching app window to be the shared one.
+    var hit: AXUIElement?
+    var hitPID: pid_t = 0
+    guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,
+          let hit, AXUIElementGetPid(hit,&hitPID) == .success, hitPID == app.processIdentifier,
+          windows.first(where: { ($0.3 == 0 || $0.2 == args[1]) && $0.1.contains(point) })?.0 == args[0],
           NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
           let down = CGEvent(mouseEventSource:nil, mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
           let up = CGEvent(mouseEventSource:nil, mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else {return false}
@@ -33,20 +40,20 @@ func click() -> Bool {
         Thread.sleep(forTimeInterval:0.10)
         var offset = 0
         while offset < units.count {
-        var end = min(offset + 16, units.count)
-        if end < units.count && (0xD800...0xDBFF).contains(units[end-1]) { end -= 1 }
-        let chunk = Array(units[offset..<end])
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
-              let now = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]],
-              let front = now.first(where:{ ($0[kCGWindowOwnerPID as String] as? Int)==args[1] && ($0[kCGWindowLayer as String] as? Int)==0 }),
-              (front[kCGWindowNumber as String] as? Int)==args[0],
-              let event = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true),
-              let release = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false) else {return false}
-        event.flags = []
-        event.keyboardSetUnicodeString(stringLength:chunk.count,unicodeString:chunk)
-        event.postToPid(app.processIdentifier)
-        release.postToPid(app.processIdentifier)
-        offset = end
+            var end = min(offset + 16, units.count)
+            if end < units.count && (0xD800...0xDBFF).contains(units[end-1]) { end -= 1 }
+            let chunk = Array(units[offset..<end])
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+                  let now = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]],
+                  let front = now.first(where:{ ($0[kCGWindowOwnerPID as String] as? Int)==args[1] && ($0[kCGWindowLayer as String] as? Int)==0 }),
+                  (front[kCGWindowNumber as String] as? Int)==args[0],
+                  let event = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true),
+                  let release = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false) else {return false}
+            event.flags = []
+            event.keyboardSetUnicodeString(stringLength:chunk.count,unicodeString:chunk)
+            event.postToPid(app.processIdentifier)
+            release.postToPid(app.processIdentifier)
+            offset = end
         }
     }
     return true

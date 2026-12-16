@@ -62,3 +62,16 @@ Each step prints a `[qa] PASS …` line. The last line is one of:
 - `fixture/main.cjs`: the Electron main process. It reports DOM and focus state over stdin/stdout.
 - `fixture/support.html`, `fixture/support.js`: the support window.
 - `fixture/decoy.html`, `fixture/decoy.js`: the decoy foreground window.
+
+### Visual input on macOS
+
+At final verification, use a Mac with Accessibility already authorized for the launching terminal. This opens two local fixture windows with a temporary profile. It sends one click and a Unicode line, brings a different window forward and checks that a fresh attempt against the covered target fails without typing into either window. It never requests a screen recording or reads other apps' contents.
+
+```sh
+npm run build
+profile=$(mktemp -d)
+env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron qa/native/visual-mac.cjs "--user-data-dir=$profile" --use-mock-keychain
+rm -rf "$profile"
+```
+
+Set `PAIRKITE_POINT` to the absolute path of a packaged PairkitePoint to check the actual bundled helper.
