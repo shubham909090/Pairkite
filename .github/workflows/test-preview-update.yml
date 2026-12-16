@@ -34,6 +34,7 @@ jobs:
       - name: Verify app launch and control through an approved session
         env:
           WH_QA_PAIRED_UI: '1'
+          PAIRKITE_QA_START: '1'
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           TD_QA_TIMEOUT_MS: '225000'
         timeout-minutes: 4

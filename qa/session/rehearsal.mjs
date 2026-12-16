@@ -420,11 +420,26 @@ async function pairedDesktop(host, helper) {
       assert.equal(editorView.windowId, editor.windowId);
       assert.ok(editorView.controls.some(c => c.ref), 'Notepad returned no usable controls');
       pass('launched a new Notepad from MCP and read its controls after the launch call returned');
+      if (process.env.PAIRKITE_QA_START === '1') {
+        // This changes focus. Only exercise the real Start menu on the disposable Windows desktop.
+        const panel = await call('remote_surface', { surface: 'start-menu' });
+        assert.equal(panel.surface, 'start-menu');
+        await eventually('visible Windows Start menu', async () => {
+          const { windows } = await call('remote_windows');
+          assert.ok(windows.some(w => /StartMenuExperienceHost/i.test(w.app) || w.title === 'Start'),
+            'No Start menu window after opening the surface');
+        });
+        pass('opened Start through MCP and found its window');
+      }
     }
     await host.page.uncheck('#a-interact');
     await eventually('interact revoke', async () => assert.equal((await cli(helper, 'session')).grants.interact, false));
     await call('remote_click', { ref: button.ref }, true);
     if (process.platform === 'win32') await call('remote_launch', { app: 'Notepad' }, true);
+    if (process.platform === 'win32' && process.env.PAIRKITE_QA_START === '1') {
+      await call('remote_surface', { surface: 'start-menu' }, true);
+      pass('refused Start after app control was revoked');
+    }
     await checkState();
     pass('paired MCP set the fixture value and invoked the button once without focus, then refused after revocation');
   } finally {
