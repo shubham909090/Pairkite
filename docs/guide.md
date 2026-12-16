@@ -61,6 +61,9 @@ An older preview can have the same name with a different signature. If relaunchi
 | --- | --- |
 | Join stays disabled | Copy the whole invite, including the `WH2-` prefix and original letter case. Check for a network settings warning. Create a fresh code if the previous one expired. |
 | The agent has no Pairkite tools | Keep the helper app open, check **Agent setup**, then restart the agent. If you moved the app, remove the stale entry using the command shown there before adding it again. |
+| An app closes as soon as the command finishes | The terminal cleans up background processes. Use `remote_launch` with the installed app name, then `remote_windows` to find its window. On Windows use the name shown in Start. |
+| Opening Start reports `POLICY_DENIED` | Update both computers to 0.4.2 or later. With **Use your apps** allowed, request `remote_surface` with `start-menu`. This opens the menu visibly. Leave Pairkite running as a normal user. |
+| A snapshot contains text but no picture | A snapshot lists controls. Pairkite has no built-in screenshot or recording transfer. |
 | Several Mac windows share the same app name | Use the window ID and inspect the accessible document title before acting. Stop if you cannot confirm the intended window. |
 | A window has no controls | On a Mac, check Accessibility on the host. On Windows, use a normal, unlocked session. Some Chromium apps need a few seconds to publish their controls. A custom canvas or an elevated app may expose none. |
 | A field changed but the app did not react | Read another snapshot and confirm the effect with the host. Some apps depend on keyboard events. Avoid repeating an action that might have already submitted data. |

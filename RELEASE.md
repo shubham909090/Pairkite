@@ -4,6 +4,8 @@
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.2) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49898887902) · [Build source](https://github.com/shubham909090/Pairkite/commit/6c02364279d2143bbc221d205e1e5670145b1792)
 
+The [published Windows update test](https://github.com/shubham909090/Pairkite/actions/runs/49901260505) installed the public 0.4.0 release, selected **Check for updates** and **Restart to update v0.4.2**, and verified a new 0.4.2 process and a working CLI. A separate session test in the same job opened Notepad and read its controls. On Apple silicon, the installed 0.4.1 app updated in place and reopened with an application archive identical to the 0.4.2 build. macOS prompted for Keychain access when loading the saved pairing.
+
 The helper in 0.4.0 and 0.4.1 misread the app name in a launch request as a window filter. Version 0.4.2 routes it to the host. The Windows rehearsal uses MCP to open a new Notepad, reads its controls after the launch call returns, and checks that withdrawing app access blocks another launch. The host can open an explicitly requested system panel in the foreground. Running Pairkite as an administrator is unnecessary.
 
 The Mac native fixture reported one unconfirmed edit when tested against 0.4.1. A fresh run against 0.4.2 verified the field, a single button action and unchanged focus. A Windows rehearsal once exited without diagnostics on a session lookup. The harness now records exit information on that error without printing command arguments. Always recheck the state after an uncertain action.
