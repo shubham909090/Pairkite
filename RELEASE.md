@@ -1,10 +1,30 @@
 # Pairkite verification
 
+## Pairkite 0.4.2 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.2) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49898887902) · [Build source](https://github.com/shubham909090/Pairkite/commit/6c02364279d2143bbc221d205e1e5670145b1792)
+
+The helper in 0.4.0 and 0.4.1 misread the app name in a launch request as a window filter. Version 0.4.2 routes it to the host. The Windows rehearsal uses MCP to open a new Notepad, reads its controls after the launch call returns, and checks that withdrawing app access blocks another launch. The host can open an explicitly requested system panel in the foreground. Running Pairkite as an administrator is unnecessary.
+
+The Mac native fixture reported one unconfirmed edit when tested against 0.4.1. A fresh run against 0.4.2 verified the field, a single button action and unchanged focus. A Windows rehearsal once exited without diagnostics on a session lookup. The harness now records exit information on that error without printing command arguments. Always recheck the state after an uncertain action.
+
 ## Pairkite 0.4.1 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.1) · [Windows and Mac checks](https://github.com/shubham909090/Pairkite/actions/runs/49896685082) · [Build source](https://github.com/shubham909090/Pairkite/commit/84581381761eeb2eedc0a224595ebd8d9247b7a3)
 
 A small Windows Electron window could take eight seconds to publish its controls on every read. After a successful fallback Pairkite remembers which method worked for that window and process. It reads the controls again every time. A blank document triggers the original activation and retry path. The Mac client cleans up staged ZIPs and passes its profile through restart. A local session lookup now times out after five seconds if a system prompt blocks the app.
+
+### Windows host timing
+
+The [comparison run](https://github.com/shubham909090/Pairkite/actions/runs/49897131470) alternated builds on a single disposable Windows machine. These are median times after warm-up, measured inside the host. The three small Electron fixtures specifically exercise the slow accessibility fallback. Network delay, CLI startup and approval time are excluded. Other apps can behave differently.
+
+| Task | Samples per build | 0.3.1 | 0.4.1 |
+| --- | ---: | ---: | ---: |
+| Read three windows concurrently, per request | 18 | 16,221 ms | 215 ms |
+| Same reads while a shell command runs | 9 | 17,262 ms | 228 ms |
+| PowerShell arithmetic | 6 | 257 ms | 224 ms |
+
+### Upgrade test
 
 A [disposable Windows test](https://github.com/shubham909090/Pairkite/actions/runs/49894478117) selected **Check for updates** in a lower-version test build, selected **Restart to update**, and verified a new 0.4.0 process and working CLI. On Mac, the 0.4.0 archive downloaded inside the app and replaced the test copy. Reading a saved pairing after restart can require local Keychain approval. Keep the installed app in Applications.
 
@@ -99,13 +119,13 @@ Download the installer and `SHA256SUMS` from the same release. From the folder c
 On Windows in PowerShell, run
 
 ```powershell
-Get-FileHash .\Pairkite-Setup-0.4.1-x64.exe -Algorithm SHA256
+Get-FileHash .\Pairkite-Setup-0.4.2-x64.exe -Algorithm SHA256
 ```
 
 On macOS, run
 
 ```sh
-shasum -a 256 Pairkite-0.4.1-arm64.dmg
+shasum -a 256 Pairkite-0.4.2-arm64.dmg
 ```
 
 ## Reproduce
