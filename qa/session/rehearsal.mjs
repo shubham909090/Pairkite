@@ -447,10 +447,12 @@ async function pairedDesktop(host, helper) {
       await eventually('complete input delivered once',verifyTyped,3000);
       await cliFails(helper,/fresh photo/i,'point',photo.frame,String(targetPoint.x),String(targetPoint.y));
       const fresh=await call('remote_visual',{action:'photo'});
-      fixture.stdin.write('{"type":"focusSupport"}\n');
-      assert.equal((await receive('frontChanged')).value,'support');
+      fixture.stdin.write('{"type":"moveFocus"}\n');
+      assert.equal((await receive('frontChanged')).value,true);
       await cliFails(helper,/front|target changed|focus/i,'point',fresh.frame,String(targetPoint.x),String(targetPoint.y),'must not arrive');
       await verifyTyped();
+      fixture.stdin.write('{"type":"frontText"}\n');
+      assert.equal((await receive('frontText')).value,'');
       pass('changing foreground between photo and action blocks physical input');
       const clip=await call('remote_visual',{action:'clip',seconds:2});
       verifyFile(clip.path,'1a45dfa3');

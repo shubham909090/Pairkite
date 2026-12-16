@@ -17,6 +17,7 @@ const DECOY_TITLE = `Pairkite QA Decoy ${nonce}`;
 const focusEvents = { support: 0, decoy: 0 };
 let support;
 let decoy;
+let foreground;
 
 function send(msg) {
   process.stdout.write(JSON.stringify(msg) + '\n');
@@ -108,10 +109,17 @@ app.whenReady().then(async () => {
       decoy.show();
       decoy.focus();
       send({type:'focused'});
-    }else if(req.type==='focusSupport'){
-      support.show();
-      support.focus();
-      send({type:'frontChanged',value:whichFocused()});
+    }else if(req.type==='moveFocus'){
+      // Leave the background fixture untouched so its zero-focus invariant
+      // still covers the whole session. A third window takes the keyboard.
+      foreground = makeWindow('Pairkite QA Foreground', 'decoy.html', {x:540,y:80});
+      await new Promise(resolve=>foreground.once('ready-to-show',resolve));
+      foreground.show();
+      foreground.focus();
+      await foreground.webContents.executeJavaScript("document.querySelector('input').focus()");
+      send({type:'frontChanged',value:foreground.isFocused()});
+    }else if(req.type==='frontText'){
+      send({type:'frontText',value:await foreground.webContents.executeJavaScript("document.querySelector('input').value")});
     }else if(req.type==='pointText'){
       send({type:'pointText',value:await decoy.webContents.executeJavaScript("document.querySelector('input').value")});
     }else if(req.type==='pointCount'){
