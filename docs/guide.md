@@ -71,11 +71,15 @@ An older preview can have the same name with a different signature. If relaunchi
 
 **Copy for agent** works from Agent setup or the connected helper screen. Paste the prompt into a coding agent running on the helper computer. It checks for Pairkite tools first. If needed it uses two local commands with the correct application path for the current platform. The prompt contains the local executable path, which may include your username. It includes no invite, comparison code or remote computer name. Choose **Show prompt** to inspect it first.
 
-For ongoing use, add Pairkite once from Agent setup and restart the client if needed. The MCP server gives the agent startup instructions. Clients with resource support can also read `windowharbor://guide`. For a client with only a terminal, `--cli guide` prints the same Markdown offline. Neither needs a running desktop session. Use `--cli session` after opening Pairkite to check the connection.
+For ongoing use, add Pairkite once from Agent setup and restart the client if needed. New entries use `pairkite`. If your client already has a `windowharbor` entry for this copy, it still works. If it points to an older copy, review the path before removing the old entry and adding Pairkite.
+
+**Temporary tests** use a separate profile. Choose **Copy for agent** in the connected window each time you start a new test. Its two commands point at that profile and stop working when the test folder is removed. Don't register that folder permanently.
+
+The MCP server gives the agent startup instructions. Clients with resource support can also read `pairkite://guide`. For a client with only a terminal, `--cli guide` prints the same Markdown offline. Neither needs a running desktop session. Use `--cli session` after opening Pairkite to check the connection.
 
 While disconnected, `remote_session` and `--cli session` can return a `stage` and a short `hint`. For example, `ready` means the invite looks complete and still needs **Join**. The agent never needs the invite or the six digits.
 
-The [optional skill](../skills/windowharbor/SKILL.md) ships in the app's resources under `skills/windowharbor/SKILL.md`. The app does not edit skill folders or project instructions. An agent with neither MCP nor local command execution can read the guide but cannot operate the app.
+The [optional skill](../skills/pairkite/SKILL.md) ships in the app's resources under `skills/pairkite/SKILL.md`. The app does not edit skill folders or project instructions. An agent with neither MCP nor local command execution can read the guide but cannot operate the app.
 
 ## Agent interface
 

@@ -132,9 +132,9 @@
             <div class="snippet"><code class="wrap prompt" id="setup-agent-prompt"></code></div>
           </details>
         </div>
-        <h2 class="eyebrow setup-or">Or add once</h2>
-        <p class="note" id="setup-note" hidden></p>
-        <div class="agents" id="setup-detected">
+        <h2 class="eyebrow setup-or" data-setup-persistent>Or add once</h2>
+        <p class="note" id="setup-note" data-setup-persistent hidden></p>
+        <div class="agents" id="setup-detected" data-setup-persistent>
           <article class="agent" data-agent="claude" id="setup-claude">
             <div class="agent-head">
               <span class="agent-mark">CC</span>
@@ -173,8 +173,8 @@
             </details>
           </article>
         </div>
-        <p class="small none-found" id="setup-none" hidden>Claude Code and Codex aren't on this computer. Copy for agent works with any agent.</p>
-        <details class="manual" id="setup-manual">
+        <p class="small none-found" id="setup-none" data-setup-persistent hidden>Claude Code and Codex aren't on this computer. Copy for agent works with any agent.</p>
+        <details class="manual" id="setup-manual" data-setup-persistent>
           <summary>Other MCP apps</summary>
           <div class="agents" id="setup-manual-list">
             <article class="agent">
@@ -297,11 +297,13 @@
         <div class="pills" id="helper-grants" aria-label="Allowed"></div>
         <button class="primary big handoff-btn" id="helper-agent-copy" disabled>Copy for agent</button>
         <p class="quiet-line agent-note" id="helper-agent-status" aria-live="polite">Paste into your agent's chat.</p>
-        <details class="setup-details">
+        <details class="setup-details" data-setup-persistent>
           <summary>Setup commands</summary>
-          <div class="snippet"><span class="snippet-label">Claude Code</span><code id="snip-claude"></code><button class="secondary small-btn" data-copy="snip-claude">Copy</button></div>
-          <div class="snippet"><span class="snippet-label">Codex</span><code id="snip-codex"></code><button class="secondary small-btn" data-copy="snip-codex">Copy</button></div>
-          <div class="snippet"><span class="snippet-label">Other (stdio)</span><code id="snip-raw"></code><button class="secondary small-btn" data-copy="snip-raw">Copy</button></div>
+          <div class="cmd-list">
+            <div class="snippet"><span class="snippet-label" id="snip-claude-label">Claude Code</span><code id="snip-claude" aria-labelledby="snip-claude-label"></code><button class="secondary small-btn" data-copy="snip-claude" aria-label="Copy Claude Code command">Copy</button></div>
+            <div class="snippet"><span class="snippet-label" id="snip-codex-label">Codex</span><code id="snip-codex" aria-labelledby="snip-codex-label"></code><button class="secondary small-btn" data-copy="snip-codex" aria-label="Copy Codex command">Copy</button></div>
+            <div class="snippet"><span class="snippet-label" id="snip-raw-label">Other (stdio)</span><code id="snip-raw" aria-labelledby="snip-raw-label"></code><button class="secondary small-btn" data-copy="snip-raw" aria-label="Copy stdio command">Copy</button></div>
+          </div>
         </details>
         <button class="secondary big" id="helper-end">Disconnect</button>
         <details class="log card" open>

@@ -11,8 +11,10 @@
 import type { UpdateStatus } from '../shared/updates';
 
 export const UPDATE_OWNER = 'shubham909090';
-// The GitHub repository keeps its pre-rename name; releases and update feeds live there.
-export const UPDATE_REPO = 'WindowHarbor';
+export const UPDATE_REPO = 'Pairkite';
+// The pre-rename repository name. GitHub redirects it to UPDATE_REPO, so a signed build whose
+// app-update.yml still names it stays in signed mode; the feed itself always uses UPDATE_REPO.
+export const LEGACY_UPDATE_REPO = 'WindowHarbor';
 export const RELEASES_URL = `https://github.com/${UPDATE_OWNER}/${UPDATE_REPO}/releases`;
 export const RELEASES_API = `https://api.github.com/repos/${UPDATE_OWNER}/${UPDATE_REPO}/releases?per_page=20`;
 
@@ -43,7 +45,8 @@ function signedReleaseBuild(facts: ModeFacts): boolean {
     return false;
   }
   const yml = parseAppUpdateYml(facts.appUpdateYml);
-  if (!yml || yml.provider !== 'github' || yml.owner !== UPDATE_OWNER || yml.repo !== UPDATE_REPO) return false;
+  if (!yml || yml.provider !== 'github' || yml.owner !== UPDATE_OWNER) return false;
+  if (yml.repo !== UPDATE_REPO && yml.repo !== LEGACY_UPDATE_REPO) return false;
   // Without publisherName electron-updater skips the Windows signature check: never auto-install then.
   return facts.platform !== 'win32' || yml.publisherName.length > 0;
 }

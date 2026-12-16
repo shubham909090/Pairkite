@@ -1,8 +1,8 @@
 # Session rehearsal on localhost
 
-An end-to-end run of a full WindowHarbor session between **two real app instances** on one machine:
+An end-to-end run of a full Pairkite session between **two real app instances** on one machine:
 invite → matching verification codes → host approval → native status → shell refused/approved/denied →
-live revoke → stop from the banner. It checks the helper's agent entry points (`--cli` and `--mcp`) at each stage.
+live revoke → stop from the banner. It checks the helper's agent entry points (`--cli` and `--mcp`) at each stage. The connected test starts MCP with the exact command and arguments from Agent setup. The lock-screen run also verifies that temporary profiles offer only **Copy for agent** and that the prompt keeps the correct profile path, including spaces.
 
 This is a separate dev-only package. It is not part of the app bundle (`electron-builder.yml` ships only `dist/`
 and `package.json`), not part of `npm test` or `npm run check`, and runs as a separate CI step.
@@ -29,8 +29,8 @@ Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devt
 
 - macOS or Windows (the native `status` step needs one), Node 22 or later.
 - The repo's own dependencies are installed (`npm ci` in the repo root) and the app is built.
-- An unlocked desktop. Two WindowHarbor windows and a banner open for about 15–30 seconds. Don't click them.
-- Run it alone. Don't run a second copy or a normal WindowHarbor session at the same time.
+- An unlocked desktop. Two Pairkite windows and a banner open for about 15–30 seconds. Don't click them.
+- Run it alone. Don't run a second copy or a normal Pairkite session at the same time.
 - Only the optional Mac desktop test requires Accessibility. The default rehearsal checks `status` without requesting permissions.
 
 ## Run

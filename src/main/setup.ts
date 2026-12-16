@@ -6,17 +6,26 @@
 // Safety rules enforced here:
 //  - Only two known clients (Claude Code, Codex); the renderer can name one, nothing else.
 //  - The server entry is always this app's own executable with --mcp (from main).
-//  - Never overwrite: an existing "windowharbor" entry (or an unreadable config) blocks registration.
+//  - Never overwrite: an existing "pairkite" entry, a legacy "windowharbor" one (or an unreadable
+//    config) blocks registration.
 //  - No shell. On Windows only a real .exe is run; npm .cmd shims get manual instructions,
 //    unless the official package's own native .exe sits behind the shim.
 //  - Detection only reads files and folders. Nothing is executed until the person confirms.
 //  - An entry for a different copy (stale path, e.g. an earlier WindowHarbor install) is reported, never replaced.
-//  - The entry keeps its pre-rename name "windowharbor" so existing registrations keep working.
+//  - New entries are named "pairkite". A legacy "windowharbor" entry for this same command still
+//    counts as set up, so earlier registrations keep working and are never duplicated.
+//  - A window started with --user-data-dir gets that exact folder in every command (MCP, CLI, T3,
+//    Copy for agent) as one --user-data-dir=<path> argument: no environment variables, spaces kept.
+//  - A temporary pk-trial-* profile is never offered permanent registration: Copy for agent instead.
 //  - Success is reported only when the entry is actually in the config afterwards.
 
 import path from 'node:path';
 
-export const SERVER_NAME = 'windowharbor';
+export const SERVER_NAME = 'pairkite';
+/** Names used before the rename. Still recognised, never written. */
+export const LEGACY_SERVER_NAMES: readonly string[] = ['windowharbor'];
+
+const USER_DATA_PREFIX = '--user-data-dir=';
 
 export type ClientId = 'claude' | 'codex';
 export const CLIENT_IDS: readonly ClientId[] = ['claude', 'codex'];
@@ -24,6 +33,30 @@ export const CLIENT_IDS: readonly ClientId[] = ['claude', 'codex'];
 export interface AgentCommand {
   command: string;
   args: string[];
+}
+
+/**
+ * This app's MCP command. An explicitly chosen profile folder travels as a single
+ * `--user-data-dir=<absolute path>` argument, so every agent reaches this window's profile.
+ */
+export function buildAgentCommand(opts: { execPath: string; appPath?: string; userDataDir?: string }): AgentCommand {
+  const args = [
+    ...(opts.appPath ? [opts.appPath] : []),
+    ...(opts.userDataDir ? [`${USER_DATA_PREFIX}${opts.userDataDir}`] : []),
+    '--mcp',
+  ];
+  return { command: opts.execPath, args };
+}
+
+/** The explicit profile folder in the command, or undefined for the default profile. */
+export function profileDir(agent: AgentCommand): string | undefined {
+  const arg = agent.args.find((a) => a.startsWith(USER_DATA_PREFIX));
+  return arg === undefined ? undefined : arg.slice(USER_DATA_PREFIX.length);
+}
+
+/** True for a throwaway test profile such as /tmp/pk-trial-XXXX (scripts/relay/trial.mjs). */
+export function isTemporaryProfile(dir: string | undefined): boolean {
+  return !!dir && dir.split(/[\\/]+/).some((segment) => /^pk-trial-/i.test(segment));
 }
 
 export interface RunResult {
@@ -72,6 +105,8 @@ export interface ClientStatus {
   registration: Registration;
   /** True when an entry exists but points to a different copy, e.g. an earlier WindowHarbor (reported as 'unknown'). */
   stale?: boolean;
+  /** Name of the existing entry: "pairkite", or a legacy name such as "windowharbor". */
+  entryName?: string;
   /** The command line of an existing entry, when it could be read. */
   registeredCommand?: string;
   /** True when a click can add it for the person. */
@@ -88,6 +123,10 @@ export interface SetupStatus {
   command: string;
   args: string[];
   clients: ClientStatus[];
+  /** The explicit --user-data-dir folder every command targets, or undefined for the default profile. */
+  profile?: string;
+  /** True for a temporary pk-trial-* profile: no permanent registration is offered. */
+  temporaryProfile: boolean;
   /** Prompt for T3 Code's agent, which manages T3's own MCP settings. */
   t3Prompt: string;
   /**
@@ -149,13 +188,23 @@ export function cliInvocation(agent: AgentCommand, sub: 'guide' | 'session', pla
 
 export function agentPromptText(agent: AgentCommand, platform: NodeJS.Platform): string {
   const shell = platform === 'win32' ? 'PowerShell' : 'a terminal';
+  const cli = [`   ${cliInvocation(agent, 'guide', platform)}`, `   ${cliInvocation(agent, 'session', platform)}`];
+  // Registered MCP tools may start a different profile; the CLI lines name this window's exact folder.
+  const steps = profileDir(agent)
+    ? [
+        `This Pairkite window uses its own profile folder, so use exactly these commands in ${shell} ` +
+          'instead of any Pairkite MCP tools you may have: the guide (read it), then the session check.',
+        ...cli,
+      ]
+    : [
+        `1. If you have the Pairkite MCP tools (server "${SERVER_NAME}", or "${LEGACY_SERVER_NAMES[0]}" from before), call remote_session.`,
+        `2. Otherwise, run these in ${shell}: the guide (read it), then the session check.`,
+        ...cli,
+      ];
   return [
     'Connect to Pairkite, which lets you help on another computer with that person\'s approval.',
     '',
-    '1. If you have the Pairkite MCP tools (server "windowharbor"), call remote_session.',
-    `2. Otherwise, run these in ${shell}: the guide (read it), then the session check.`,
-    `   ${cliInvocation(agent, 'guide', platform)}`,
-    `   ${cliInvocation(agent, 'session', platform)}`,
+    ...steps,
     '',
     'Only tell me whether it is connected and which permissions were granted. ' +
       'Do not look at windows or run other commands yet. Wait for my task.',
@@ -169,8 +218,8 @@ function addArgs(id: ClientId, agent: AgentCommand): string[] {
   return id === 'claude' ? ['mcp', 'add', '--scope', 'user', SERVER_NAME, ...server] : ['mcp', 'add', SERVER_NAME, ...server];
 }
 
-function removeArgs(id: ClientId): string[] {
-  return id === 'claude' ? ['mcp', 'remove', '--scope', 'user', SERVER_NAME] : ['mcp', 'remove', SERVER_NAME];
+function removeArgs(id: ClientId, name = SERVER_NAME): string[] {
+  return id === 'claude' ? ['mcp', 'remove', '--scope', 'user', name] : ['mcp', 'remove', name];
 }
 
 function configPath(id: ClientId, deps: SetupDeps): string {
@@ -191,17 +240,23 @@ function scopeText(id: ClientId, file: string): string {
 
 export interface RegisteredEntry {
   registration: Registration;
+  /** The entry's name, when registered. */
+  name?: string;
   /** The existing entry's command and args, when they could be read with confidence. */
   command?: string;
   args?: string[];
 }
 
 /** Reads the client's config without running anything. Never guesses "not registered" on error. */
-export function readRegistration(id: ClientId, file: string, deps: SetupDeps): Registration {
-  return readEntry(id, file, deps).registration;
+export function readRegistration(id: ClientId, file: string, deps: SetupDeps, name = SERVER_NAME): Registration {
+  return readEntry(id, file, deps, name).registration;
 }
 
-export function readEntry(id: ClientId, file: string, deps: SetupDeps): RegisteredEntry {
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function readEntry(id: ClientId, file: string, deps: SetupDeps, serverName = SERVER_NAME): RegisteredEntry {
   let text: string | undefined;
   try {
     text = deps.readFile(file);
@@ -213,22 +268,23 @@ export function readEntry(id: ClientId, file: string, deps: SetupDeps): Register
     try {
       const json = JSON.parse(text) as { mcpServers?: Record<string, unknown> };
       const servers = json && typeof json === 'object' ? json.mcpServers : undefined;
-      if (!servers || typeof servers !== 'object' || !Object.hasOwn(servers, SERVER_NAME)) return { registration: 'not-registered' };
-      const entry = servers[SERVER_NAME] as { command?: unknown; args?: unknown } | null;
+      if (!servers || typeof servers !== 'object' || !Object.hasOwn(servers, serverName)) return { registration: 'not-registered' };
+      const entry = servers[serverName] as { command?: unknown; args?: unknown } | null;
       const command = entry && typeof entry.command === 'string' ? entry.command : undefined;
       const rawArgs = entry?.args ?? [];
       const args = Array.isArray(rawArgs) && rawArgs.every((a) => typeof a === 'string') ? (rawArgs as string[]) : undefined;
-      return { registration: 'registered', command, args: command === undefined ? undefined : args };
+      return { registration: 'registered', name: serverName, command, args: command === undefined ? undefined : args };
     } catch {
       return { registration: 'unknown' };
     }
   }
-  // TOML: [mcp_servers.windowharbor], quoted forms, or a sub-table like [mcp_servers.windowharbor.env].
-  const name = `(?:${SERVER_NAME}|"${SERVER_NAME}"|'${SERVER_NAME}')`;
+  // TOML: [mcp_servers.pairkite], quoted forms, or a sub-table like [mcp_servers.pairkite.env].
+  const n = escapeRegex(serverName);
+  const name = `(?:${n}|"${n}"|'${n}')`;
   const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}\\s*[\\].]`, 'm');
-  const inline = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*(?:${SERVER_NAME}|"${SERVER_NAME}")\\s*[.=]`, 'm');
-  if (header.test(text) || inline.test(text)) return { registration: 'registered', ...codexEntry(text, name) };
-  // An inline table form (mcp_servers = { windowharbor = ... }) is rare; refuse to guess.
+  const inline = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*(?:${n}|"${n}")\\s*[.=]`, 'm');
+  if (header.test(text) || inline.test(text)) return { registration: 'registered', name: serverName, ...codexEntry(text, name) };
+  // An inline table form (mcp_servers = { pairkite = ... }) is rare; refuse to guess.
   if (/^\s*mcp_servers\s*=/m.test(text)) return { registration: 'unknown' };
   return { registration: 'not-registered' };
 }
@@ -247,7 +303,21 @@ function tomlString(token: string): string | undefined {
 
 const TOML_STRING = `"(?:[^"\\\\\\n]|\\\\.)*"|'[^'\\n]*'`;
 
-/** command/args of the plain [mcp_servers.windowharbor] table, only when written in the simple form Codex itself writes. */
+/**
+ * The entry that counts for this client: "pairkite" if present (or if the config cannot be read),
+ * otherwise a legacy "windowharbor" entry, otherwise not registered.
+ */
+export function findEntry(id: ClientId, file: string, deps: SetupDeps): RegisteredEntry {
+  const current = readEntry(id, file, deps, SERVER_NAME);
+  if (current.registration !== 'not-registered') return current;
+  for (const legacy of LEGACY_SERVER_NAMES) {
+    const entry = readEntry(id, file, deps, legacy);
+    if (entry.registration !== 'not-registered') return entry;
+  }
+  return current;
+}
+
+/** command/args of the plain [mcp_servers.<name>] table, only when written in the simple form Codex itself writes. */
 function codexEntry(text: string, name: string): { command?: string; args?: string[] } {
   const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}\\s*\\]\\s*(?:#.*)?$`).test(line));
@@ -467,28 +537,37 @@ export function findCli(id: ClientId, deps: SetupDeps): FoundCli | undefined {
 export function validateAgentCommand(agent: AgentCommand, platform: NodeJS.Platform): void {
   const p = platform === 'win32' ? path.win32 : path.posix;
   if (!p.isAbsolute(agent.command)) throw new Error('The Pairkite path is not absolute.');
-  const last = agent.args.at(-1);
-  if (last !== '--mcp' || agent.args.length > 2 || agent.args.slice(0, -1).some((arg) => !p.isAbsolute(arg))) {
-    throw new Error('Unexpected Pairkite command.');
-  }
+  const [last, ...rest] = [...agent.args].reverse();
+  rest.reverse();
+  // [app path (dev builds)] [--user-data-dir=<absolute path>] --mcp, in that order.
+  const profile = rest.at(-1)?.startsWith(USER_DATA_PREFIX) ? rest.pop()!.slice(USER_DATA_PREFIX.length) : undefined;
+  if (last !== '--mcp' || rest.length > 1 || rest.some((arg) => !p.isAbsolute(arg))) throw new Error('Unexpected Pairkite command.');
+  if (profile !== undefined && !p.isAbsolute(profile)) throw new Error('The Pairkite profile folder is not absolute.');
+  if ([agent.command, ...agent.args].some((part) => /[\0\r\n]/.test(part))) throw new Error('Unexpected Pairkite command.');
 }
 
 export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps, allowRegister: boolean): ClientStatus {
   const file = configPath(id, deps);
-  const entry = readEntry(id, file, deps);
+  const entry = findEntry(id, file, deps);
+  const entryName = entry.name ?? SERVER_NAME;
+  const temporary = isTemporaryProfile(profileDir(agent));
   const stale = entry.registration === 'registered' && sameEntry(entry, agent, deps.platform) === false;
   // A stale entry is not "Ready": the agent would start a Pairkite that is not this one.
   const registration: Registration = stale ? 'unknown' : entry.registration;
   const registeredCommand = entry.command !== undefined ? commandLine([entry.command, ...(entry.args ?? [])], deps.platform) : undefined;
-  const removeCommand = commandLine([id, ...removeArgs(id)], deps.platform);
+  const removeCommand = commandLine([id, ...removeArgs(id, entryName)], deps.platform);
   const manualCommand = commandLine([id, ...addArgs(id, agent)], deps.platform);
   const cli = findCli(id, deps);
   let reason: string | undefined;
   if (registration === 'registered') reason = undefined;
   else if (stale)
     reason =
-      `${CLIENT_NAMES[id]} already has a "${SERVER_NAME}" entry for a different copy of Pairkite or an earlier WindowHarbor install (${registeredCommand}), so Pairkite will not change it. ` +
+      `${CLIENT_NAMES[id]} already has a "${entryName}" entry for a different copy of Pairkite or an earlier WindowHarbor install (${registeredCommand}), so Pairkite will not change it. ` +
       `To update it, run: ${removeCommand} and then the command below.`;
+  else if (temporary)
+    reason =
+      `This window uses a temporary test profile (${profileDir(agent)}), so Pairkite does not add it to ${CLIENT_NAMES[id]} permanently. ` +
+      'Use Copy for agent instead.';
   else if (!allowRegister) reason = 'One-click setup is available in the installed app.';
   else if (registration === 'unknown') reason = `Could not read ${file}, so Pairkite will not change it.`;
   else if (!cli) reason = `${CLIENT_NAMES[id]} was not found on this computer.`;
@@ -501,8 +580,9 @@ export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps,
     cliPath: cli?.path,
     registration,
     ...(stale ? { stale: true } : {}),
+    ...(entry.name !== undefined ? { entryName: entry.name } : {}),
     ...(registeredCommand !== undefined ? { registeredCommand } : {}),
-    canRegister: allowRegister && registration === 'not-registered' && !!cli?.runnable,
+    canRegister: allowRegister && !temporary && registration === 'not-registered' && !!cli?.runnable,
     reason,
     manualCommand,
     removeCommand,
@@ -512,19 +592,28 @@ export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps,
 export function setupStatus(agent: AgentCommand, deps: SetupDeps, allowRegister: boolean): SetupStatus {
   validateAgentCommand(agent, deps.platform);
   const argsJson = JSON.stringify(agent.args);
+  const profile = profileDir(agent);
+  const temporaryProfile = isTemporaryProfile(profile);
+  const agentPrompt = agentPromptText(agent, deps.platform);
+  const legacy = LEGACY_SERVER_NAMES.join(' or ');
   return {
     serverName: SERVER_NAME,
     command: agent.command,
     args: [...agent.args],
     clients: CLIENT_IDS.map((id) => clientStatus(id, agent, deps, allowRegister)),
-    t3Prompt:
-      `Please add a stdio MCP server for T3 Code's agents using t3_mcp_server_update. ` +
-      `Name: ${SERVER_NAME}. Command: ${JSON.stringify(agent.command)}. Args: ${argsJson}. ` +
-      `If a server named ${SERVER_NAME} already exists, leave it unchanged and tell me. ` +
-      `Do not edit any config files directly. ` +
-      `Then call remote_session once (start a new chat if its tools are not available here yet), ` +
-      `tell me only whether it is connected and which permissions were granted, and wait for my task.`,
-    agentPrompt: agentPromptText(agent, deps.platform),
+    ...(profile !== undefined ? { profile } : {}),
+    temporaryProfile,
+    // A temporary profile is gone after the test: never ask T3 to remember it.
+    t3Prompt: temporaryProfile
+      ? agentPrompt
+      : `Please add a stdio MCP server for T3 Code's agents using t3_mcp_server_update. ` +
+        `Name: ${SERVER_NAME}. Command: ${JSON.stringify(agent.command)}. Args: ${argsJson}. ` +
+        `Use these args exactly as given, each as one argument. ` +
+        `If a server named ${SERVER_NAME} (or ${legacy}, its earlier name) already exists, leave it unchanged and tell me. ` +
+        `Do not edit any config files directly. ` +
+        `Then call remote_session once (start a new chat if its tools are not available here yet), ` +
+        `tell me only whether it is connected and which permissions were granted, and wait for my task.`,
+    agentPrompt,
     cliGuide: cliInvocation(agent, 'guide', deps.platform),
     cliSession: cliInvocation(agent, 'session', deps.platform),
     jsonSnippet: JSON.stringify({ mcpServers: { [SERVER_NAME]: { command: agent.command, args: agent.args } } }, null, 2),

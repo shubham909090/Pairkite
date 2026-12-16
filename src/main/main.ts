@@ -6,7 +6,7 @@ import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, safeStorage, scre
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
 import { type CliCommand, parseCliArgs } from '../agent/cli';
-import { guideMarkdown } from '../agent/guide';
+import { GUIDE_URI, guideMarkdown } from '../agent/guide';
 import { serveStdio } from '../agent/mcpServer';
 import { openStdin } from '../agent/stdin';
 import type { LocalRequest } from '../agent/tools';
@@ -24,6 +24,7 @@ import { launchRefusal } from './launchGuard';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
 import { type NetworkConfigResult, loadNetworkConfig } from './networkConfig';
 import { keepLegacyProfile } from './profile';
+import { buildAgentCommand } from './setup';
 import { setupHandler } from './setupIpc';
 import { createAppUpdates } from './updateElectron';
 
@@ -263,8 +264,8 @@ function runDesktopApp(): void {
       return helper.connected
         ? { connected: true, helping: helper.hostName, grants: helper.grants }
         : helperStage
-          ? { connected: false, stage: helperStage, hint: helperStageHint(helperStage), guide: 'windowharbor://guide (or --cli guide)' }
-          : { connected: false, hint: DISCONNECTED_HINT, guide: 'windowharbor://guide (or --cli guide)' };
+          ? { connected: false, stage: helperStage, hint: helperStageHint(helperStage), guide: `${GUIDE_URI} (or --cli guide)` }
+          : { connected: false, hint: DISCONNECTED_HINT, guide: `${GUIDE_URI} (or --cli guide)` };
     }
     if (local?.kind !== 'engine') throw new Error('Unknown request');
     if (!helper.connected) throw new Error(`Pairkite is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
@@ -702,10 +703,14 @@ function runDesktopApp(): void {
     updates.start();
   });
 
+  // An explicit --user-data-dir is passed on as one argument, so agents reach this window's
+  // profile (its IPC endpoint) and never the default one. No environment variables involved.
   function agentCommand(): { command: string; args: string[] } {
-    return app.isPackaged
-      ? { command: process.execPath, args: ['--mcp'] }
-      : { command: process.execPath, args: [app.getAppPath(), '--mcp'] };
+    return buildAgentCommand({
+      execPath: process.execPath,
+      appPath: app.isPackaged ? undefined : app.getAppPath(),
+      userDataDir: app.commandLine.hasSwitch('user-data-dir') ? path.resolve(app.getPath('userData')) : undefined,
+    });
   }
 
   // Read once: a broken network.json blocks sharing and joining until it is fixed and the app restarts.

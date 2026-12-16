@@ -1,4 +1,4 @@
-// Disposable Electron fixture for the WindowHarbor native smoke test.
+// Disposable Electron fixture for the Pairkite native smoke test.
 // Opens a "support" window (labeled input + button) and a "decoy" window that
 // holds focus. Talks to the test runner over stdin/stdout, one JSON per line.
 'use strict';
@@ -11,8 +11,8 @@ app.commandLine.appendSwitch('force-renderer-accessibility', 'complete');
 
 const nonceArg = process.argv.find((a) => a.startsWith('--qa-nonce='));
 const nonce = nonceArg ? nonceArg.slice('--qa-nonce='.length) : 'manual';
-const SUPPORT_TITLE = `WindowHarbor QA Fixture ${nonce}`;
-const DECOY_TITLE = `WindowHarbor QA Decoy ${nonce}`;
+const SUPPORT_TITLE = `Pairkite QA Fixture ${nonce}`;
+const DECOY_TITLE = `Pairkite QA Decoy ${nonce}`;
 
 const focusEvents = { support: 0, decoy: 0 };
 let support;

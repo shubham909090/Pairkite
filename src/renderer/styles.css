@@ -422,7 +422,7 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 .pill.off { background: var(--well); color: var(--faint); }
 .agent-note { max-width: var(--col); }
 
-.setup-details { width: var(--col); max-width: 100%; margin-top: 8px; text-align: left; }
+.setup-details { width: 520px; max-width: 100%; margin-top: 8px; text-align: left; }
 .setup-details > summary, .cmd > summary, .manual > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; font-weight: 550; width: fit-content; }
 .setup-details > summary { margin: 0 auto; }
 .setup-details[open] > summary { margin-bottom: 10px; }
@@ -473,21 +473,35 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 #helper-end { margin-top: 20px; }
 .note { color: var(--faint); font-size: 12.5px; margin: -4px 0 12px; width: 520px; max-width: 100%; }
 
-.snippet { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: start; }
-.snippet-label { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+/* Commands wrap inside their well (no sideways scroll); Copy sits top-right of each, same width. */
+.snippet { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: start; min-width: 0; }
+.snippet-label { grid-column: 1 / -1; font-size: 12px; font-weight: 550; color: var(--muted); }
 .snippet code {
+  min-width: 0;
   font-family: var(--mono);
   font-size: 11.5px;
   line-height: 1.5;
   background: var(--well);
   border-radius: 7px;
   padding: 6px 8px;
-  white-space: nowrap;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
   user-select: all;
+  cursor: text;
 }
-.snippet code.wrap { white-space: normal; overflow-wrap: anywhere; grid-column: 1 / -1; }
-.snippet code.block { white-space: pre; }
+.snippet .small-btn { min-width: 58px; margin-top: 2px; }
+.snippet code.wrap { white-space: normal; grid-column: 1 / -1; user-select: text; }
+.snippet code.block { white-space: pre-wrap; }
+.snippet code.prompt { max-height: 7.5em; overflow-y: auto; }
+/* Connected helper: the three commands as one compact grouped list. */
+.cmd-list { display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-card); border-radius: 12px; }
+.cmd-list .snippet { padding: 10px 12px; }
+.cmd-list .snippet + .snippet { margin-top: 0; border-top: 1px solid var(--line); }
+/* Isolated trial profile: only "Copy for agent"; nothing that would persist outside the test. */
+body[data-trial] [data-setup-persistent] { display: none !important; }
+/* With only the handoff left, the short Agent setup view sits centered instead of top-aligned. */
+body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 
 /* The hint keeps a reserved line under the invite field, so the footer margin above stays small. */
 @media (max-height: 600px) {

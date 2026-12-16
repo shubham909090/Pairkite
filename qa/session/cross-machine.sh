@@ -2,14 +2,14 @@
 # Run from the source root, with this same revision on GitHub main.
 set -euo pipefail
 umask 077
-repo=shubham909090/WindowHarbor
+repo=shubham909090/Pairkite
 [[ $(uname) == Darwin && -f dist/main.js && -d qa/session/node_modules ]] || {
   echo 'Build the app and install qa/session dependencies on a Mac first.' >&2; exit 2
 }
 [[ $(git rev-parse HEAD) == "$(gh api "repos/$repo/commits/main" --jq .sha)" ]] || {
   echo 'Check out the same revision as main first.' >&2; exit 2
 }
-dir=$(mktemp -d /tmp/windowharbor-pair.XXXXXXXX)
+dir=$(mktemp -d /tmp/pairkite-pair.XXXXXXXX)
 helper=
 cleanup() {
   if [[ -n "$helper" ]]; then kill "$helper" 2>/dev/null || true; fi

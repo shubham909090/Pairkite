@@ -1,4 +1,4 @@
-// WindowHarbor native smoke test. Run from the repo root:  npx tsx qa/native/smoke.mts
+// Pairkite native smoke test. Run from the repo root:  npx tsx qa/native/smoke.mts
 // Exit codes: 0 pass, 1 fail, 2 unavailable (missing prerequisite or accessibility permission).
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

@@ -6,8 +6,8 @@ Electron window. It does not use Playwright, a network connection, or any new de
 ## What it does
 
 1. Starts `fixture/main.cjs` with Electron and renderer accessibility enabled at startup. It opens two windows, both titled with a random nonce:
-   - **WindowHarbor QA Fixture &lt;nonce&gt;**: a labeled `QA Name` input, a `QA Apply` button and a status line.
-   - **WindowHarbor QA Decoy &lt;nonce&gt;**: placed in front and focused.
+   - **Pairkite QA Fixture &lt;nonce&gt;**: a labeled `QA Name` input, a `QA Apply` button and a status line.
+   - **Pairkite QA Decoy &lt;nonce&gt;**: placed in front and focused.
 2. In a separate Node process (`smoke.mts`, run by tsx) it loads `createEngine` from `src/engine.ts` and:
    - runs `windows` and restricts the search to the fixture process. If macOS returns only the application name, the test selects that process’s unique background window while the decoy is focused. It verifies the random title in the accessibility tree before acting. It never prints or snapshots other applications.
    - runs `snapshot` on that window and finds the field and button refs.

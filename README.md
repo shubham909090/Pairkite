@@ -1,12 +1,12 @@
 # Pairkite
 
-[![Desktop checks](https://github.com/shubham909090/WindowHarbor/actions/workflows/verify-desktop.yml/badge.svg?branch=main)](https://github.com/shubham909090/WindowHarbor/actions/workflows/verify-desktop.yml) [![MIT license](https://img.shields.io/badge/license-MIT-12635d)](LICENSE)
+[![Desktop checks](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml/badge.svg?branch=main)](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml) [![MIT license](https://img.shields.io/badge/license-MIT-12635d)](LICENSE)
 
 **Help someone on another Mac or Windows PC with your coding agent.** Your agent can read app controls, fill fields and run commands. The person receiving help chooses access and can end the session at any time.
 
-[![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/WindowHarbor/raw/refs/heads/main/docs/pairkite.mp4)
+[![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4)
 
-[**Watch the walkthrough**](https://github.com/shubham909090/WindowHarbor/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
+[**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
 
 The walkthrough combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Our [Mac-to-Windows internet test](RELEASE.md#pairkite-test-builds) passed with a [relay configured on the Mac](docs/relay.md). The default build only tries a direct connection.
 
@@ -24,7 +24,7 @@ Drag the live bar anywhere on screen. Shrink it to keep only the live indicator,
 
 Pairkite is the new name for WindowHarbor. **The features above are in the [source build](#build-and-verify).** The older 0.2.1 preview still uses long invites and per-command prompts. Use the same version on both computers.
 
-[Windows x64 preview](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-Setup-0.2.1-x64.exe) · [Apple silicon preview](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-0.2.1-arm64.dmg) · [Checksums](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.2.1)
+[Windows x64 preview](https://github.com/shubham909090/Pairkite/releases/download/v0.2.1/WindowHarbor-Setup-0.2.1-x64.exe) · [Apple silicon preview](https://github.com/shubham909090/Pairkite/releases/download/v0.2.1/WindowHarbor-0.2.1-arm64.dmg) · [Checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.2.1)
 
 Use a spare account and test data. These builds lack trusted publisher signatures and Mac notarization. Respect the security settings on both computers.
 
@@ -65,7 +65,7 @@ For individual command review, turn off **For this session**.
 
 > Use WindowHarbor. Call remote_session and tell me whether I'm connected and what I'm allowed to do. Wait for my task. Never ask me to paste an invite here.
 
-The [agent guide](skills/windowharbor/SKILL.md) covers all seven tools and what to do if pairing stalls. The new buttons and offline guide are in source only.
+The [agent guide](skills/pairkite/SKILL.md) covers all seven tools and what to do if pairing stalls. The new buttons and offline guide are in source only.
 
 ## Before you share
 

@@ -53,8 +53,8 @@ extraResources:
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   # The agent guide, also bundled into dist/main.js; here for agents that read files directly.
-  - from: skills/windowharbor/SKILL.md
-    to: skills/windowharbor/SKILL.md
+  - from: skills/pairkite/SKILL.md
+    to: skills/pairkite/SKILL.md
 
 mac:
   category: public.app-category.utilities

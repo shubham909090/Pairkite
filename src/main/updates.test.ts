@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { UpdateStatus } from '../shared/updates';
 import {
   CancelledError,
+  RELEASES_API,
   RELEASES_URL,
   type SignedUpdater,
   type UpdateDeps,
@@ -16,7 +17,7 @@ import {
 } from './updates';
 
 const SIGNED_PKG = JSON.stringify({ name: 'windowharbor', windowHarborSignedUpdates: true });
-const YML_MAC = 'owner: shubham909090\nrepo: WindowHarbor\nprovider: github\nupdaterCacheDirName: windowharbor-updater\n';
+const YML_MAC = 'owner: shubham909090\nrepo: Pairkite\nprovider: github\nupdaterCacheDirName: windowharbor-updater\n';
 const YML_WIN = `${YML_MAC}publisherName:\n  - Shubham Temak\n`;
 const base = { packaged: true, platform: 'darwin' as const, customNetwork: false, packageJson: SIGNED_PKG, appUpdateYml: YML_MAC };
 
@@ -38,10 +39,13 @@ test('mode: signed only with the metadata flag and a matching app-update.yml (+ 
   assert.equal(decideMode({ ...base, appUpdateYml: undefined }).kind, 'manual');
   assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('shubham909090', 'someone-else') }).kind, 'manual');
   assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('github', 'generic') }).kind, 'manual');
+  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Pairkite', 'SomethingElse') }).kind, 'manual');
+  // A build whose app-update.yml still names the pre-rename repository (GitHub redirects it) stays signed.
+  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Pairkite', 'WindowHarbor') }).kind, 'signed');
 });
 
 test('app-update.yml parsing', () => {
-  assert.deepEqual(parseAppUpdateYml(YML_WIN), { provider: 'github', owner: 'shubham909090', repo: 'WindowHarbor', publisherName: ['Shubham Temak'] });
+  assert.deepEqual(parseAppUpdateYml(YML_WIN), { provider: 'github', owner: 'shubham909090', repo: 'Pairkite', publisherName: ['Shubham Temak'] });
   assert.deepEqual(parseAppUpdateYml('publisherName:\r\n  - \'A B\'\r\n  - C\r\nrepo: R\r\n')?.publisherName, ['A B', 'C']);
   assert.equal(parseAppUpdateYml(''), undefined);
 });
@@ -179,7 +183,8 @@ test('manual mode: announces newer previews and only opens the fixed Releases pa
   await h.controller.apply();
   assert.equal(h.calls.open, 1);
   assert.equal(h.calls.install, 0);
-  assert.ok(RELEASES_URL.startsWith('https://github.com/shubham909090/WindowHarbor/'));
+  assert.ok(RELEASES_URL.startsWith('https://github.com/shubham909090/Pairkite/'));
+  assert.equal(RELEASES_API, 'https://api.github.com/repos/shubham909090/Pairkite/releases?per_page=20');
   // Rescheduled once, for later.
   assert.equal(h.live().length, 1);
   assert.equal(h.live()[0].ms, 6 * 60 * 60 * 1000);

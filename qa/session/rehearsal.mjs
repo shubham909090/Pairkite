@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// WindowHarbor two-instance session rehearsal (dev-only, localhost-only). See README.md.
+// Pairkite two-instance session rehearsal (dev-only, localhost-only). See README.md.
 //
 // REAL:      two Electron instances of the built app (dist/), each with its own throwaway --user-data-dir;
 //            PeerJS signaling + WebRTC data channel through a local PeerServer and a loopback TURN relay;
@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import dgram from 'node:dgram';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,6 +34,8 @@ import { fileURLToPath } from 'node:url';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const VERBOSE = process.env.TD_QA_VERBOSE === '1';
 const SHOTS = process.env.TD_QA_SHOTS ? path.resolve(process.env.TD_QA_SHOTS) : undefined;
+// Reuse the lock rehearsal to cover a temporary helper profile with spaces.
+const trial = process.env.TD_QA_STOP === 'lock-screen';
 const TOTAL_MS = Number(process.env.TD_QA_TIMEOUT_MS) || 180_000;
 const APPROVED = process.platform === 'win32' ? "[Console]::Write('QA-approved')" : 'printf QA-approved';
 const DENIED = process.platform === 'win32' ? "[Console]::Write('QA-denied')" : 'printf QA-denied';
@@ -146,7 +148,7 @@ const apps = [];
 const processes = new Map();
 
 async function launch(role, network) {
-  const dir = path.join(root, role);
+  const dir = path.join(root, trial && role === 'helper' ? 'pk-trial-QA helper' : role);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(path.join(dir, 'network.json'), JSON.stringify(network));
   const app = await _electron.launch({
@@ -224,8 +226,8 @@ async function cliFails(inst, pattern, ...cmd) {
 }
 
 // One short-lived `--mcp` process: sends each JSON-RPC call, matches replies by id, killed on timeout.
-async function mcp(inst, calls, timeoutMs = 10_000) {
-  const child = spawn(exe, [...appArgs, `--user-data-dir=${inst.dir}`, '--mcp'], { cwd: REPO, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+async function mcp(inst, calls, timeoutMs = 10_000, entry) {
+  const child = spawn(entry?.command ?? exe, entry?.args ?? [...appArgs, `--user-data-dir=${inst.dir}`, '--mcp'], { cwd: REPO, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
   children.add(child);
   child.on('exit', () => children.delete(child));
   let diagnostic = '';
@@ -349,7 +351,7 @@ async function pairedDesktop(host, helper) {
     assert.equal(ready.pid, fixture.pid);
     const { windows } = await call('remote_windows');
     assert.ok(!windows.some(w => w.pid === host.app.process().pid), 'host approval UI visible to helper');
-    const title = 'WindowHarbor QA Fixture ' + nonce;
+    const title = 'Pairkite QA Fixture ' + nonce;
     const target = fixtureTarget(windows, fixture.pid, title);
     const { controls } = await call('remote_snapshot', { windowId: target.windowId });
     verifyFixtureTitle(target, title, controls);
@@ -523,14 +525,14 @@ async function rehearse() {
   if (!process.env.TD_QA_STOP) {
     const profile = { dir: path.join(root, 'offline') };
     const clean = (s) => s.replace(/\r\n/g, '\n').trim();
-    const expected = clean(readFileSync(path.join(REPO, 'skills', 'windowharbor', 'SKILL.md'), 'utf8'));
+    const expected = clean(readFileSync(path.join(REPO, 'skills', 'pairkite', 'SKILL.md'), 'utf8'));
     const [init, listed, guide] = await mcp(profile, [
-      mcpCalls[0], ['resources/list', {}], ['resources/read', { uri: 'windowharbor://guide' }],
+      mcpCalls[0], ['resources/list', {}], ['resources/read', { uri: 'pairkite://guide' }],
     ]);
     assert.ok(init.capabilities.resources);
     assert.match(init.instructions, /remote_session/);
-    assert.ok(listed.resources.some(r => r.uri === 'windowharbor://guide'));
-    assert.equal(guide.contents[0].uri, 'windowharbor://guide');
+    assert.ok(listed.resources.some(r => r.uri === 'pairkite://guide'));
+    assert.equal(guide.contents[0].uri, 'pairkite://guide');
     assert.equal(clean(guide.contents[0].text), expected);
     assert.equal(clean(await runChild([`--user-data-dir=${profile.dir}`, '--cli', 'guide'])), expected);
     pass('offline MCP and CLI teach the same bundled guide before opening a window');
@@ -546,7 +548,7 @@ async function rehearse() {
   await cliFails(helper, /not connected/i, 'status');
   {
     const [init, list, sess, status] = await mcp(helper, mcpCalls);
-    assert.equal(init.serverInfo.name, 'windowharbor');
+    assert.equal(init.serverInfo.name, 'pairkite');
     assert.deepEqual(list.tools.map((t) => t.name).sort(), [
       'remote_click', 'remote_session', 'remote_set_value', 'remote_snapshot', 'remote_status', 'remote_terminal', 'remote_windows',
     ]);
@@ -573,19 +575,30 @@ async function rehearse() {
   await shot(helper.page, '01-agent-start');
   const prompt = await copyPrompt('#setup-agent-copy');
   assert.equal(prompt, await helper.page.textContent('#setup-agent-prompt'));
-  assert.match(prompt, /remote_session/);
   assert.match(prompt, /--cli guide/);
   assert.match(prompt, /--cli session/);
   assert.ok(prompt.includes(exe.split(path.sep).at(-1)));
-  await helper.page.locator('#setup-t3-card summary').click();
-  await helper.page.locator('#setup-t3').filter({ hasText: 't3_mcp_server_update' }).waitFor();
-  await helper.page.locator('#setup-t3-card summary').click();
-  const entry = JSON.parse(await helper.page.textContent('#setup-json')).mcpServers.windowharbor;
+  if (trial) {
+    assert.equal(await helper.page.locator('[data-setup-persistent]:visible').count(), 0);
+    assert.doesNotMatch(prompt, /t3_mcp_server_update|mcp add/);
+  } else {
+    await helper.page.locator('#setup-t3-card summary').click();
+    await helper.page.locator('#setup-t3').filter({ hasText: 't3_mcp_server_update' }).waitFor();
+    await helper.page.locator('#setup-t3-card summary').click();
+  }
+  const entry = JSON.parse(await helper.page.textContent('#setup-json')).mcpServers.pairkite;
   assert.equal(entry.args.at(-1), '--mcp');
   assert.ok(path.isAbsolute(entry.command));
+  assert.equal(realpathSync(entry.command), realpathSync(exe));
+  assert.equal(entry.args.length, 3);
+  assert.equal(realpathSync(entry.args[0]), realpathSync(REPO));
+  assert.ok(entry.args[1].startsWith('--user-data-dir='));
+  // Electron can resolve /tmp to /private/tmp on macOS.
+  assert.equal(realpathSync(entry.args[1].slice('--user-data-dir='.length)), realpathSync(helper.dir));
+  assert.ok(prompt.includes(entry.args[1]), 'the agent prompt must identify this profile');
   await shot(helper.page, '01-setup');
   await helper.page.click('#back');
-  pass('agent setup provides T3 and stdio instructions');
+  pass(trial ? 'temporary profile offers only Copy for agent' : 'agent setup provides T3 and stdio instructions');
   assert.equal(await helper.page.isDisabled('#helper-connect'), true);
   await helper.page.fill('#helper-invite', 'WH1-incomplete');
   assert.equal(await helper.page.isDisabled('#helper-connect'), true);
@@ -659,6 +672,23 @@ async function rehearse() {
   assert.equal(connectedPrompt, prompt, 'copying while connected must not add session information');
   assert.ok(!connectedPrompt.includes(invite) && !connectedPrompt.includes('Studio Mac') && !connectedPrompt.includes('Mira'));
   pass('one prompt works from setup and the active session with no remote information');
+  const commands = helper.page.locator('.setup-details');
+  if (trial) {
+    assert.equal(await commands.isVisible(), false);
+  } else {
+    await commands.locator('summary').click();
+    for (const id of ['snip-claude', 'snip-codex', 'snip-raw']) {
+      const box = helper.page.locator('#' + id);
+      await box.waitFor();
+      const line = await box.textContent();
+      assert.ok(line.includes(entry.args[1]));
+      if (id !== 'snip-raw') assert.match(line, /\bpairkite --/);
+      assert.ok(await box.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), id + ' clips');
+      assert.equal(await copyPrompt('[data-copy="' + id + '"]'), line);
+    }
+    await shot(helper.page, '03-commands');
+    await commands.locator('summary').click();
+  }
   await shot(helper.page, '03-connected');
   pass('host approval with view-only grants reached the helper CLI');
 
@@ -666,7 +696,8 @@ async function rehearse() {
   const status = await cli(helper, 'status');
   assert.match(String(status.platform), NATIVE_PLATFORM);
   {
-    const [, , sess, st] = await mcp(helper, mcpCalls);
+    // Use the exact command and arguments shown by Agent setup, with no extra flags.
+    const [, , sess, st] = await mcp(helper, mcpCalls, 10_000, entry);
     assert.equal(toolJson(sess).connected, true);
     assert.notEqual(st.isError, true, `MCP remote_status failed: ${clip(st.content?.[0]?.text)}`);
     assert.match(String(toolJson(st).platform), NATIVE_PLATFORM);

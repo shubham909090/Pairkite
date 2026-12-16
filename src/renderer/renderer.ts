@@ -978,7 +978,11 @@ function renderSetup(status: SetupStatus): void {
   $('snip-codex').textContent = codex.manualCommand;
   $('snip-raw').textContent = status.rawCommand;
   const ready = status.clients.filter((c) => c.registration === 'registered').map((c) => c.name);
-  helperAgentText = ready.length ? `Ready in ${ready.join(' and ')}. Or paste into any agent.` : "Paste into your agent's chat.";
+  helperAgentText = trial
+    ? TRIAL_AGENT_HINT
+    : ready.length
+      ? `Ready in ${ready.join(' and ')}. Or paste into any agent.`
+      : "Paste into your agent's chat.";
   $('helper-agent-status').textContent = helperAgentText;
   const devOnly = status.clients.every((c) => c.reason === 'One-click setup is available in the installed app.');
   $('setup-note').hidden = !devOnly;
@@ -1029,6 +1033,13 @@ async function registerAgent(id: ClientId, trigger: HTMLButtonElement, homeLine 
 let agentPrompt = '';
 let helperAgentText = "Paste into your agent's chat.";
 const SETUP_AGENT_HINT = "Paste into your agent's chat. No setup needed.";
+const TRIAL_AGENT_HINT = 'For this test, paste the prompt into your agent.';
+
+/** An isolated trial profile (--user-data-dir=…pk-trial-…): one-time setup would outlive the test. */
+function isTrialProfile(command: AppConfig['agentCommand'] | undefined): boolean {
+  return !!command?.args.some((arg) => arg.startsWith('--user-data-dir=') && arg.includes('pk-trial-'));
+}
+let trial = false;
 
 /** Copies the one-paste agent prompt and says where it goes; the line returns to its usual text. */
 function wireAgentCopy(buttonId: string, lineId: string, usual: () => string): void {
@@ -1059,6 +1070,13 @@ function openSetup(): void {
 async function init(): Promise<void> {
   config = (await api.config()) as AppConfig;
   document.body.dataset.platform = config.platform;
+  trial = isTrialProfile(config.agentCommand);
+  document.body.toggleAttribute('data-trial', trial);
+  if (trial) {
+    $('setup-agent-hint').textContent = TRIAL_AGENT_HINT;
+    helperAgentText = TRIAL_AGENT_HINT;
+    $('helper-agent-status').textContent = TRIAL_AGENT_HINT;
+  }
 
   void refreshSetup();
   document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
@@ -1088,7 +1106,7 @@ async function init(): Promise<void> {
     const id = button.dataset.client as ClientId | undefined;
     if (id) void registerAgent(id, button, true);
   };
-  wireAgentCopy('setup-agent-copy', 'setup-agent-hint', () => SETUP_AGENT_HINT);
+  wireAgentCopy('setup-agent-copy', 'setup-agent-hint', () => (trial ? TRIAL_AGENT_HINT : SETUP_AGENT_HINT));
   wireAgentCopy('helper-agent-copy', 'helper-agent-status', () => helperAgentText);
   $('setup-claude-add').onclick = () => void registerAgent('claude', $<HTMLButtonElement>('setup-claude-add'));
   $('setup-codex-add').onclick = () => void registerAgent('codex', $<HTMLButtonElement>('setup-codex-add'));

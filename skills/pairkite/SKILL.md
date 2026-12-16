@@ -1,16 +1,16 @@
 ---
-name: windowharbor
-description: Use when the user wants to help someone on another Windows PC or Mac through Pairkite (formerly WindowHarbor), check a WindowHarbor connection, or troubleshoot an attended session.
+name: pairkite
+description: Use when the user wants to help someone on another Windows PC or Mac through Pairkite (formerly WindowHarbor), check a Pairkite connection, or troubleshoot an attended session.
 license: MIT
 ---
 
 # Pairkite
 
-Start with `remote_session`. If the user just asked you to connect or check setup, report the connection state and permissions and wait for their task. A working local agent connection does not imply an approved remote session.
+Start with `remote_session` or its CLI equivalent, `--cli session`. If the user just asked you to connect or check setup, report the connection state and permissions and wait for their task. A working local agent connection does not imply an approved remote session.
 
 ## Choose an interface
 
-Use the Pairkite MCP (`windowharbor`) tools when present. Otherwise use the exact executable and arguments from **Copy for agent** in the helper's local terminal. Keep any application path before `--cli`. The CLI returns JSON and exits nonzero on error. The offline guide is also available as the MCP resource `windowharbor://guide` or Markdown from `--cli guide` in builds that include it.
+If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands for that session. Keep the profile argument before `--cli` for every call. An existing MCP connection may point to another window. Otherwise use the Pairkite MCP (`pairkite`) tools when present, or use the executable and arguments from **Copy for agent** in the helper's terminal. The CLI returns JSON and exits nonzero on error. The offline guide is also available as the MCP resource `pairkite://guide` (older clients may still read `windowharbor://guide`) or Markdown from `--cli guide` in builds that include it.
 
 | MCP tool | Arguments after `--cli` | Required permission |
 | --- | --- | --- |
