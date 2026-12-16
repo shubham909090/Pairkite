@@ -196,12 +196,12 @@ async function launch(role, network) {
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => console.log(`[${role}:pageerror] ${clip(e.message)}`));
   page.on('console', (m) => {
-    if (VERBOSE || m.type() === 'error' || m.type() === 'warning') console.log(`[${role}:${m.type()}] ${clip(m.text().replace(/td[0-9a-f]{32}/gi, '[peer]'))}`);
+    if (VERBOSE || m.text().startsWith('[route] ICE ') || m.type() === 'error' || m.type() === 'warning') console.log(`[${role}:${m.type()}] ${clip(m.text().replace(/td[0-9a-f]{32}/gi, '[peer]'))}`);
   });
   await page.locator('#choose-host').waitFor();
   const cfg = await page.evaluate(() => window.harbor.config());
   assert.equal(cfg.network.peerServer.port, network.peerServer.port, `${role} did not load the local network.json`);
-  if (route || outage) await observeRoute(page, route !== 'direct');
+  if (route || outage || process.env.WH_QA_PAIRED_UI === '1') await observeRoute(page, Boolean(outage || (route && route !== 'direct')));
   return { role, app, page, dir };
 }
 
@@ -334,6 +334,7 @@ async function pairedDesktop(host, helper) {
     }
   }
   async function call(name, args = {}, denied = false) {
+    log('fixture ' + name);
     const [, result] = await mcp(helper, [mcpCalls[0], ['tools/call', { name, arguments: args }]], 35000);
     if (denied) {
       assert.equal(result.isError, true, name + ' succeeded after revocation');
@@ -514,6 +515,9 @@ async function exerciseOutage(host, helper) {
   await host.page.check('#a-view');
   await eventually('view restored', async () => assert.equal((await cli(helper, 'session')).grants.view, true));
   assert.match(String((await cli(helper, 'status')).platform), NATIVE_PLATFORM);
+  // Fresh requests must work after resync. Don't log any actual window metadata.
+  const groups = await cli(helper, 'windows', '--group');
+  assert.ok(Array.isArray(groups.apps), 'could not list apps after recovery');
   assert.equal(await host.page.locator('#host-activity .outcome-done').filter({hasText:'QA-denied'}).count(), 0,
     'a buffered command ran after recovery');
   pass('UDP loss paused MCP/CLI, discarded a buffered command and respected permissions changed offline');

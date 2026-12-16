@@ -105,14 +105,23 @@ jobs:
         id: rehearsal
         run: npm ci --prefix qa/session --ignore-scripts
 
-      - name: Test agent controls, packet loss and approved reconnection
+      # Native controls require uninterrupted refs. Give them a fresh session
+      # separate from the test that deliberately interrupts the transport.
+      - name: Test Windows multi-app controls in an uninterrupted session
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.rehearsal.outcome == 'success' }}
+        env:
+          WH_QA_PAIRED_UI: '1'
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TD_QA_TIMEOUT_MS: '225000'
+        timeout-minutes: 4
+        run: node qa/session/rehearsal.mjs
+
+      - name: Test packet loss and approved reconnection
         if: ${{ !cancelled() && steps.rehearsal.outcome == 'success' }}
         id: connection
         env:
           PAIRKITE_QA_OUTAGE: '1'
           TD_QA_TIMEOUT_MS: '225000'
-          WH_QA_PAIRED_UI: ${{ runner.os == 'Windows' && '1' || '0' }}
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         timeout-minutes: 4
         run: node qa/session/rehearsal.mjs
 
