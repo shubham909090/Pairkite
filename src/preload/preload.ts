@@ -11,7 +11,14 @@ const on = (channel: string, callback: (payload: any) => void) => {
 const api = {
   config: () => invoke('app:config'),
   copy: (text: string) => invoke('app:copy', text),
-  requestAccessibility: () => invoke('app:accessibility'),
+  accessibility: {
+    /** Silent reading; never prompts. */
+    status: () => invoke('app:accessibility') as Promise<boolean>,
+    /** Click only: lists the app in Settings once and opens the Accessibility pane. */
+    open: () => invoke('app:accessibility:open') as Promise<boolean>,
+    /** Refused while a session or invite is in progress. */
+    relaunch: () => invoke('app:relaunch') as Promise<boolean>,
+  },
   setup: {
     status: () => invoke('app:setup', 'status'),
     register: (client: 'claude' | 'codex') => invoke('app:setup', 'register', client),

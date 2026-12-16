@@ -35,10 +35,16 @@
             <h2 class="eyebrow" id="choose-host">Get help</h2>
             <button class="primary big" id="host-start">Create invite</button>
             <p class="quiet-line" id="host-note">Nothing is shared until you approve.</p>
-            <div class="ax" id="ax-row" role="status" hidden>
-              <span class="ax-dot" aria-hidden="true"></span>
-              <strong id="ax-title">Accessibility is off</strong>
-              <button class="link" id="ax-button">Turn on</button>
+            <div class="ax" id="ax-row" data-tone="checking" hidden>
+              <span class="ax-icon" aria-hidden="true">
+                <svg class="ax-on" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" /><path d="M4.8 8.3 7 10.4l4.3-4.6" /></svg>
+                <svg class="ax-off" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" /><path d="M8 4.4v4.4M8 11.4v.2" /></svg>
+                <span class="ax-wait"></span>
+              </span>
+              <span id="ax-title" role="status" aria-describedby="ax-text">Checking Accessibility…</span>
+              <button class="link" id="ax-button" hidden>Open Settings</button>
+              <span class="sep" id="ax-sep" aria-hidden="true" hidden></span>
+              <button class="link quiet" id="ax-relaunch" aria-describedby="ax-text" hidden>Relaunch</button>
               <span class="sr-only" id="ax-text"></span>
             </div>
           </div>
@@ -70,8 +76,8 @@
         <div class="home-foot">
           <div class="agent-line" id="home-agent">
             <span class="agent-dot" id="home-agent-dot" aria-hidden="true"></span>
-            <span id="home-agent-text" role="status">Checking for agents…</span>
-            <button class="link" id="home-agent-action" hidden></button>
+            <span id="home-agent-text" role="status">Checking agents…</span>
+            <button class="link" id="home-agent-action" hidden>Add</button>
           </div>
           <span class="sep" aria-hidden="true"></span>
           <button class="link quiet" id="choose-setup">Agent setup</button>
@@ -90,6 +96,7 @@
             </div>
           </details>
         </div>
+        <p class="version" id="app-version" aria-label="App version"></p>
       </section>
 
       <!-- Agent setup (helper's computer) -->

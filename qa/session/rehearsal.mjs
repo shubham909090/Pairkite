@@ -334,6 +334,42 @@ async function pairedDesktop(host, helper) {
   }
 }
 
+// Only the disposable helper's macOS permission reading is simulated. No OS grant is changed.
+async function checkAccessibilityUpdates(helper) {
+  if (process.platform !== 'darwin') {
+    assert.equal(await helper.page.isVisible('#ax-row'), false);
+    return;
+  }
+  const { app, page } = helper;
+  await app.evaluate(({ systemPreferences }) => {
+    const probe = globalThis.__qa.macPermission = {
+      original: systemPreferences.isTrustedAccessibilityClient,
+      allowed: false,
+      prompts: 0,
+    };
+    systemPreferences.isTrustedAccessibilityClient = (prompt) => {
+      if (prompt) probe.prompts++;
+      return probe.allowed;
+    };
+  });
+  try {
+    const status = page.locator('#ax-title');
+    for (const allowed of [false, true, false]) {
+      await app.evaluate((_, on) => { globalThis.__qa.macPermission.allowed = on; }, allowed);
+      const expected = allowed ? 'Accessibility is on' : 'Accessibility is off';
+      await status.filter({ hasText: expected }).waitFor({ timeout: 10000 });
+      assert.equal(await page.isVisible('#ax-button'), !allowed);
+    }
+    assert.equal(await app.evaluate(() => globalThis.__qa.macPermission.prompts), 0);
+    pass('Mac home followed simulated grant and revocation without a prompt or refocus');
+  } finally {
+    await app.evaluate(({ systemPreferences }) => {
+      systemPreferences.isTrustedAccessibilityClient = globalThis.__qa.macPermission.original;
+      delete globalThis.__qa.macPermission;
+    });
+  }
+}
+
 // ---------------------------------------------------------------- the rehearsal
 async function rehearse() {
   preflight();
@@ -343,6 +379,7 @@ async function rehearse() {
   const host = await launch('host', network);
   const helper = await launch('helper', network);
   pass('two isolated instances started on the local network config');
+  if (!process.env.TD_QA_STOP) await checkAccessibilityUpdates(helper);
 
   // Before any session: CLI and MCP reach the helper's running window but report "not connected".
   assert.equal((await cli(helper, 'session')).connected, false);

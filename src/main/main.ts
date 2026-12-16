@@ -2,7 +2,7 @@
 //   WindowHarbor                  the window (get help / give help)
 //   WindowHarbor --mcp | --cli    agent entry points that talk to the running window over private local IPC
 
-import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, screen, session, systemPreferences } from 'electron';
+import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
 import { parseCliArgs } from '../agent/cli';
@@ -11,6 +11,7 @@ import { openStdin } from '../agent/stdin';
 import type { LocalRequest } from '../agent/tools';
 import { createEngine } from '../engine';
 import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, grantsReduced, parseEngineRequest, parseGrants } from '../shared/protocol';
+import { createAccessibility } from './accessibility';
 import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
 import { HostInvite, InviteKey } from './auth';
 import { CommandPrompt, commandPromptPaths, isTrustedSender } from './commandPrompt';
@@ -217,16 +218,29 @@ function runDesktopApp(): void {
     });
   }
 
+  // No arguments reach these: a silent reading, the one fixed Settings pane, a guarded relaunch.
+  const accessibility = createAccessibility({
+    platform: process.platform,
+    isTrusted: (prompt) => systemPreferences.isTrustedAccessibilityClient(prompt),
+    openUrl: (url) => shell.openExternal(url),
+    busy: sessionInProgress,
+    relaunch: () => {
+      app.relaunch();
+      app.quit();
+    },
+  });
   handle('app:config', () => ({
     platform: process.platform,
     version: app.getVersion(),
     network: networkConfig().config ?? {},
     networkError: networkConfig().error,
     agentCommand: agentCommand(),
-    accessibility: accessibilityTrusted(false),
+    accessibility: accessibility.status(),
   }));
   handle('app:copy', (text: unknown) => clipboard.writeText(String(text)));
-  handle('app:accessibility', () => accessibilityTrusted(true));
+  handle('app:accessibility', () => accessibility.status());
+  handle('app:accessibility:open', () => accessibility.open());
+  handle('app:relaunch', () => accessibility.relaunch());
   // Agent setup: read-only status, or an explicit, natively confirmed registration via the agent's official CLI.
   // One-click registration only in the installed app, so a dev checkout never writes its own path into agent configs.
   handle('app:setup', setupHandler(() => mainWindow, agentCommand, app.isPackaged));
@@ -460,9 +474,4 @@ function secureWebPreferences(): Electron.WebPreferences {
     spellcheck: false,
     devTools: !app.isPackaged,
   };
-}
-
-function accessibilityTrusted(prompt: boolean): boolean {
-  if (process.platform !== 'darwin') return true;
-  return systemPreferences.isTrustedAccessibilityClient(prompt);
 }

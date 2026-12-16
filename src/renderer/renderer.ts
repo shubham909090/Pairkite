@@ -3,6 +3,8 @@
 import { Peer, type PeerOptions } from 'peerjs';
 import type { HarborApi } from '../preload/preload';
 import { type Grants, PROTOCOL_VERSION, cleanName, parseGrants, parseInvite } from '../shared/protocol';
+import { AccessWatch, type AxReading, axRow } from './accessWatch';
+import { homeAgentLine } from './homeAgent';
 import { Link } from './link';
 
 declare global {
@@ -62,6 +64,7 @@ function show(name: string): void {
   document.body.dataset.view = name;
   $('back').hidden = name !== 'agent-setup';
   $<HTMLDetailsElement>('names').open = false;
+  syncAccessWatch();
   if (name === 'home') {
     updateInviteHint();
     return;
@@ -496,28 +499,19 @@ function renderClient(status: ClientStatus): void {
 }
 
 function renderHomeAgent(status: SetupStatus): void {
-  const ready = status.clients.filter((c) => c.registration === 'registered');
-  const addable = status.clients.filter((c) => c.canRegister);
+  const line = homeAgentLine(status.clients);
   const action = $<HTMLButtonElement>('home-agent-action');
-  const dot = $('home-agent-dot');
-  action.hidden = true;
+  $('home-agent-dot').className = `agent-dot${line.ready ? ' ok' : ''}`;
+  $('home-agent-text').textContent = line.text;
+  action.hidden = !line.add;
   action.disabled = false;
-  delete action.dataset.client;
-  dot.className = 'agent-dot';
-  if (ready.length) {
-    dot.classList.add('ok');
-    $('home-agent-text').textContent = `${ready.map((c) => c.name).join(' and ')} ready`;
-  } else if (addable.length === 1) {
-    $('home-agent-text').textContent = `${addable[0].name} not added`;
-    action.textContent = 'Add';
-    action.dataset.client = addable[0].id;
-    action.hidden = false;
-  } else if (addable.length > 1) {
-    $('home-agent-text').textContent = 'No agent added';
-    action.textContent = 'Choose agent';
-    action.hidden = false;
+  action.textContent = 'Add';
+  if (line.add) {
+    action.dataset.client = line.add;
+    action.setAttribute('aria-label', line.addLabel ?? 'Add');
   } else {
-    $('home-agent-text').textContent = 'No agent added';
+    delete action.dataset.client;
+    action.removeAttribute('aria-label');
   }
   // "Agent setup" always stays visible: it is the only way to the T3 prompt and manual setup.
 }
@@ -605,8 +599,9 @@ async function init(): Promise<void> {
     });
   });
 
-  // macOS permission help stays on the home screen, under Create invite, only while it is missing.
-  refreshAccessibility(config.accessibility);
+  $('app-version').textContent = `Version ${config.version}`;
+  // macOS: one live Accessibility row under Create invite, read silently while home is showing.
+  $('ax-row').hidden = config.platform !== 'darwin';
   if (config.networkError) {
     $('network-error-text').textContent = `${config.networkError} Fix or delete the file, then restart. Sharing and joining are off until then.`;
     $('network-error').hidden = false;
@@ -618,18 +613,17 @@ async function init(): Promise<void> {
     const button = $<HTMLButtonElement>('home-agent-action');
     const id = button.dataset.client as ClientId | undefined;
     if (id) void registerAgent(id, button, true);
-    else openSetup();
   };
   $('setup-claude-add').onclick = () => void registerAgent('claude', $<HTMLButtonElement>('setup-claude-add'));
   $('setup-codex-add').onclick = () => void registerAgent('codex', $<HTMLButtonElement>('setup-codex-add'));
   $('back').onclick = () => show(setupReturn);
   $('notice-home').onclick = () => show('home');
-  $('ax-button').onclick = async () => refreshAccessibility((await api.requestAccessibility()) as boolean);
-  window.addEventListener('focus', async () => {
-    if (view === 'home' && config.platform === 'darwin') {
-      config = (await api.config()) as AppConfig;
-      refreshAccessibility(config.accessibility);
-    }
+  $('ax-button').onclick = (event) => void openAccessibilitySettings(event);
+  $('ax-relaunch').onclick = (event) => void relaunchForAccessibility(event);
+  window.addEventListener('focus', () => void accessWatch.check());
+  document.addEventListener('visibilitychange', () => {
+    syncAccessWatch();
+    void accessWatch.check();
   });
 
   $('host-start').onclick = () => void startHosting();
@@ -706,12 +700,65 @@ async function init(): Promise<void> {
   show('home');
 }
 
-function refreshAccessibility(trusted: boolean): void {
-  $('ax-title').textContent = trusted ? 'Accessibility is on' : 'Accessibility is off';
-  $('ax-text').textContent = trusted ? '' : 'Needed before a helper can see or use apps.';
-  $('ax-row').title = trusted ? '' : 'Needed before a helper can see or use apps. Privacy & Security › Accessibility.';
-  $('ax-row').hidden = config.platform !== 'darwin' || trusted;
-  $('ax-button').hidden = trusted;
+// ---------------------------------------------------------------- accessibility (macOS)
+
+const accessWatch = new AccessWatch({ read: () => api.accessibility.status(), onChange: () => renderAccessibility() });
+/** Settings was opened from this screen and the reading has not turned on since. */
+let axRequested = false;
+
+/** Poll only while home is on screen on macOS; stop (and drop answers in flight) otherwise. */
+function syncAccessWatch(): void {
+  if (config?.platform === 'darwin' && view === 'home' && document.visibilityState === 'visible') accessWatch.start();
+  else accessWatch.stop();
+}
+
+function renderAccessibility(): void {
+  const reading: AxReading = accessWatch.current;
+  if (reading === 'on') axRequested = false;
+  const row = axRow(reading, axRequested);
+  const box = $('ax-row');
+  if (box.dataset.tone !== row.tone) box.dataset.tone = row.tone;
+  const title = $('ax-title');
+  if (title.textContent !== row.text) title.textContent = row.text;
+  $('ax-button').hidden = !row.open;
+  $('ax-sep').hidden = !row.relaunch;
+  $('ax-relaunch').hidden = !row.relaunch;
+  $('ax-text').textContent = row.relaunch
+    ? 'Turn on WindowHarbor in Privacy & Security, Accessibility. If it is already on, relaunch. If it stays off, remove WindowHarbor from that list and open Settings again.'
+    : row.open
+      ? 'Needed before a helper can see or use apps.'
+      : '';
+  box.title = row.relaunch ? 'Already on in Settings? Relaunch WindowHarbor.' : '';
+}
+
+/** Only a real click opens Settings; main opens one fixed pane and takes no arguments. */
+async function openAccessibilitySettings(event: MouseEvent): Promise<void> {
+  if (!event.isTrusted || view !== 'home') return;
+  const button = $<HTMLButtonElement>('ax-button');
+  button.disabled = true;
+  try {
+    await api.accessibility.open();
+    axRequested = true;
+  } catch (error) {
+    console.error(error);
+  } finally {
+    button.disabled = false;
+  }
+  renderAccessibility();
+  void accessWatch.check();
+}
+
+async function relaunchForAccessibility(event: MouseEvent): Promise<void> {
+  if (!event.isTrusted || view !== 'home') return;
+  const button = $<HTMLButtonElement>('ax-relaunch');
+  button.disabled = true;
+  try {
+    // Refused (false) while an invite or session is in progress.
+    if (!(await api.accessibility.relaunch())) button.disabled = false;
+  } catch (error) {
+    console.error(error);
+    button.disabled = false;
+  }
 }
 
 /** The invite is a secret: masked on screen by default, but always copied exactly. */

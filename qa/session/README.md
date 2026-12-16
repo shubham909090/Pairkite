@@ -9,6 +9,8 @@ and `package.json`), not part of `npm test` or `npm run check`, and runs as a se
 
 ## What is real, and what is simulated
 
+The default Mac rehearsal simulates the helper’s Accessibility reading changing from off to on and back. The real window must update without a focus change or permission prompt. The test restores the original API before pairing and never changes System Settings.
+
 | Part | Real or simulated |
 | --- | --- |
 | Two Electron instances of the built app (`electron .` from the repo root, `dist/`) | **Real**. Each has its own throwaway `--user-data-dir`, a throwaway `HOME`, and `--use-mock-keychain`. |
