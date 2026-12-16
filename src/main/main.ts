@@ -5,11 +5,13 @@
 import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
-import { parseCliArgs } from '../agent/cli';
+import { type CliCommand, parseCliArgs } from '../agent/cli';
+import { guideMarkdown } from '../agent/guide';
 import { serveStdio } from '../agent/mcpServer';
 import { openStdin } from '../agent/stdin';
 import type { LocalRequest } from '../agent/tools';
 import { createEngine } from '../engine';
+import { type HelperStage, helperStageHint, parseHelperStage } from '../shared/helperStage';
 import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, grantsReduced, parseEngineRequest, parseGrants } from '../shared/protocol';
 import { createAccessibility } from './accessibility';
 import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
@@ -79,12 +81,17 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
     return;
   }
   const args = argv.slice(argv.indexOf('--cli') + 1);
-  let request: LocalRequest;
+  let request: CliCommand;
   try {
     request = parseCliArgs(args);
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     app.exit(args.length === 0 || args[0] === 'help' ? 0 : 2);
+    return;
+  }
+  // Bundled into the app: answered without the window, the IPC endpoint or a network.
+  if (request.kind === 'guide') {
+    process.stdout.write(guideMarkdown(), () => app.exit(0));
     return;
   }
   call(request).then(
@@ -98,6 +105,14 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
 }
 
 // ---------------------------------------------------------------- desktop app
+
+// Shown to the local agent while no session is connected. Generic steps only: never an invite,
+// name, address or connection detail, which the agent has no need for.
+const DISCONNECTED_HINT =
+  'Not connected. No code yet: the person who needs help opens WindowHarbor, chooses "Create invite" and sends it to the user privately. ' +
+  'Then the user pastes it in "Give help" and presses Join (pasting alone does nothing), compares the six-digit code with them and waits for them to select Allow. ' +
+  'Call remote_session again once the user says it is done; do not poll. If it cannot reach the other computer, try another network or a fresh invite. ' +
+  'Never ask for or share the invite code.';
 
 function runDesktopApp(): void {
   if (!app.requestSingleInstanceLock()) {
@@ -133,6 +148,8 @@ function runDesktopApp(): void {
   // ---- helper state (this computer gives help; its local agent drives the remote one)
   let helperKey: InviteKey | undefined;
   let helper: { connected: boolean; hostName: string; grants: Grants } = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
+  // Advisory join progress reported by the main window's page; never decides connected or grants.
+  let helperStage: HelperStage | undefined;
   let requestSeq = 0;
   const pending = new Map<number, { resolve: (r: AgentResponse) => void; timer: NodeJS.Timeout }>();
 
@@ -192,6 +209,7 @@ function runDesktopApp(): void {
 
   function endHelperSession(): void {
     helperKey = undefined;
+    helperStage = undefined;
     helper = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
     for (const [id, entry] of pending) {
       clearTimeout(entry.timer);
@@ -218,10 +236,12 @@ function runDesktopApp(): void {
     if (local?.kind === 'session') {
       return helper.connected
         ? { connected: true, helping: helper.hostName, grants: helper.grants }
-        : { connected: false, hint: 'Ask the user to open WindowHarbor, choose "Give help" and paste the invite code they received.' };
+        : helperStage
+          ? { connected: false, stage: helperStage, hint: helperStageHint(helperStage), guide: 'windowharbor://guide (or --cli guide)' }
+          : { connected: false, hint: DISCONNECTED_HINT, guide: 'windowharbor://guide (or --cli guide)' };
     }
     if (local?.kind !== 'engine') throw new Error('Unknown request');
-    if (!helper.connected) throw new Error('WindowHarbor is not connected to anyone yet. Ask the user to join a session in the WindowHarbor window.');
+    if (!helper.connected) throw new Error(`WindowHarbor is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
     const request = parseEngineRequest(local.request);
     const id = ++requestSeq;
     send('helper:activity', { at: Date.now(), summary: describeRequest(request), outcome: 'sent' });
@@ -332,6 +352,7 @@ function runDesktopApp(): void {
       return false;
     }
     helperKey = undefined;
+    helperStage = undefined;
     helper = { connected: true, hostName: cleanName(hostName, 'Remote computer'), grants: parseGrants(grants) };
     return true;
   });
@@ -346,6 +367,10 @@ function runDesktopApp(): void {
     entry.resolve(response && typeof response === 'object' && 'ok' in response ? response : { ok: false, error: 'Malformed response' });
   });
   handle('helper:end', () => endHelperSession());
+  // Only an allowlisted code; anything else clears it. Ignored once connected.
+  handle('helper:stage', (stage: unknown) => {
+    helperStage = helper.connected ? undefined : parseHelperStage(stage);
+  });
 
   // ---- windows
   function createMainWindow(): void {
@@ -370,12 +395,20 @@ function runDesktopApp(): void {
       app.quit();
     });
     // The renderer holds the peer connection and the consent UI; without it the person cannot see or stop anything.
-    mainWindow.webContents.on('render-process-gone', (_event, details) => interruptSessions(`window ${details.reason}`));
+    mainWindow.webContents.on('render-process-gone', (_event, details) => {
+      helperStage = undefined;
+      interruptSessions(`window ${details.reason}`);
+    });
     // A reload (any newly committed document) or a failed load discards that renderer state just the same.
     // Blocked navigations never commit, so they don't end anything.
-    mainWindow.webContents.on('did-navigate', () => dropSessions('window reloaded'));
+    mainWindow.webContents.on('did-navigate', () => {
+      helperStage = undefined;
+      dropSessions('window reloaded');
+    });
     mainWindow.webContents.on('did-fail-load', (_event, code, _desc, _url, isMainFrame) => {
-      if (isMainFrame && code !== ERR_ABORTED) dropSessions('window failed to load');
+      if (!isMainFrame || code === ERR_ABORTED) return;
+      helperStage = undefined;
+      dropSessions('window failed to load');
     });
   }
 

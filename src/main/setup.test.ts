@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { type ConfirmPrompt, type SetupDeps, findCli, readRegistration, registerClient, setupStatus, shellQuote } from './setup';
+import { type ConfirmPrompt, type SetupDeps, cliInvocation, findCli, invocation, readRegistration, registerClient, setupStatus, shellQuote } from './setup';
 
 const MAC_AGENT = { command: '/Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor', args: ['--mcp'] };
 const WIN_AGENT = { command: 'C:\\Program Files\\WindowHarbor\\WindowHarbor.exe', args: ['--mcp'] };
@@ -247,4 +247,40 @@ test('the confirmation names the resolved program behind a symlink, and a link m
   assert.match(prompts[0].detail, /Program that will run:\n\/opt\/homebrew\/bin\/codex\n\(resolves to \/opt\/homebrew\/Caskroom\/codex\/1\.0\/codex\)/);
   assert.equal(result.outcome, 'exists');
   assert.equal(runs.length, 0);
+});
+
+test('Copy for agent: MCP first, then exact CLI lines from this app, nothing remote', () => {
+  const { deps, runs } = fakes();
+  const status = setupStatus(MAC_AGENT, deps, true);
+  assert.equal(runs.length, 0);
+  assert.equal(status.cliGuide, '/Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor --cli guide');
+  assert.equal(status.cliSession, '/Applications/WindowHarbor.app/Contents/MacOS/WindowHarbor --cli session');
+  const prompt = status.agentPrompt;
+  assert.ok(prompt.indexOf('remote_session') < prompt.indexOf('--cli guide'), 'MCP before CLI');
+  assert.ok(prompt.indexOf('--cli guide') < prompt.indexOf('--cli session'), 'guide before session');
+  assert.ok(prompt.includes(`\n   ${status.cliGuide}\n   ${status.cliSession}\n`));
+  assert.match(prompt, /Do not look at windows or run other commands/);
+  assert.match(prompt, /Wait for my task/);
+  for (const tool of ['remote_windows', 'remote_snapshot', 'remote_click', 'remote_terminal', '--mcp']) assert.ok(!prompt.includes(tool), tool);
+  // T3's one-time setup never replaces an entry and ends at the same first check.
+  assert.match(status.t3Prompt, /already exists, leave it unchanged/);
+  assert.match(status.t3Prompt, /call remote_session once/);
+});
+
+test('Copy for agent: dev builds keep the app path; spaces and quotes stay literal', () => {
+  const dev = { command: "/Users/o'neil/My Apps/Electron.app/Contents/MacOS/Electron", args: ['/Users/o\'neil/dev/Window Harbor', '--mcp'] };
+  assert.equal(
+    cliInvocation(dev, 'session', 'darwin'),
+    `'/Users/o'\\''neil/My Apps/Electron.app/Contents/MacOS/Electron' '/Users/o'\\''neil/dev/Window Harbor' --cli session`,
+  );
+  assert.equal(invocation(['/a/$HOME!/b c'], 'linux'), `'/a/$HOME!/b c'`);
+});
+
+test('Copy for agent: Windows lines use the PowerShell call operator and literal quotes', () => {
+  const { deps } = fakes({ platform: 'win32', homedir: 'C:\\Users\\me', env: { Path: 'C:\\tools' } });
+  const status = setupStatus(WIN_AGENT, deps, true);
+  assert.equal(status.cliGuide, `& 'C:\\Program Files\\WindowHarbor\\WindowHarbor.exe' --cli guide`);
+  assert.match(status.agentPrompt, /in PowerShell/);
+  const dev = { command: 'C:\\Users\\O\'Neil\\electron.exe', args: ['C:\\dev\\Window Harbor\u2019s', '--mcp'] };
+  assert.equal(cliInvocation(dev, 'guide', 'win32'), `& 'C:\\Users\\O''Neil\\electron.exe' 'C:\\dev\\Window Harbor\u2019\u2019s' --cli guide`);
 });

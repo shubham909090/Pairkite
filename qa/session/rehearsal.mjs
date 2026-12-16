@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import dgram from 'node:dgram';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -154,8 +154,10 @@ async function launch(role, network) {
   // Guard 1: any non-loopback request from this instance is cancelled and fails the run.
   // Guard 2: deny any unrelated OS dialog. The real command window is driven below.
   await app.evaluate(
-    ({ session, dialog }) => {
-      globalThis.__qa = { blocked: [], prompts: [] };
+    ({ session, dialog, clipboard }) => {
+      globalThis.__qa = { blocked: [], prompts: [], copied: [] };
+      // Never change the person's clipboard. Capture only writes from the temporary app.
+      clipboard.writeText = text => { globalThis.__qa.copied.push(text); };
       session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
         const u = new URL(details.url);
         const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
@@ -375,6 +377,21 @@ async function rehearse() {
   preflight();
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
   log(`app: electron . (${REPO}, dist/); profiles under ${root}`);
+  if (!process.env.TD_QA_STOP) {
+    const profile = { dir: path.join(root, 'offline') };
+    const clean = (s) => s.replace(/\r\n/g, '\n').trim();
+    const expected = clean(readFileSync(path.join(REPO, 'skills', 'windowharbor', 'SKILL.md'), 'utf8'));
+    const [init, listed, guide] = await mcp(profile, [
+      mcpCalls[0], ['resources/list', {}], ['resources/read', { uri: 'windowharbor://guide' }],
+    ]);
+    assert.ok(init.capabilities.resources);
+    assert.match(init.instructions, /remote_session/);
+    assert.ok(listed.resources.some(r => r.uri === 'windowharbor://guide'));
+    assert.equal(guide.contents[0].uri, 'windowharbor://guide');
+    assert.equal(clean(guide.contents[0].text), expected);
+    assert.equal(clean(await runChild([`--user-data-dir=${profile.dir}`, '--cli', 'guide'])), expected);
+    pass('offline MCP and CLI teach the same bundled guide before opening a window');
+  }
   const network = await startNetwork();
   const host = await launch('host', network);
   const helper = await launch('helper', network);
@@ -398,6 +415,20 @@ async function rehearse() {
   // Host invites; helper joins with the code; both sides show the same verification code.
   await shot(host.page, '01-home');
   await helper.page.click('#choose-setup');
+  const copyPrompt = async selector => {
+    await helper.page.click(selector);
+    await eventually('copy reached main', async () => {
+      assert.ok(await helper.app.evaluate(() => globalThis.__qa.copied.length > 0));
+    });
+    return helper.app.evaluate(() => globalThis.__qa.copied.shift());
+  };
+  await shot(helper.page, '01-agent-start');
+  const prompt = await copyPrompt('#setup-agent-copy');
+  assert.equal(prompt, await helper.page.textContent('#setup-agent-prompt'));
+  assert.match(prompt, /remote_session/);
+  assert.match(prompt, /--cli guide/);
+  assert.match(prompt, /--cli session/);
+  assert.ok(prompt.includes(exe.split(path.sep).at(-1)));
   await helper.page.locator('#setup-t3-card summary').click();
   await helper.page.locator('#setup-t3').filter({ hasText: 't3_mcp_server_update' }).waitFor();
   await helper.page.locator('#setup-t3-card summary').click();
@@ -428,14 +459,29 @@ async function rehearse() {
   await helper.page.click('#edit-names');
   await helper.page.fill('#helper-invite', invite);
   assert.equal(await helper.page.isEnabled('#helper-connect'), true);
-  await helper.page.press('#helper-invite', 'Enter');
+  assert.equal(await helper.page.isVisible('#helper-connect-label'), true);
+  assert.ok(await helper.page.isVisible('#helper-invite'), 'paste must not connect automatically');
+  const pasted = await cli(helper, 'session');
+  assert.equal(pasted.connected, false);
+  assert.equal(pasted.stage, 'ready');
+  assert.ok(!JSON.stringify(pasted).includes(invite));
+  if (process.env.TD_QA_STOP) await helper.page.click('#helper-connect');
+  else await helper.page.press('#helper-invite', 'Enter');
   await host.page.locator('#approve-allow').waitFor({ timeout: 15_000 });
   await helper.page.locator('#helper-code').filter({ hasText: /\S/ }).waitFor();
   assert.equal((await host.page.textContent('#approve-code')).trim(), (await helper.page.textContent('#helper-code')).trim());
   await shot(host.page, '02-approve');
   pass('invite delivered over local signaling; verification codes match');
 
-  assert.equal((await cli(helper, 'session')).connected, false, 'connected before the host approved');
+  const pending = await cli(helper, 'session');
+  assert.equal(pending.connected, false, 'connected before the host approved');
+  assert.equal(pending.stage, 'approval');
+  const progress = JSON.stringify(pending);
+  const code = (await helper.page.textContent('#helper-code')).trim();
+  assert.ok(!progress.includes(invite) && !progress.includes(code) && !progress.includes(code.replace(/\s/g, '')));
+  assert.ok(!progress.includes('QA Host') && !progress.includes('QA Helper'));
+  assert.deepEqual(toolJson((await mcp(helper, mcpCalls.slice(0, 3)))[2]), pending);
+  pass('agent sees Join and approval progress without invite, comparison code or peer names');
   assert.equal(await host.page.isChecked('#g-interact'), false);
   assert.equal(await host.page.isChecked('#g-terminal'), false);
   await host.page.click('#approve-allow');
@@ -444,6 +490,11 @@ async function rehearse() {
   assert.equal(session.connected, true);
   assert.equal(session.helping, 'QA Host');
   assert.deepEqual(session.grants, { view: true, interact: false, terminal: false });
+  await shot(helper.page, '03-agent-handoff');
+  const connectedPrompt = await copyPrompt('#helper-agent-copy');
+  assert.equal(connectedPrompt, prompt, 'copying while connected must not add session information');
+  assert.ok(!connectedPrompt.includes(invite) && !connectedPrompt.includes('QA Host') && !connectedPrompt.includes('QA Helper'));
+  pass('one prompt works from setup and the active session with no remote information');
   await shot(helper.page, '03-connected');
   pass('host approval with view-only grants reached the helper CLI');
 

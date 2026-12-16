@@ -5,9 +5,11 @@ import type { HarborApi } from '../preload/preload';
 import { type Grants, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, parseGrants, parseInvite } from '../shared/protocol';
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { homeAgentLine } from './homeAgent';
+import { Attempt, JOIN_REFUSED_TEXT, type WaitStage, joinControl, waitTimeoutText } from './joinFlow';
 import { Link } from './link';
 import { noConnectionText, peerOptions } from './network';
 import { updateLine } from './updateLine';
+import type { HelperStage } from '../shared/helperStage';
 import type { UpdateStatus } from '../shared/updates';
 
 declare global {
@@ -28,11 +30,13 @@ interface AppConfig {
 
 const api = window.harbor;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const CONNECT_TIMEOUT_MS = 30_000;
-
 let config: AppConfig;
 let peer: Peer | undefined;
 let link: Link | undefined;
+/** The invite or join in progress. Ending it clears its wait and silences its late events. */
+let attempt: Attempt | undefined;
+/** True while main is checking a pasted invite, so Join and Enter cannot start a second join. */
+let joinPending = false;
 let view = 'home';
 let teardown: (() => void) | undefined;
 let setupReturn = 'home';
@@ -52,6 +56,7 @@ interface ClientStatus {
 interface SetupStatus {
   clients: ClientStatus[];
   t3Prompt: string;
+  agentPrompt: string;
   jsonSnippet: string;
   rawCommand: string;
 }
@@ -67,18 +72,58 @@ function show(name: string): void {
   document.body.dataset.view = name;
   $('back').hidden = name !== 'agent-setup';
   $<HTMLDetailsElement>('names').open = false;
+  // Every view starts at its top; focus below must not scroll it away again.
+  document.querySelector('main')!.scrollTop = 0;
   syncAccessWatch();
   if (name === 'home') {
     updateInviteHint();
+    if (focusOnHome) $(focusOnHome).focus({ preventScroll: true });
+    focusOnHome = undefined;
     return;
   }
   // Never start on Allow: a stray Enter must not grant access.
   if (name === 'host-approve') {
-    $('approve-deny').focus();
+    $('approve-deny').focus({ preventScroll: true });
+    return;
+  }
+  if (name === 'agent-setup') {
+    const copy = $<HTMLButtonElement>('setup-agent-copy');
+    (copy.disabled ? $('back') : copy).focus({ preventScroll: true });
     return;
   }
   const first = document.querySelector<HTMLElement>(`[data-view="${name}"] .primary:not(:disabled), [data-view="${name}"] input`);
-  first?.focus();
+  first?.focus({ preventScroll: true });
+}
+
+/** Set before show('home') to return keyboard focus where the person left home. */
+let focusOnHome: string | undefined;
+
+function leaveSetup(): void {
+  if (setupReturn === 'home') focusOnHome = 'choose-setup';
+  show(setupReturn);
+}
+
+/** A section opened by the person scrolls just enough to show its contents. */
+function revealOpenedDetails(): void {
+  let opening: HTMLDetailsElement | undefined;
+  const main = document.querySelector('main')!;
+  main.addEventListener('click', (event) => {
+    const summary = (event.target as Element).closest('summary');
+    const details = summary?.parentElement;
+    opening = details instanceof HTMLDetailsElement && details.id !== 'names' && !details.open ? details : undefined;
+  });
+  main.addEventListener(
+    'toggle',
+    (event) => {
+      const details = event.target;
+      if (details !== opening || !(details instanceof HTMLDetailsElement) || !details.open) return;
+      opening = undefined;
+      const tall = details.getBoundingClientRect().height > main.clientHeight - 72;
+      const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      details.scrollIntoView({ block: tall ? 'start' : 'nearest', behavior: smooth ? 'smooth' : 'auto' });
+    },
+    true,
+  );
 }
 
 function notice(title: string, text: string): void {
@@ -88,6 +133,8 @@ function notice(title: string, text: string): void {
 }
 
 function stopNetwork(): void {
+  attempt?.end();
+  attempt = undefined;
   teardown?.();
   teardown = undefined;
   link?.close();
@@ -208,18 +255,31 @@ async function startHosting(): Promise<void> {
   }, 1000);
   teardown = () => clearInterval(expiryTimer);
 
+  // Only reaching the connection service is timed. Once listening, the invite's own expiry
+  // bounds the wait for a helper, and the approval prompt waits for the person.
+  const a = new Attempt((stage) => {
+    if (attempt !== a) return;
+    stopNetwork();
+    api.host.cancel();
+    const { title, text } = waitTimeoutText('host', stage, config.network);
+    notice(title, text);
+  });
+  attempt = a;
+  a.wait('signal');
+
   const p = new Peer(peerId, peerOptions(config.network));
   peer = p;
-  p.on('open', () => {
+  p.on('open', a.guard(() => {
+    a.settle();
     $('host-wait-text').textContent = 'Waiting for your helper to connect…';
-  });
-  p.on('error', (error) => {
+  }));
+  p.on('error', a.guard((error) => {
     if (link) return; // errors after a helper connected are handled by the link
     stopNetwork();
     api.host.cancel();
     notice('Could not start sharing', peerErrorText(error.type));
-  });
-  p.on('connection', (conn) => {
+  }));
+  p.on('connection', a.guard((conn) => {
     if (link) {
       conn.on('open', () => conn.close());
       return;
@@ -350,7 +410,7 @@ async function startHosting(): Promise<void> {
       }
       if (message.t === 'bye') current.close();
     });
-  });
+  }));
 }
 
 function endHosting(reason = 'The session has ended.'): void {
@@ -376,97 +436,154 @@ function inviteLooksValid(text: string): boolean {
 function updateInviteHint(): void {
   const text = $<HTMLInputElement>('helper-invite').value;
   const valid = inviteLooksValid(text);
+  const control = joinControl({ valid, empty: !text.trim(), busy: joinPending, blocked: Boolean(config.networkError) });
   const hint = $('helper-invite-hint');
-  $<HTMLButtonElement>('helper-connect').disabled = !valid || Boolean(config.networkError);
-  hint.classList.toggle('ok', valid);
-  hint.classList.toggle('warn', !valid && text.trim().length > 0);
-  hint.textContent = valid ? 'Press Enter to join' : text.trim() ? 'Incomplete code. Copy all of it, from WH1-' : '';
+  const button = $<HTMLButtonElement>('helper-connect');
+  button.disabled = control.disabled;
+  button.dataset.ready = String(valid && !control.disabled);
+  $('helper-connect-label').textContent = control.label;
+  hint.classList.toggle('ok', control.tone === 'ok');
+  hint.classList.toggle('warn', control.tone === 'warn');
+  hint.textContent = control.hint;
+}
+
+/** Updates the helper wait screen. Nothing here names servers, codes or credentials. */
+function helperWaitText(title: string, text: string): void {
+  $('helper-wait-title').textContent = title;
+  $('helper-wait-text').textContent = text;
+}
+
+/** Advisory progress for the local agent: a fixed code only, never text, invites or names. */
+function reportStage(stage: HelperStage | null): void {
+  api.helper.stage(stage).catch(() => {});
+}
+
+const TIMEOUT_STAGE: Record<WaitStage, HelperStage> = { signal: 'failed_signaling', direct: 'failed_direct', proof: 'failed_proof' };
+
+function peerErrorStage(type: string): HelperStage {
+  if (type === 'peer-unavailable') return 'failed_invite';
+  return ['network', 'server-error', 'socket-error', 'socket-closed'].includes(type) ? 'failed_signaling' : 'failed';
 }
 
 async function startHelping(): Promise<void> {
   const invite = $<HTMLInputElement>('helper-invite').value;
-  if (!inviteLooksValid(invite) || view !== 'home' || config.networkError) return;
+  if (joinPending || !inviteLooksValid(invite) || view !== 'home' || config.networkError) return;
   const name = $<HTMLInputElement>('helper-name').value.trim() || 'Helper';
   const errorBox = $('helper-join-error');
   errorBox.hidden = true;
+  joinPending = true;
+  updateInviteHint();
   let peerId: string;
   try {
     ({ peerId } = (await api.helper.join(invite)) as { peerId: string });
-  } catch (error) {
-    errorBox.textContent = String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  } catch {
+    // Main's error text is not shown or logged: it could quote the pasted invite.
+    errorBox.textContent = JOIN_REFUSED_TEXT;
     errorBox.hidden = false;
+    reportStage('failed_invite');
+    return;
+  } finally {
+    joinPending = false;
+    updateInviteHint();
+  }
+  // The person moved on (e.g. opened Agent setup) while main checked the invite.
+  if (view !== 'home') {
+    api.helper.end();
     return;
   }
   stopNetwork();
-  $('helper-wait-title').textContent = 'Connecting…';
-  $('helper-wait-text').textContent = 'Reaching the other computer.';
+  helperWaitText('Connecting…', 'Reaching the connection service.');
   $('helper-code-panel').hidden = true;
   show('helper-wait');
+  reportStage('signaling');
 
-  const fail = (title: string, text: string) => {
+  // Every handler below belongs to this attempt. Cancel, a failure or a newer join ends it,
+  // which clears its timer and makes its late events do nothing.
+  const a = new Attempt((stage) => {
+    const { title, text } = waitTimeoutText('helper', stage, config.network);
+    fail(title, text, TIMEOUT_STAGE[stage]);
+  });
+  attempt = a;
+  const fail = (title: string, text: string, stage: HelperStage | null = 'failed') => {
+    if (attempt !== a) return;
     stopNetwork();
     api.helper.end();
+    if (stage) reportStage(stage);
     notice(title, text);
   };
   const failNoConnection = () => {
     const { title, text } = noConnectionText(config.network);
-    fail(title, text);
+    fail(title, text, 'failed_direct');
   };
+  a.wait('signal');
 
   const p = new Peer(peerOptions(config.network));
   peer = p;
-  p.on('error', (error) => {
+  p.on('error', a.guard((error) => {
     if (link && view === 'helper-active') return;
-    fail('Could not connect', peerErrorText(error.type));
-  });
-  p.on('open', () => {
+    fail('Could not connect', peerErrorText(error.type), peerErrorStage(error.type));
+  }));
+  p.on('open', a.guard(() => {
+    a.wait('direct');
+    reportStage('contacting');
+    helperWaitText('Connecting…', 'Reaching the other computer.');
     const conn = p.connect(peerId, { serialization: 'raw', reliable: true });
     const current = new Link(conn);
     link = current;
     let transcript = '';
     let connected = false;
-    const timeout = setTimeout(() => {
-      if (!transcript) failNoConnection();
-    }, CONNECT_TIMEOUT_MS);
-    teardown = () => clearTimeout(timeout);
 
-    conn.on('open', async () => {
+    conn.on('open', a.guard(async () => {
+      a.wait('proof');
+      reportStage('verifying');
+      helperWaitText('Connecting…', 'Securing the connection.');
       try {
         transcript = current.transcript('helper');
       } catch {
-        fail('Could not connect', 'The connection could not be secured.');
+        fail('Could not connect', 'The connection could not be secured. Join again.', 'failed_proof');
         return;
       }
-      const { proof, code } = (await api.helper.proof(transcript)) as { proof: string; code: string };
+      let proof: string;
+      let code: string;
+      try {
+        ({ proof, code } = (await api.helper.proof(transcript)) as { proof: string; code: string });
+      } catch {
+        fail('Could not connect', 'The connection could not be secured. Join again.', 'failed_proof');
+        return;
+      }
+      if (!a.active || link !== current || current.isClosed) return;
+      // From here the other person decides; that wait is never timed.
+      a.settle();
       $('helper-code').textContent = code;
       $('helper-code-panel').hidden = false;
-      $('helper-wait-title').textContent = 'Waiting for approval';
-      $('helper-wait-text').textContent = 'They choose whether to let you in.';
+      helperWaitText('Waiting for approval', 'They choose whether to let you in.');
       current.send({ t: 'hello', v: PROTOCOL_VERSION, name, proof });
-    });
+      reportStage('approval');
+    }));
 
-    current.onClose(() => {
+    current.onClose(a.guard(() => {
       if (link !== current) return;
       link = undefined;
-      if (connected) fail('Session ended', 'You are no longer connected.');
+      if (connected) fail('Session ended', 'You are no longer connected.', null);
       // Closed before the channel ever opened: the computers never reached each other.
       else if (view === 'helper-wait' && !transcript) failNoConnection();
       else if (view === 'helper-wait') fail('Could not connect', 'The connection closed before it was approved.');
-    });
+    }));
 
     current.onMessage(async (message) => {
+      if (!a.active) return;
       switch (message.t) {
         case 'welcome': {
           if (connected) return;
           const ok = await api.helper.verifyHost(transcript, message.proof, message.name, message.grants);
+          if (!a.active || link !== current) return; // cancelled or replaced while checking
           if (!ok) {
             fail('Connection not trusted', 'The other computer could not prove it holds the invite. Nothing was shared.');
             return;
           }
           connected = true;
+          a.settle();
           p.disconnect();
-          teardown?.();
-          teardown = undefined;
           $<HTMLInputElement>('helper-invite').value = ''; // single use
           $('helping-name').textContent = cleanName(message.name, 'Remote computer');
           renderHelperGrants(parseGrants(message.grants));
@@ -495,7 +612,7 @@ async function startHelping(): Promise<void> {
           return;
       }
     });
-  });
+  }));
 }
 
 function renderHelperGrants(grants: Grants): void {
@@ -570,17 +687,22 @@ function renderSetup(status: SetupStatus): void {
   $('setup-none').hidden = status.clients.some(isDetected);
   $('setup-t3').textContent = status.t3Prompt;
   $('setup-json').textContent = status.jsonSnippet;
+  // "Copy for agent": static text from main (this app's path only), never remote names or codes.
+  agentPrompt = status.agentPrompt;
+  $('setup-agent-prompt').textContent = agentPrompt;
+  for (const id of ['setup-agent-copy', 'helper-agent-copy']) $<HTMLButtonElement>(id).disabled = !agentPrompt;
   const [claude, codex] = status.clients;
   $('snip-claude').textContent = claude.manualCommand;
   $('snip-codex').textContent = codex.manualCommand;
   $('snip-raw').textContent = status.rawCommand;
   const ready = status.clients.filter((c) => c.registration === 'registered').map((c) => c.name);
-  $('helper-agent-status').textContent = ready.length
-    ? `Ask ${ready.join(' or ')} to use WindowHarbor.`
-    : 'No agent set up. Run a setup command, then restart it.';
+  helperAgentText = ready.length ? `Ready in ${ready.join(' and ')}. Or paste into any agent.` : "Paste into your agent's chat.";
+  $('helper-agent-status').textContent = helperAgentText;
   const devOnly = status.clients.every((c) => c.reason === 'One-click setup is available in the installed app.');
   $('setup-note').hidden = !devOnly;
-  $('setup-note').textContent = devOnly ? 'Development build: one-click setup is off. Use the commands below.' : '';
+  $('setup-note').textContent = devOnly ? 'Development build: one-click setup is off.' : '';
+  // The note already says why; each card only needs its own state.
+  if (devOnly) for (const c of status.clients) if (c.registration !== 'registered') $(`setup-${c.id}-status`).textContent = 'Not added yet';
 }
 
 async function refreshSetup(): Promise<void> {
@@ -620,6 +742,27 @@ async function registerAgent(id: ClientId, trigger: HTMLButtonElement, homeLine 
     $('home-agent-text').textContent = text;
     $('home-agent-dot').className = `agent-dot ${failed ? 'bad' : 'ok'}`;
   }
+}
+
+let agentPrompt = '';
+let helperAgentText = "Paste into your agent's chat.";
+const SETUP_AGENT_HINT = "Paste into your agent's chat. No setup needed.";
+
+/** Copies the one-paste agent prompt and says where it goes; the line returns to its usual text. */
+function wireAgentCopy(buttonId: string, lineId: string, usual: () => string): void {
+  const button = $<HTMLButtonElement>(buttonId);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  button.onclick = () => {
+    if (!agentPrompt) return;
+    api.copy(agentPrompt);
+    button.textContent = 'Copied';
+    $(lineId).textContent = "Copied. Paste it into your agent's chat.";
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      button.textContent = 'Copy for agent';
+      $(lineId).textContent = usual();
+    }, 2000);
+  };
 }
 
 function openSetup(): void {
@@ -663,9 +806,15 @@ async function init(): Promise<void> {
     const id = button.dataset.client as ClientId | undefined;
     if (id) void registerAgent(id, button, true);
   };
+  wireAgentCopy('setup-agent-copy', 'setup-agent-hint', () => SETUP_AGENT_HINT);
+  wireAgentCopy('helper-agent-copy', 'helper-agent-status', () => helperAgentText);
   $('setup-claude-add').onclick = () => void registerAgent('claude', $<HTMLButtonElement>('setup-claude-add'));
   $('setup-codex-add').onclick = () => void registerAgent('codex', $<HTMLButtonElement>('setup-codex-add'));
-  $('back').onclick = () => show(setupReturn);
+  $('back').onclick = () => leaveSetup();
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && view === 'agent-setup' && !event.defaultPrevented) leaveSetup();
+  });
+  revealOpenedDetails();
   $('notice-home').onclick = () => show('home');
   $('ax-button').onclick = (event) => void openAccessibilitySettings(event);
   $('ax-relaunch').onclick = (event) => void relaunchForAccessibility(event);
@@ -717,6 +866,7 @@ async function init(): Promise<void> {
   $('helper-invite').addEventListener('input', () => {
     $('helper-join-error').hidden = true;
     updateInviteHint();
+    if (view === 'home' && !joinPending) reportStage(inviteLooksValid($<HTMLInputElement>('helper-invite').value) ? 'ready' : null);
   });
   $('helper-invite').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {

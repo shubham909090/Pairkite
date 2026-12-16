@@ -42,12 +42,23 @@ An older preview can have the same name with a different signature. If relaunchi
 
 | Symptom | What to check |
 | --- | --- |
-| The join arrow stays disabled | Copy the whole invite, including the `WH1-` prefix. Check for a network settings warning. Create a fresh code if the previous one expired. |
+| Join stays disabled | Copy the whole invite, including the `WH1-` prefix. Check for a network settings warning. Create a fresh code if the previous one expired. |
 | The agent has no WindowHarbor tools | Keep the helper app open, check **Agent setup**, then restart the agent. If you moved the app, remove the stale entry using the command shown there before adding it again. |
 | Several Mac windows share the same app name | Use the window ID and inspect the accessible document title before acting. Stop if you cannot confirm the intended window. |
 | A window has no controls | On a Mac, check Accessibility on the host. On Windows, use a normal, unlocked session. Some Chromium apps need a few seconds to publish their controls. A custom canvas or an elevated app may expose none. |
 | A field changed but the app did not react | Read another snapshot and confirm the effect with the host. Some apps depend on keyboard events. Avoid repeating an action that might have already submitted data. |
-| Both people are online but pairing times out | Confirm both computers can reach the same signaling server and a suitable relay. See [Networking](#networking) for private configurations. |
+| No six-digit code | Press **Join** or Enter after pasting. In the source build, the app allows 20 seconds to reach the connection service, 30 seconds to reach the other computer, then 15 seconds for the secure check. These timers stop before approval. |
+| The computers cannot connect directly | Different networks are supported. A restrictive network may require a different internet connection or an optional relay. See [Networking](#networking). |
+
+## Agent setup in the source build
+
+**Copy for agent** works from Agent setup or the connected helper screen. Paste the prompt into a coding agent running on the helper computer. It checks for WindowHarbor tools first. If needed it uses two local commands with the correct application path for the current platform. The prompt contains the local executable path, which may include your username. It includes no invite, comparison code or remote computer name. Choose **Show prompt** to inspect it first.
+
+For ongoing use, add WindowHarbor once from Agent setup and restart the client if needed. The MCP server gives the agent startup instructions. Clients with resource support can also read `windowharbor://guide`. For a client with only a terminal, `--cli guide` prints the same Markdown offline. Neither needs a running desktop session. Use `--cli session` after opening WindowHarbor to check the connection.
+
+While disconnected, `remote_session` and `--cli session` can return a `stage` and a short `hint`. For example, `ready` means the invite looks complete and still needs **Join**. The agent never needs the invite or the six digits.
+
+The [optional skill](../skills/windowharbor/SKILL.md) ships in the app's resources under `skills/windowharbor/SKILL.md`. The app does not edit skill folders or project instructions. An agent with neither MCP nor local command execution can read the guide but cannot operate the app.
 
 ## Agent interface
 
@@ -77,7 +88,7 @@ Each terminal request starts a **fresh noninteractive shell** in the user's home
 
 ### Networking
 
-The default connection uses public PeerJS signaling and Google STUN. These services can see IP addresses and connection metadata. [PeerJS retired its free TURN service](https://github.com/orgs/peers/discussions/1172). WindowHarbor includes no hosted relay. If the computers can find each other but cannot connect, try the same Wi-Fi or a different network. Some networks require a TURN relay to forward the encrypted traffic.
+WindowHarbor is peer-to-peer by default. The computers can be on separate internet connections. Public PeerJS signaling helps them find each other, and Google STUN helps them find a direct route. These services can see IP addresses and connection metadata. [PeerJS retired its free TURN service](https://github.com/orgs/peers/discussions/1172). WindowHarbor includes no hosted relay. If the computers can find each other but cannot connect, try a different internet connection, such as a phone hotspot. Some networks require a TURN relay to forward the encrypted traffic.
 
 For a controlled network use a [PeerJS server](https://github.com/peers/peerjs-server) and [TURN](https://github.com/coturn/coturn). On **both** computers create `network.json` under `~/Library/Application Support/WindowHarbor/` or `%APPDATA%\WindowHarbor\`, then restart. Use both sections to replace all public defaults. Replace these placeholders with your own service details.
 

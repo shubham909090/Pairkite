@@ -1,8 +1,18 @@
 // Minimal stdio MCP server (newline-delimited JSON-RPC 2.0). Hand-written to
-// keep the install dependency-free; it implements initialize, ping, tools/list
-// and tools/call, which is everything the tools need.
+// keep the install dependency-free; it implements initialize, ping, tools/list,
+// tools/call and the read-only guide resource (resources/list, resources/read),
+// which never needs a connection or a running window.
 
+import { GUIDE_MIME, GUIDE_URI, guideMarkdown } from './guide';
 import { type LocalRequest, SERVER_INSTRUCTIONS, TOOLS } from './tools';
+
+const GUIDE_RESOURCE = {
+  uri: GUIDE_URI,
+  name: 'windowharbor-guide',
+  title: 'WindowHarbor agent guide',
+  description: 'How to join, check grants, pick a window, act safely and verify results. Read before using the tools.',
+  mimeType: GUIDE_MIME,
+};
 
 type Call = (request: LocalRequest) => Promise<unknown>;
 type JsonRpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
@@ -21,7 +31,7 @@ export function createMcpHandler(call: Call, version: string) {
         const requested = typeof params?.protocolVersion === 'string' ? params.protocolVersion : '';
         return reply({
           protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[0],
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
           serverInfo: { name: 'windowharbor', version },
           instructions: SERVER_INSTRUCTIONS,
         });
@@ -32,6 +42,14 @@ export function createMcpHandler(call: Call, version: string) {
         return reply({
           tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
         });
+      case 'resources/list':
+        return reply({ resources: [GUIDE_RESOURCE] });
+      case 'resources/templates/list':
+        return reply({ resourceTemplates: [] });
+      case 'resources/read': {
+        if (params?.uri !== GUIDE_URI) return fail(-32002, `Resource not found: ${String(params?.uri)}`);
+        return reply({ contents: [{ uri: GUIDE_URI, mimeType: GUIDE_MIME, text: guideMarkdown() }] });
+      }
       case 'tools/call': {
         const tool = TOOLS.find((t) => t.name === params?.name);
         if (!tool) return fail(-32602, `Unknown tool ${String(params?.name)}`);

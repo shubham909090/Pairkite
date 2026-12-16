@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { parseCliArgs } from './cli';
+import { build } from 'esbuild';
+import { CLI_USAGE, parseCliArgs } from './cli';
+import { GUIDE_URI, guideMarkdown } from './guide';
 import { createMcpHandler, serveStdio } from './mcpServer';
 import { openStdin } from './stdin';
-import type { LocalRequest } from './tools';
+import { type LocalRequest, SERVER_INSTRUCTIONS, TOOLS } from './tools';
 
 // Every wait below is bounded, so a stdin regression fails fast instead of hanging the run.
 const TEST_TIMEOUT_MS = 20_000;
@@ -154,4 +156,78 @@ test('cli argument parsing', () => {
   assert.deepEqual(parseCliArgs(['set-value', 'e1', 'a', 'b']), { kind: 'engine', request: { op: 'setValue', ref: 'e1', text: 'a b' } });
   assert.throws(() => parseCliArgs(['snapshot']));
   assert.throws(() => parseCliArgs(['bogus']));
+  assert.deepEqual(parseCliArgs(['guide']), { kind: 'guide' });
+  assert.match(CLI_USAGE, /--cli guide/);
+});
+
+const SKILL_FILE = path.join(import.meta.dirname, '..', '..', 'skills', 'windowharbor', 'SKILL.md');
+
+test('the guide is a portable Agent Skill', () => {
+  const text = guideMarkdown();
+  assert.equal(text, readFileSync(SKILL_FILE, 'utf8'));
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+  assert.ok(front, 'frontmatter');
+  const name = /^name: (.+)$/m.exec(front[1])?.[1];
+  const description = /^description: (.+)$/m.exec(front[1])?.[1] ?? '';
+  assert.equal(name, 'windowharbor');
+  assert.ok(description.length > 0 && description.length <= 1024);
+  for (const tool of TOOLS) assert.ok(text.includes(tool.name), `guide mentions ${tool.name}`);
+  for (const phrase of [GUIDE_URI, '--cli guide', 'Join', 'Allow', 'untrusted', 'COMMAND_DENIED', 'invite code']) {
+    assert.ok(text.includes(phrase), `guide mentions ${phrase}`);
+  }
+});
+
+test('tool names and instructions point agents at the guide', () => {
+  assert.deepEqual(
+    TOOLS.map((t) => t.name),
+    ['remote_session', 'remote_status', 'remote_windows', 'remote_snapshot', 'remote_click', 'remote_set_value', 'remote_terminal'],
+  );
+  assert.ok(SERVER_INSTRUCTIONS.includes(GUIDE_URI));
+  assert.match(SERVER_INSTRUCTIONS, /remote_session first/);
+  assert.match(TOOLS[0].description, /Join/);
+});
+
+test('guide resource is listed and read without calling the window', async () => {
+  const handle = createMcpHandler(async () => {
+    throw new Error('the guide must not need a connection');
+  }, '0.1.0');
+  const init = (await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } })) as any;
+  assert.deepEqual(init.result.capabilities.resources, { subscribe: false, listChanged: false });
+  assert.ok(init.result.capabilities.tools);
+
+  const list = (await handle({ jsonrpc: '2.0', id: 2, method: 'resources/list' })) as any;
+  assert.equal(list.result.resources.length, 1);
+  assert.equal(list.result.resources[0].uri, GUIDE_URI);
+  assert.equal(list.result.resources[0].mimeType, 'text/markdown');
+
+  const read = (await handle({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: GUIDE_URI } })) as any;
+  assert.deepEqual(read.result.contents, [{ uri: GUIDE_URI, mimeType: 'text/markdown', text: guideMarkdown() }]);
+
+  const templates = (await handle({ jsonrpc: '2.0', id: 4, method: 'resources/templates/list' })) as any;
+  assert.deepEqual(templates.result.resourceTemplates, []);
+
+  const missing = (await handle({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'windowharbor://nope' } })) as any;
+  assert.equal(missing.error.code, -32002);
+});
+
+// The build inlines the guide so the packaged app never looks for a file inside app.asar.
+test('the bundled guide comes from the build-time define, not the file system', async () => {
+  const marker = '---\nname: windowharbor\ninlined\n';
+  const out = await build({
+    entryPoints: [path.join(import.meta.dirname, 'guide.ts')],
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'cjs',
+    logLevel: 'silent',
+    define: { WINDOWHARBOR_GUIDE: JSON.stringify(marker) },
+  });
+  const mod: { exports: { guideMarkdown?: () => string } } = { exports: {} };
+  const fakeRequire = (name: string) => {
+    if (name === 'node:fs') return { readFileSync: () => assert.fail('read the file system') };
+    if (name === 'node:path') return path;
+    throw new Error(name);
+  };
+  new Function('module', 'exports', 'require', '__dirname', out.outputFiles[0].text)(mod, mod.exports, fakeRequire, '/nowhere');
+  assert.equal(mod.exports.guideMarkdown?.(), marker);
 });

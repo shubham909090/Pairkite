@@ -89,6 +89,14 @@ export interface SetupStatus {
   clients: ClientStatus[];
   /** Prompt for T3 Code's agent, which manages T3's own MCP settings. */
   t3Prompt: string;
+  /**
+   * "Copy for agent": one paste into any agent chat. Uses the MCP tools if present, else this
+   * app's CLI. Static: only this app's own path, never remote names, codes or session state.
+   */
+  agentPrompt: string;
+  /** Exact `--cli guide` / `--cli session` lines for the person's usual shell (PowerShell on Windows). */
+  cliGuide: string;
+  cliSession: string;
   /** Generic stdio MCP config (Claude Desktop, Cursor, and similar apps). */
   jsonSnippet: string;
   /** The bare stdio command line. */
@@ -112,6 +120,45 @@ export function shellQuote(value: string, platform: NodeJS.Platform): string {
 
 function commandLine(parts: string[], platform: NodeJS.Platform): string {
   return parts.map((part) => shellQuote(part, platform)).join(' ');
+}
+
+/** PowerShell literal string. Every single-quote form PowerShell accepts (incl. curly ones) is doubled. */
+export function powershellQuote(value: string): string {
+  return `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, (q) => q + q)}'`;
+}
+
+/**
+ * A line an agent can run as-is: PowerShell on Windows (`& 'C:\Program Files\…' --cli guide`),
+ * POSIX sh/zsh/bash elsewhere (single quotes, so spaces, quotes, $ and ! stay literal).
+ */
+export function invocation(parts: string[], platform: NodeJS.Platform): string {
+  if (platform === 'win32') {
+    const [command, ...args] = parts;
+    const arg = (a: string) => (/^[A-Za-z0-9_./\\:-]+$/.test(a) ? a : powershellQuote(a));
+    return ['&', powershellQuote(command), ...args.map(arg)].join(' ');
+  }
+  return parts.map((part) => (/^[A-Za-z0-9_./-]+$/.test(part) ? part : `'${part.replace(/'/g, `'\\''`)}'`)).join(' ');
+}
+
+/** This app's own `--cli <sub>` command: the MCP command with `--mcp` swapped, so dev builds keep their app path. */
+export function cliInvocation(agent: AgentCommand, sub: 'guide' | 'session', platform: NodeJS.Platform): string {
+  const base = agent.args.filter((a) => a !== '--mcp');
+  return invocation([agent.command, ...base, '--cli', sub], platform);
+}
+
+export function agentPromptText(agent: AgentCommand, platform: NodeJS.Platform): string {
+  const shell = platform === 'win32' ? 'PowerShell' : 'a terminal';
+  return [
+    'Connect to WindowHarbor, which lets you help on another computer with that person\'s approval.',
+    '',
+    '1. If you have the WindowHarbor MCP tools, call remote_session.',
+    `2. Otherwise, run these in ${shell}: the guide (read it), then the session check.`,
+    `   ${cliInvocation(agent, 'guide', platform)}`,
+    `   ${cliInvocation(agent, 'session', platform)}`,
+    '',
+    'Only tell me whether it is connected and which permissions were granted. ' +
+      'Do not look at windows or run other commands yet. Wait for my task.',
+  ].join('\n');
 }
 
 // ---------------------------------------------------------------- per-client facts
@@ -472,7 +519,13 @@ export function setupStatus(agent: AgentCommand, deps: SetupDeps, allowRegister:
     t3Prompt:
       `Please add a stdio MCP server for T3 Code's agents using t3_mcp_server_update. ` +
       `Name: ${SERVER_NAME}. Command: ${JSON.stringify(agent.command)}. Args: ${argsJson}. ` +
-      `Do not edit any config files directly.`,
+      `If a server named ${SERVER_NAME} already exists, leave it unchanged and tell me. ` +
+      `Do not edit any config files directly. ` +
+      `Then call remote_session once (start a new chat if its tools are not available here yet), ` +
+      `tell me only whether it is connected and which permissions were granted, and wait for my task.`,
+    agentPrompt: agentPromptText(agent, deps.platform),
+    cliGuide: cliInvocation(agent, 'guide', deps.platform),
+    cliSession: cliInvocation(agent, 'session', deps.platform),
     jsonSnippet: JSON.stringify({ mcpServers: { [SERVER_NAME]: { command: agent.command, args: agent.args } } }, null, 2),
     rawCommand: commandLine([agent.command, ...agent.args], deps.platform),
   };

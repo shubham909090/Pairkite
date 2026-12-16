@@ -8,10 +8,24 @@ rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist/renderer', { recursive: true });
 mkdirSync('dist/command', { recursive: true });
 
+// The agent guide has one source, skills/windowharbor/SKILL.md. It is inlined into the main
+// bundle (served by `--cli guide` and MCP windowharbor://guide without any file lookup) and
+// shipped beside app.asar by electron-builder.yml for direct reading.
+const guide = readFileSync('skills/windowharbor/SKILL.md', 'utf8');
+if (!/^---\r?\nname: windowharbor\r?\n/.test(guide)) throw new Error('skills/windowharbor/SKILL.md must start with its frontmatter');
+
 const common = { bundle: true, sourcemap: !production, minify: production, logLevel: 'info', target: 'es2023' };
 
 await Promise.all([
-  build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({
+    ...common,
+    entryPoints: ['src/main/main.ts'],
+    outfile: 'dist/main.js',
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron'],
+    define: { WINDOWHARBOR_GUIDE: JSON.stringify(guide) },
+  }),
   build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/command/preload.ts'], outfile: 'dist/commandPreload.js', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/command/command.ts'], outfile: 'dist/command/command.js', platform: 'browser', format: 'iife' }),

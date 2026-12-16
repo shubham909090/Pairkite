@@ -110,6 +110,31 @@ function checkAppPayload(resources) {
   if (hasFile(main)) log(`app payload ok (main: ${main})`); else fail(`app payload lacks its main entry ${main}`);
 }
 
+// No GUI, registration or remote host is needed to teach a new agent.
+function checkOfflineGuide(app, resources) {
+  const rel = path.join('skills', 'windowharbor', 'SKILL.md');
+  const normalize = (s) => s.replace(/\r\n/g, '\n').trim();
+  const guide = normalize(readFileSync(path.join(REPO, rel), 'utf8'));
+  if (!guide || normalize(readFileSync(path.join(resources, rel), 'utf8')) !== guide)
+    return fail('The packaged agent skill differs from the source guide.');
+  const exe = platform === 'darwin'
+    ? path.join(app, 'Contents', 'MacOS', 'WindowHarbor')
+    : path.join(app, 'WindowHarbor.exe');
+  const profile = mkdtempSync(path.join(tmpdir(), 'harbor offline guide '));
+  try {
+    const result = spawnSync(exe, [`--user-data-dir=${profile}`, '--cli', 'guide'], {
+      encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      env: { ...process.env, HOME: profile, USERPROFILE: profile },
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0 || normalize(result.stdout) !== guide)
+      return fail(`Offline --cli guide mismatch (exit ${result.status}).`);
+    log('offline agent guide matches bundled SKILL.md');
+  } finally {
+    rmSync(profile, {recursive: true, force: true, maxRetries: 4});
+  }
+}
+
 function findUnpackedApps(out) {
   const apps = [];
   for (const e of walk(out, 0, 3)) {
@@ -215,6 +240,7 @@ try {
   for (const { app, resources } of apps) {
     log(`app ${path.relative(out, app)}`);
     checkAppPayload(resources);
+    checkOfflineGuide(app, resources);
     const bin = checkEngine(resources, version);
     engineBin ??= bin; appDir ??= app;
   }

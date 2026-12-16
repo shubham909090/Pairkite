@@ -107,7 +107,15 @@ async function run() {
     page.locator('#helper-end').waitFor({timeout:65000}),
     page.locator('#notice-home').waitFor({timeout:66000}).then(async () => {
       const reason = await page.textContent('#notice-text');
-      mark(/no longer active/i.test(reason) ? 'signaling could not find the Windows invite' : 'connection ended before approval');
+      // Only emit fixed classifications, never the actual UI text, invite or signaling data.
+      const reasonClass = [
+        [/no longer active/i, 'signaling could not find the Windows invite'],
+        [/connection service/i, 'connection service unavailable'],
+        [/direct connection/i, 'direct connection failed before comparison'],
+        [/through your relay/i, 'configured relay path failed before comparison'],
+        [/secure check|could not be secured/i, 'secure check failed'],
+      ].find(([test]) => test.test(reason));
+      mark(reasonClass?.[1] ?? 'connection ended before approval');
       throw Error('Could not join');
     }),
   ]);

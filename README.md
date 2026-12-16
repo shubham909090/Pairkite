@@ -35,6 +35,16 @@ The recording uses two test profiles on one Mac. The version comes from a real c
 
 </details>
 
+## Give your agent a starting point
+
+**In the current source build**, open **Agent setup → Copy for agent**. Paste it into a local coding agent. The same button appears after you connect. The agent starts by checking the session and permissions. It can use the app's command line immediately if MCP is unavailable.
+
+**Already using the 0.2.1 download?** After the one-time setup above, paste this into your agent.
+
+> Use WindowHarbor. Call remote_session and tell me whether I'm connected and what I'm allowed to do. Wait for my task. Never ask me to paste an invite here.
+
+The [agent guide](skills/windowharbor/SKILL.md) covers all seven tools and what to do if pairing stalls. The new buttons and offline guide are in source only.
+
 ## Before you share
 
 - **Viewing** covers accessible content across apps, including background windows. Close private apps first. Results can reach the helper’s AI provider.

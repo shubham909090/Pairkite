@@ -38,6 +38,6 @@ export function noConnectionText(network: NetworkSettings): { title: string; tex
   }
   return {
     title: 'Could not connect',
-    text: 'The computers could not reach each other. Try again with both on the same Wi-Fi, or on a different network.',
+    text: "Both computers are online, but a direct connection couldn't be established. Try again on another network or a phone hotspot, or use a relay if needed.",
   };
 }

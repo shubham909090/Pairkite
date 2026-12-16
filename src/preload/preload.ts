@@ -1,5 +1,6 @@
 // The only bridge between the sandboxed pages and the main process.
 import { contextBridge, ipcRenderer } from 'electron';
+import { type HelperStage, parseHelperStage } from '../shared/helperStage';
 import type { UpdateStatus } from '../shared/updates';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
@@ -43,6 +44,8 @@ const api = {
     setGrants: (grants: unknown) => invoke('helper:grants', grants),
     respond: (id: number, response: unknown) => invoke('helper:respond', id, response),
     end: () => invoke('helper:end'),
+    /** Advisory join progress for the local agent: an allowlisted code, or null to clear. */
+    stage: (stage: HelperStage | null) => invoke('helper:stage', parseHelperStage(stage) ?? null),
     onRequest: (cb: (r: { id: number; request: unknown }) => void) => on('helper:request', cb),
     onActivity: (cb: (a: any) => void) => on('helper:activity', cb),
   },

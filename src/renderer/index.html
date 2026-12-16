@@ -64,7 +64,8 @@
                 aria-label="Invite code"
                 aria-describedby="helper-invite-hint"
               />
-              <button class="join-go" id="helper-connect" aria-label="Join" title="Join" disabled>
+              <button class="join-go" id="helper-connect" disabled>
+                <span id="helper-connect-label">Join</span>
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4.5-4.5L15 10l-4.5 4.5" /></svg>
               </button>
             </div>
@@ -111,7 +112,16 @@
       <!-- Agent setup (helper's computer) -->
       <section data-view="agent-setup" class="view top" hidden>
         <h1>Agent setup</h1>
-        <p class="lead">Once per computer. Your agent can act only while you're connected, and only as allowed.</p>
+        <p class="lead">Your agent can act only while you're connected, and only as allowed.</p>
+        <div class="handoff">
+          <button class="primary big" id="setup-agent-copy" disabled>Copy for agent</button>
+          <p class="quiet-line" id="setup-agent-hint" aria-live="polite">Paste into your agent's chat. No setup needed.</p>
+          <details class="cmd handoff-peek">
+            <summary>Show prompt</summary>
+            <div class="snippet"><code class="wrap prompt" id="setup-agent-prompt"></code></div>
+          </details>
+        </div>
+        <h2 class="eyebrow setup-or">Or add once</h2>
         <p class="note" id="setup-note" hidden></p>
         <div class="agents" id="setup-detected">
           <article class="agent" data-agent="claude" id="setup-claude">
@@ -152,7 +162,7 @@
             </details>
           </article>
         </div>
-        <p class="muted small none-found" id="setup-none" hidden>No agents found. Use a terminal command below.</p>
+        <p class="small none-found" id="setup-none" hidden>Claude Code and Codex aren't on this computer. Copy for agent works with any agent.</p>
         <details class="manual" id="setup-manual">
           <summary>Other MCP apps</summary>
           <div class="agents" id="setup-manual-list">
@@ -241,7 +251,7 @@
       <section data-view="helper-wait" class="view">
         <span class="spinner" aria-hidden="true"></span>
         <h1 id="helper-wait-title">Connecting…</h1>
-        <p class="lead" id="helper-wait-text">Reaching the other computer.</p>
+        <p class="lead" id="helper-wait-text" role="status">Reaching the connection service.</p>
         <div id="helper-code-panel" hidden>
           <p class="quiet-line">Read this code to them</p>
           <div class="sas" id="helper-code"></div>
@@ -256,15 +266,16 @@
           <span class="live-label">Connected</span>
         </div>
         <h1 class="ask"><span>Helping</span> <span class="peer-name" id="helping-name"></span></h1>
-        <button class="secondary big" id="helper-end">Disconnect</button>
         <div class="pills" id="helper-grants" aria-label="Allowed"></div>
-        <p class="quiet-line agent-note" id="helper-agent-status">Ask your agent to use WindowHarbor.</p>
+        <button class="primary big handoff-btn" id="helper-agent-copy" disabled>Copy for agent</button>
+        <p class="quiet-line agent-note" id="helper-agent-status" aria-live="polite">Paste into your agent's chat.</p>
         <details class="setup-details">
           <summary>Setup commands</summary>
           <div class="snippet"><span class="snippet-label">Claude Code</span><code id="snip-claude"></code><button class="secondary small-btn" data-copy="snip-claude">Copy</button></div>
           <div class="snippet"><span class="snippet-label">Codex</span><code id="snip-codex"></code><button class="secondary small-btn" data-copy="snip-codex">Copy</button></div>
           <div class="snippet"><span class="snippet-label">Other (stdio)</span><code id="snip-raw"></code><button class="secondary small-btn" data-copy="snip-raw">Copy</button></div>
         </details>
+        <button class="secondary big" id="helper-end">Disconnect</button>
         <details class="log card" open>
           <summary>Activity</summary>
           <ol class="activity" id="helper-activity"><li class="empty">Waiting for your agent.</li></ol>
