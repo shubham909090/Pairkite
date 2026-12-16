@@ -78,7 +78,9 @@ For a controlled network use a [PeerJS server](https://github.com/peers/peerjs-s
 }
 ```
 
-Treat this file as sensitive. Invalid JSON currently falls back to the public defaults. Enforce egress restrictions separately if your environment requires private-only networking.
+Each section is optional: with only `peerServer` the default STUN/TURN servers stay in use, and with only `iceServers` the public PeerJS signaling stays in use. Without the file the public defaults apply. If the file exists but is not valid JSON or has an unknown or malformed setting, the app does not fall back: it shows the problem on the home screen and disables sharing and joining until the file is fixed or deleted and the app is restarted.
+
+Treat this file as sensitive. Enforce egress restrictions separately if your environment requires private-only networking.
 
 ## Build and verify
 

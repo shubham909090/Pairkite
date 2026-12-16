@@ -15,6 +15,8 @@ interface AppConfig {
   platform: string;
   version: string;
   network: { peerServer?: Record<string, unknown>; iceServers?: RTCIceServer[] };
+  /** Set when network.json exists but cannot be used. Sharing and joining stay off until restart. */
+  networkError?: string;
   agentCommand: { command: string; args: string[] };
   accessibility: boolean;
 }
@@ -166,6 +168,7 @@ async function startHosting(): Promise<void> {
   stopNetwork();
   const hostName = $<HTMLInputElement>('host-name').value.trim() || 'Remote computer';
   const start = $<HTMLButtonElement>('host-start');
+  if (config.networkError) return;
   start.disabled = true;
   let created: { invite: string; peerId: string; expiresAt: number };
   try {
@@ -316,7 +319,7 @@ function updateInviteHint(): void {
   const text = $<HTMLTextAreaElement>('helper-invite').value;
   const valid = inviteLooksValid(text);
   const hint = $('helper-invite-hint');
-  $<HTMLButtonElement>('helper-connect').disabled = !valid;
+  $<HTMLButtonElement>('helper-connect').disabled = !valid || Boolean(config.networkError);
   hint.classList.toggle('ok', valid);
   hint.classList.toggle('warn', !valid && text.trim().length > 0);
   hint.textContent = valid
@@ -328,7 +331,7 @@ function updateInviteHint(): void {
 
 async function startHelping(): Promise<void> {
   const invite = $<HTMLTextAreaElement>('helper-invite').value;
-  if (!inviteLooksValid(invite) || view !== 'home') return;
+  if (!inviteLooksValid(invite) || view !== 'home' || config.networkError) return;
   const name = $<HTMLInputElement>('helper-name').value.trim() || 'Helper';
   const errorBox = $('helper-join-error');
   errorBox.hidden = true;
@@ -511,8 +514,7 @@ function renderHomeAgent(status: SetupStatus): void {
   } else {
     $('home-agent-text').textContent = 'No agent set up yet';
   }
-  // One clear next step: hide the generic link while a specific action is offered.
-  $('choose-setup').hidden = !action.hidden;
+  // "Agent setup" always stays visible: it is the only way to the T3 prompt and manual setup.
 }
 
 function renderSetup(status: SetupStatus): void {
@@ -603,6 +605,12 @@ async function init(): Promise<void> {
   $('ax-row').hidden = config.platform !== 'darwin';
   $('host-note').hidden = config.platform === 'darwin';
   refreshAccessibility(config.accessibility);
+  if (config.networkError) {
+    $('network-error-text').textContent = `${config.networkError} Fix or delete the file, then restart WindowHarbor. Sharing and joining are off until then.`;
+    $('network-error').hidden = false;
+    $<HTMLButtonElement>('host-start').disabled = true;
+    $<HTMLButtonElement>('helper-connect').disabled = true;
+  }
   $('choose-setup').onclick = () => openSetup();
   $('home-agent-action').onclick = () => {
     const button = $<HTMLButtonElement>('home-agent-action');

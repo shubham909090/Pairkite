@@ -4,7 +4,6 @@
 
 import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, screen, session, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
-import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseCliArgs } from '../agent/cli';
 import { serveStdio } from '../agent/mcpServer';
@@ -17,6 +16,7 @@ import { HostInvite, InviteKey } from './auth';
 import { CommandPrompt, commandPromptPaths } from './commandPrompt';
 import { HostSession } from './hostSession';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
+import { type NetworkConfigResult, loadNetworkConfig } from './networkConfig';
 import { setupHandler } from './setupIpc';
 
 const argv = process.argv.slice(1);
@@ -74,11 +74,6 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
 }
 
 // ---------------------------------------------------------------- desktop app
-
-interface NetworkConfig {
-  peerServer?: { host: string; port?: number; path?: string; secure?: boolean; key?: string };
-  iceServers?: RTCIceServer[];
-}
 
 function runDesktopApp(): void {
   if (!app.requestSingleInstanceLock()) {
@@ -204,7 +199,8 @@ function runDesktopApp(): void {
   handle('app:config', () => ({
     platform: process.platform,
     version: app.getVersion(),
-    network: loadNetworkConfig(),
+    network: networkConfig().config ?? {},
+    networkError: networkConfig().error,
     agentCommand: agentCommand(),
     accessibility: accessibilityTrusted(false),
   }));
@@ -397,16 +393,14 @@ function runDesktopApp(): void {
       : { command: process.execPath, args: [app.getAppPath(), '--mcp'] };
   }
 
-  function loadNetworkConfig(): NetworkConfig {
-    // Optional overrides for people who run their own PeerJS server or TURN relay.
-    const file = path.join(app.getPath('userData'), 'network.json');
-    let config: NetworkConfig = {};
-    try {
-      if (existsSync(file)) config = JSON.parse(readFileSync(file, 'utf8')) as NetworkConfig;
-    } catch (error) {
-      console.error('WindowHarbor: ignoring invalid network.json:', error);
+  // Read once: a broken network.json blocks sharing and joining until it is fixed and the app restarts.
+  let network: NetworkConfigResult | undefined;
+  function networkConfig(): NetworkConfigResult {
+    if (!network) {
+      network = loadNetworkConfig(path.join(app.getPath('userData'), 'network.json'));
+      if (network.error) console.error('WindowHarbor: network.json is invalid:', network.error);
     }
-    return config;
+    return network;
   }
 }
 

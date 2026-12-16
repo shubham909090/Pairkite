@@ -190,7 +190,7 @@ const shot = async (page, name) => SHOTS && page.screenshot({ path: path.join(SH
 function runChild(args, { input, timeoutMs = 10_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = execFile(exe, [...appArgs, ...args], { cwd: REPO, env: childEnv, timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout, stderr) =>
-      err ? reject(new Error(clip(`${stderr || err.message}`, 400))) : resolve(stdout),
+      err ? reject(new Error(stderr || err.message)) : resolve(stdout),
     );
     children.add(child);
     child.on('exit', () => children.delete(child));

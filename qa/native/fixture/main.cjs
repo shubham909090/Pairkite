@@ -6,6 +6,9 @@ const { app, BrowserWindow } = require('electron');
 const path = require('node:path');
 const readline = require('node:readline');
 
+// Publish the web document before any renderer starts, including on Windows UIA.
+app.commandLine.appendSwitch('force-renderer-accessibility', 'complete');
+
 const nonceArg = process.argv.find((a) => a.startsWith('--qa-nonce='));
 const nonce = nonceArg ? nonceArg.slice('--qa-nonce='.length) : 'manual';
 const SUPPORT_TITLE = `WindowHarbor QA Fixture ${nonce}`;

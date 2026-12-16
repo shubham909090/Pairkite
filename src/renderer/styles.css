@@ -212,6 +212,9 @@ p { margin: 0; }
 .manual > summary { font-size: 13px; }
 .manual[open] > summary { margin-bottom: 12px; }
 .note { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 13px; margin: -8px 0 14px; }
+.network-error { padding: 12px 14px; border-radius: 8px; border: 1px solid var(--danger); background: var(--surface-2); color: var(--text); margin: 0 0 16px; overflow-wrap: anywhere; }
+.network-error strong { color: var(--danger); }
+.network-error p { margin: 4px 0 0; }
 
 /* ---- panels and forms */
 .panel {
