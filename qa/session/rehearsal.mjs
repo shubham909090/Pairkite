@@ -494,7 +494,7 @@ async function exerciseOutage(host, helper) {
     await shot(banner, '03-paused-bar');
     await banner.click('#collapse');
     await banner.locator('#expand').waitFor();
-    assert.ok(await banner.isVisible('#end'));
+    await assertEndFits(banner);
     await shot(banner, '03-paused-mini');
     await banner.click('#expand');
     await banner.locator('#collapse').waitFor();
@@ -519,6 +519,17 @@ async function exerciseOutage(host, helper) {
   pass('UDP loss paused MCP/CLI, discarded a buffered command and respected permissions changed offline');
 }
 
+async function assertEndFits(banner) {
+  await eventually('full End button inside the sharing bar', async () => {
+    const fits = await banner.locator('#end').evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0
+        && rect.right <= window.innerWidth - 3 && rect.bottom <= window.innerHeight;
+    });
+    assert.ok(fits, 'End button clipped');
+  });
+}
+
 async function exerciseBar(host, banner) {
   const width = () => host.app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('banner.html')).getBounds().width);
@@ -536,7 +547,7 @@ async function exerciseBar(host, banner) {
   await banner.click('#collapse');
   await banner.locator('#expand').waitFor();
   await eventually('compact native bar', async () => assert.ok((await width()) < full * 0.75));
-  assert.equal(await banner.isVisible('#end'), true);
+  await assertEndFits(banner);
   await shot(banner, '05-mini');
   await banner.click('#expand');
   await eventually('expanded native bar', async () => assert.equal(await width(), full));
