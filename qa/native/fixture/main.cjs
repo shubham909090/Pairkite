@@ -116,6 +116,9 @@ app.whenReady().then(async () => {
   });
   // Runner went away: never linger.
   rl.on('close', () => app.exit(0));
+}).catch((error) => {
+  console.error('[fixture] startup failed:', error.message);
+  app.exit(1);
 });
 
 app.on('window-all-closed', () => app.exit(0));

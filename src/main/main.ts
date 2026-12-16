@@ -10,10 +10,10 @@ import { serveStdio } from '../agent/mcpServer';
 import { openStdin } from '../agent/stdin';
 import type { LocalRequest } from '../agent/tools';
 import { createEngine } from '../engine';
-import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, parseEngineRequest, parseGrants } from '../shared/protocol';
+import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, grantsReduced, parseEngineRequest, parseGrants } from '../shared/protocol';
 import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
 import { HostInvite, InviteKey } from './auth';
-import { CommandPrompt, commandPromptPaths } from './commandPrompt';
+import { CommandPrompt, commandPromptPaths, isTrustedSender } from './commandPrompt';
 import { HostSession } from './hostSession';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
 import { type NetworkConfigResult, loadNetworkConfig } from './networkConfig';
@@ -90,6 +90,8 @@ function runDesktopApp(): void {
 
   let mainWindow: BrowserWindow | undefined;
   let banner: BrowserWindow | undefined;
+  const mainPage = path.join(__dirname, 'renderer', 'index.html');
+  const bannerPage = path.join(__dirname, 'renderer', 'banner.html');
   let agentIpc: AgentIpcServer | undefined;
 
   // ---- host state (this computer is being helped)
@@ -159,6 +161,15 @@ function runDesktopApp(): void {
     app.quit();
   }
 
+  // The main window's page reloaded or navigated: the renderer that held the peer
+  // connection and the consent UI is gone, so nothing in progress may outlive it.
+  function dropSessions(reason: string): void {
+    if (!sessionInProgress()) return;
+    console.error(`WindowHarbor: ending session (${reason}).`);
+    endHostSession(false);
+    endHelperSession();
+  }
+
   function endHelperSession(): void {
     helperKey = undefined;
     helper = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
@@ -194,10 +205,13 @@ function runDesktopApp(): void {
     return response.result;
   }
 
-  // ---- renderer IPC. Only the main window may call these.
+  // ---- renderer IPC. Only the main window's own page (top frame) may call these; a few also the banner's.
+  function from(event: IpcMainInvokeEvent, window: BrowserWindow | undefined, page: string): boolean {
+    return !!window && !window.isDestroyed() && isTrustedSender(event, window.webContents, page);
+  }
   function handle(channel: string, fn: (...args: any[]) => unknown, allowBanner = false): void {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
-      const ok = event.sender === mainWindow?.webContents || (allowBanner && event.sender === banner?.webContents);
+      const ok = from(event, mainWindow, mainPage) || (allowBanner && from(event, banner, bannerPage));
       if (!ok) throw new Error('Not allowed');
       return fn(...args);
     });
@@ -237,8 +251,10 @@ function runDesktopApp(): void {
     return { proof, grants: granted };
   });
   handle('host:grants', (grants: unknown) => {
+    const before = hostSession.currentGrants;
     const updated = hostSession.setGrants(grants);
-    if (!updated.terminal) commandPrompt.cancel();
+    // Any withdrawn permission invalidates host work, including a command awaiting review.
+    if (grantsReduced(before, updated)) commandPrompt.cancel();
     updateBanner();
     return updated;
   });
@@ -293,7 +309,7 @@ function runDesktopApp(): void {
       autoHideMenuBar: true,
       webPreferences: secureWebPreferences(),
     });
-    mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+    mainWindow.loadFile(mainPage);
     mainWindow.once('ready-to-show', () => mainWindow?.show());
     mainWindow.on('closed', () => {
       mainWindow = undefined;
@@ -301,6 +317,12 @@ function runDesktopApp(): void {
     });
     // The renderer holds the peer connection and the consent UI; without it the person cannot see or stop anything.
     mainWindow.webContents.on('render-process-gone', (_event, details) => interruptSessions(`window ${details.reason}`));
+    // A reload (any newly committed document) or a failed load discards that renderer state just the same.
+    // Blocked navigations never commit, so they don't end anything.
+    mainWindow.webContents.on('did-navigate', () => dropSessions('window reloaded'));
+    mainWindow.webContents.on('did-fail-load', (_event, code, _desc, _url, isMainFrame) => {
+      if (isMainFrame && code !== ERR_ABORTED) dropSessions('window failed to load');
+    });
   }
 
   function showBanner(): void {
@@ -310,7 +332,7 @@ function runDesktopApp(): void {
     }
     const display = screen.getPrimaryDisplay().workArea;
     const width = 560;
-    banner = new BrowserWindow({
+    const b = new BrowserWindow({
       width,
       height: 52,
       x: Math.round(display.x + (display.width - width) / 2),
@@ -328,19 +350,33 @@ function runDesktopApp(): void {
       hasShadow: true,
       webPreferences: secureWebPreferences(),
     });
-    banner.setAlwaysOnTop(true, 'screen-saver');
-    banner.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    banner.loadFile(path.join(__dirname, 'renderer', 'banner.html'));
+    banner = b;
+    b.setAlwaysOnTop(true, 'screen-saver');
+    b.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    // A banner that cannot show its page is an invisible session: end it like a closed banner.
+    // Only for the current banner, so a replaced one can never end a newer session.
+    const failed = () => {
+      if (banner === b && hostSession.isActive) endHostSession(true);
+    };
+    b.loadFile(bannerPage).then(
+      () => {
+        // After the first load, a reload (newly committed document) blanks the banner's state.
+        b.webContents.on('did-navigate', failed);
+      },
+      failed,
+    );
+    b.webContents.on('did-fail-load', (_event, code, _desc, _url, isMainFrame) => {
+      if (isMainFrame && code !== ERR_ABORTED) failed();
+    });
     // showInactive: the banner must never take the keyboard away from the person.
-    banner.once('ready-to-show', () => {
-      banner?.showInactive();
+    b.once('ready-to-show', () => {
+      if (b.isDestroyed()) return;
+      b.showInactive();
       updateBanner();
     });
-    // A banner that cannot render is an invisible session: end it like a closed banner.
-    banner.webContents.on('render-process-gone', () => {
-      if (hostSession.isActive) endHostSession(true);
-    });
-    banner.on('closed', () => {
+    b.webContents.on('render-process-gone', failed);
+    b.on('closed', () => {
+      if (banner !== b) return;
       banner = undefined;
       // Closing the banner any other way still ends the session: no invisible sessions.
       if (hostSession.isActive) endHostSession(true);
@@ -410,6 +446,9 @@ function runDesktopApp(): void {
     return network;
   }
 }
+
+// A blocked or superseded navigation; the current document stays as it was.
+const ERR_ABORTED = -3;
 
 function secureWebPreferences(): Electron.WebPreferences {
   return {

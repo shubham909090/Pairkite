@@ -28,7 +28,7 @@
   Exit codes: 0 PASS, 1 FAIL, 2 REFUSED/UNAVAILABLE (nothing was changed).
 
 .EXAMPLE
-  pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/WindowHarbor-Setup-0.1.0-x64.exe
+  pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/WindowHarbor-Setup-0.2.0-x64.exe
 #>
 [CmdletBinding()]
 param(

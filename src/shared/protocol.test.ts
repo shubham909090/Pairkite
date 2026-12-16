@@ -4,6 +4,7 @@ import {
   FRAME_CHUNK,
   FrameReader,
   cleanName,
+  grantsReduced,
   frameMessage,
   parseEngineRequest,
   parseGrants,
@@ -30,6 +31,28 @@ test('cleanName strips control and bidi characters', () => {
   assert.equal(cleanName('Sam‮\u0007 ', 'x'), 'Sam');
   assert.equal(cleanName('', 'Helper'), 'Helper');
   assert.equal(cleanName(42, 'Helper'), 'Helper');
+});
+
+test('cleanName keeps names on one visible line', () => {
+  // Line/paragraph separators and line breaks become one space.
+  assert.equal(cleanName('Sam\u2028Lee\u2029\r\n\u0085Ops', 'x'), 'Sam Lee Ops');
+  // Invisible direction marks, isolates, zero-width and BOM characters are dropped.
+  assert.equal(cleanName('\u2067Sa\u200dm\u061c\u200e\ufeff\u2069', 'x'), 'Sam');
+  // Only invisible characters: fall back.
+  assert.equal(cleanName('\u200b\u2066\u2028', 'Helper'), 'Helper');
+  // The length cut never leaves half a surrogate pair.
+  const cut = cleanName(`${'a'.repeat(59)}😀😀`, 'x');
+  assert.equal(cut, `${'a'.repeat(59)}😀`);
+  assert.equal(cleanName('Ana \ud800 Lima', 'x'), 'Ana Lima');
+});
+
+test('grantsReduced is true only when a granted permission is withdrawn', () => {
+  const none = { view: false, interact: false, terminal: false };
+  const all = { view: true, interact: true, terminal: true };
+  assert.equal(grantsReduced(none, all), false);
+  assert.equal(grantsReduced(all, all), false);
+  assert.equal(grantsReduced(all, { ...all, view: false }), true);
+  assert.equal(grantsReduced({ ...none, terminal: true }, { ...none, view: true }), true);
 });
 
 test('invite parsing tolerates whitespace and rejects junk', () => {

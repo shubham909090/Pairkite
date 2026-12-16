@@ -4,9 +4,32 @@
 // than an explicit "Run once" click resolves false, and cancel() closes it at once.
 
 import { BrowserWindow, ipcMain } from 'electron';
-import type { IpcMainInvokeEvent } from 'electron';
+import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** True when a frame URL is the given local file (query and hash ignored). */
+export function isLocalPage(url: string, file: string, platform: NodeJS.Platform = process.platform): boolean {
+  let actual: string;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'file:') return false;
+    parsed.search = '';
+    parsed.hash = '';
+    actual = path.resolve(fileURLToPath(parsed));
+  } catch {
+    return false;
+  }
+  const expected = path.resolve(file);
+  return platform === 'win32' ? actual.toLowerCase() === expected.toLowerCase() : actual === expected;
+}
+
+/** Privileged IPC: only the top frame of `contents`, showing our own local page. */
+export function isTrustedSender(event: IpcMainInvokeEvent, contents: WebContents, page: string): boolean {
+  const frame = event.senderFrame;
+  return event.sender === contents && !!frame && frame.parent === null && isLocalPage(frame.url, page);
+}
 
 // Beyond these a person cannot reasonably read what they would approve: refuse without asking.
 export const MAX_PROMPT_LINES = 400;
@@ -37,11 +60,15 @@ export class CommandPrompt {
   private current: Pending | undefined;
 
   constructor(private readonly options: CommandPromptOptions) {
-    // Each channel answers only the live prompt window, and only for its own prompt id.
-    const own = (event: IpcMainInvokeEvent, id?: unknown): Pending => {
+    // Each channel answers only the live prompt window's own page; decisions also need its prompt id.
+    const own = (event: IpcMainInvokeEvent): Pending => {
       const p = this.current;
-      if (!p || p.window.isDestroyed() || event.sender !== p.window.webContents) throw new Error('Not allowed');
-      if (id !== undefined && id !== p.id) throw new Error('Not allowed');
+      if (!p || p.window.isDestroyed() || !isTrustedSender(event, p.window.webContents, this.options.page)) throw new Error('Not allowed');
+      return p;
+    };
+    const ownDecision = (event: IpcMainInvokeEvent, id: unknown): Pending => {
+      const p = own(event);
+      if (typeof id !== 'string' || id !== p.id) throw new Error('Not allowed');
       return p;
     };
     ipcMain.handle('command:load', (event) => {
@@ -49,11 +76,11 @@ export class CommandPrompt {
       return { id: p.id, helperName: p.helperName, command: p.command };
     });
     ipcMain.handle('command:decide', (event, id: unknown, run: unknown) => {
-      own(event, id);
+      ownDecision(event, id);
       this.finish(run === true);
     });
     ipcMain.handle('command:endSession', (event, id: unknown) => {
-      own(event, id);
+      ownDecision(event, id);
       this.finish(false);
       this.options.onEndSession();
     });
@@ -65,9 +92,11 @@ export class CommandPrompt {
 
   ask(helperName: string, command: string): Promise<boolean> {
     if (this.current || !readableCommand(command)) return Promise.resolve(false);
+    // A short one-line command needs little room; the window still resizes and scrolls.
+    const short = !command.includes('\n') && command.length <= 60;
     const window = new BrowserWindow({
       width: 640,
-      height: 460,
+      height: short ? 350 : 460,
       minWidth: 480,
       minHeight: 340,
       show: false,

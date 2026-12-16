@@ -75,14 +75,25 @@ export function parseGrants(input: unknown): Grants {
   return grants;
 }
 
+/** True when any permission that was on in `before` is off in `after`. */
+export function grantsReduced(before: Grants, after: Grants): boolean {
+  return (Object.keys(NO_GRANTS) as Grant[]).some((name) => before[name] && !after[name]);
+}
+
+// Control (Cc), invisible format incl. bidi/zero-width (Cf), line and paragraph separators
+// (Zl, Zp), and lone surrogates (Cs).
+const UNSAFE_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
+
 export function cleanName(input: unknown, fallback: string): string {
   if (typeof input !== 'string') return fallback;
-  // Strip control and bidi-override characters so a peer cannot spoof the approval text.
+  // One visible line only, so a peer cannot spoof or reorder the approval text.
   const cleaned = input
-    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, '')
-    .trim()
-    .slice(0, LIMITS.name);
-  return cleaned || fallback;
+    .replace(/[\s\u0085]+/gu, ' ')
+    .replace(UNSAFE_NAME_CHARS, '')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+  // Cut by code point so the limit never splits a surrogate pair.
+  return Array.from(cleaned).slice(0, LIMITS.name).join('').trim() || fallback;
 }
 
 export function describeRequest(r: EngineRequest): string {

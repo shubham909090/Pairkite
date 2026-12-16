@@ -48,7 +48,7 @@ Options (environment variables):
 | Variable | Effect |
 | --- | --- |
 | `WH_QA_PAIRED_UI=mac-fixture` | On a Mac with Accessibility granted to the launcher, add the background control test. Run `WH_QA_PAIRED_UI=mac-fixture node qa/session/rehearsal.mjs` from the repo root. Use a test account with private apps closed. Window metadata crosses the local connection. Only the fixture is snapshotted and acted on. The value `1` is reserved for disposable Windows CI. |
-| `TD_QA_STOP` | Defaults to `button`. Set to `lock-screen`, `suspend` or `banner-loss` to simulate the matching Electron event in the test host instead of clicking End. This does not lock or suspend the machine. |
+| `TD_QA_STOP` | Defaults to `button`. Set to `lock-screen`, `suspend` or `banner-loss` to simulate the matching Electron event in the test host instead of clicking End. This does not lock or suspend the machine. Use `reload` or `banner-reload` to reload the actual host or sharing window during the session. |
 | `TD_QA_VERBOSE=1` | Also print renderer console output, Electron stderr and TURN logs (each line truncated). |
 | `TD_QA_SHOTS=/abs/dir` | Save screenshots of the app's own windows (home, setup, approve, connected, command review, active, banner) to that folder. Review these files for local paths before sharing. |
 | `TD_QA_TIMEOUT_MS=180000` | Overall time limit. Default 180 s. When it runs out, everything is shut down and the run fails. |
@@ -71,7 +71,7 @@ Each step prints `[session] PASS …`. By default only page errors and warnings 
 4. The host approves with **view only**. `--cli session` reports `helping: "QA Host"` and `{view: true, interact: false, terminal: false}`.
 5. `--cli status` and MCP `remote_status` return the host's real native status, and the platform matches this OS.
 6. `terminal` without the grant is refused, and the host shows **no** prompt.
-7. The host enables terminal requests. The approved command returns `QA-approved` with exit code 0. The next requests are rejected by the button, Escape and withdrawing the grant while the review window is open. The multiline command includes HTML that must remain plain text.
+7. The host enables terminal requests. The approved command returns `QA-approved` with exit code 0. The next requests are rejected by the button, Escape and withdrawing either view or terminal access while a review is open. The multiline command includes HTML that must remain plain text.
 8. The host unchecks view live, and `status` is refused afterwards.
 9. *End* on the banner stops the session. The helper shows its notice, and CLI and MCP report not connected.
 10. Neither instance attempted a non-loopback request, and the helper showed no dialog.

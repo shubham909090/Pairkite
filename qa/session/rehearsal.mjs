@@ -361,7 +361,9 @@ async function rehearse() {
   // Host invites; helper joins with the code; both sides show the same verification code.
   await shot(host.page, '01-home');
   await helper.page.click('#choose-setup');
+  await helper.page.locator('#setup-t3-card summary').click();
   await helper.page.locator('#setup-t3').filter({ hasText: 't3_mcp_server_update' }).waitFor();
+  await helper.page.locator('#setup-t3-card summary').click();
   const entry = JSON.parse(await helper.page.textContent('#setup-json')).mcpServers.windowharbor;
   assert.equal(entry.args.at(-1), '--mcp');
   assert.ok(path.isAbsolute(entry.command));
@@ -371,12 +373,22 @@ async function rehearse() {
   assert.equal(await helper.page.isDisabled('#helper-connect'), true);
   await helper.page.fill('#helper-invite', 'WH1-incomplete');
   assert.equal(await helper.page.isDisabled('#helper-connect'), true);
+  await host.page.click('#edit-names');
   await host.page.fill('#host-name', 'QA Host');
+  await host.page.click('#edit-names');
   await host.page.click('#host-start');
   await host.page.locator('#invite-code').filter({ hasText: /\S/ }).waitFor({ timeout: 10_000 });
   const invite = (await host.page.textContent('#invite-code')).trim();
-  await host.page.locator('#host-wait-text').filter({ hasText: /Waiting for your helper/ }).waitFor();
+  const reveal = host.page.locator('#invite-reveal');
+  assert.equal(await reveal.getAttribute('aria-pressed'), 'false');
+  await reveal.click();
+  assert.equal(await reveal.getAttribute('aria-pressed'), 'true');
+  await reveal.click();
+  assert.equal(await reveal.getAttribute('aria-pressed'), 'false');
+  await host.page.locator('#host-wait-text').filter({ hasText: /waiting/i }).waitFor();
+  await helper.page.click('#edit-names');
   await helper.page.fill('#helper-name', 'QA Helper');
+  await helper.page.click('#edit-names');
   await helper.page.fill('#helper-invite', invite);
   assert.equal(await helper.page.isEnabled('#helper-connect'), true);
   await helper.page.press('#helper-invite', 'Enter');
@@ -435,8 +447,20 @@ async function rehearse() {
       await shot(page, '03-review');
       await page.click('#command-run');
     } else if (action === 'escape') {
+      // A decision for an old review cannot act on the current one.
+      const staleRejected = await page.evaluate(async () => {
+        try {
+          await window.commandPrompt.decide('expired-review', false);
+          return false;
+        } catch (error) {
+          return /Not allowed/.test(String(error));
+        }
+      });
+      assert.equal(staleRejected, true, 'stale command decision must be refused');
       assert.equal(await page.locator('#command-text img').count(), 0);
       await page.keyboard.down('Escape').catch((e) => { if (!page.isClosed()) throw e; });
+    } else if (action === 'revoke-view') {
+      await host.page.uncheck('#a-view');
     } else if (action === 'revoke') {
       await host.page.uncheck('#a-terminal');
     } else {
@@ -450,6 +474,13 @@ async function rehearse() {
   assert.equal(ran.exitCode, 0);
   await review(DENIED, 'decline');
   await review(DENIED + '\n' + '# <img src="no">\n'.repeat(40) + '# QA-end', 'escape');
+  await review(DENIED, 'revoke-view');
+  await eventually('command review cancelled on view withdrawal', async () => {
+    const { grants } = await cli(helper, 'session');
+    assert.equal(grants.view, false);
+    assert.equal(grants.terminal, true);
+  });
+  await host.page.check('#a-view');
   await review(DENIED, 'revoke');
   await eventually('terminal revoke', async () => assert.equal((await cli(helper, 'session')).grants.terminal, false));
   await host.page.check('#a-terminal');
@@ -471,10 +502,17 @@ async function rehearse() {
   });
   await shot(banner, '05-banner');
   const stop = process.env.TD_QA_STOP || 'button';
-  assert.ok(['button', 'lock-screen', 'suspend', 'banner-loss'].includes(stop), 'unsupported TD_QA_STOP');
+  assert.ok(['button', 'lock-screen', 'suspend', 'banner-loss', 'reload', 'banner-reload'].includes(stop), 'unsupported TD_QA_STOP');
   const hostState = await qaState(host);
   if (stop === 'button') {
     await banner.click('#end');
+  } else if (stop === 'reload' || stop === 'banner-reload') {
+    const closing = banner.waitForEvent('close', { timeout: 6000 });
+    await host.app.evaluate(({ BrowserWindow }, isBanner) => {
+      const suffix = isBanner ? 'banner.html' : 'index.html';
+      BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith(suffix)).reload();
+    }, stop === 'banner-reload');
+    await closing;
   } else if (stop === 'banner-loss') {
     await host.app.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('banner.html'));

@@ -9,7 +9,7 @@ installs software for the current user and deletes that user's WindowHarbor prof
 PowerShell 7.2 or later (`pwsh`), Windows x64:
 
 ```powershell
-pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/WindowHarbor-Setup-0.1.0-x64.exe
+pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/WindowHarbor-Setup-0.2.0-x64.exe
 ```
 
 `-Installer` takes the installer file, or a folder that holds exactly one `WindowHarbor-Setup-<version>-x64.exe`

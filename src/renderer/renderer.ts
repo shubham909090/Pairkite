@@ -56,12 +56,19 @@ type RegisterResult = { outcome: 'added' | 'cancelled' | 'exists' | 'unavailable
 
 function show(name: string): void {
   view = name;
-  document.querySelectorAll<HTMLElement>('[data-view]').forEach((el) => {
+  document.querySelectorAll<HTMLElement>('main > [data-view]').forEach((el) => {
     el.hidden = el.dataset.view !== name;
   });
+  document.body.dataset.view = name;
   $('back').hidden = name !== 'agent-setup';
+  $<HTMLDetailsElement>('names').open = false;
   if (name === 'home') {
     updateInviteHint();
+    return;
+  }
+  // Never start on Allow: a stray Enter must not grant access.
+  if (name === 'host-approve') {
+    $('approve-deny').focus();
     return;
   }
   const first = document.querySelector<HTMLElement>(`[data-view="${name}"] .primary:not(:disabled), [data-view="${name}"] input`);
@@ -92,12 +99,12 @@ function peerOptions(): PeerOptions {
 function peerErrorText(type: string): string {
   switch (type) {
     case 'peer-unavailable':
-      return 'That invite is not active. The other person may have stopped sharing, or the code was mistyped. Ask for a new code.';
+      return 'That invite is no longer active. Ask for a new one.';
     case 'network':
     case 'server-error':
     case 'socket-error':
     case 'socket-closed':
-      return 'Could not reach the connection service. Check your internet connection and try again.';
+      return 'Could not reach the connection service. Check your internet and try again.';
     case 'browser-incompatible':
       return 'This system does not support peer-to-peer connections.';
     default:
@@ -175,16 +182,17 @@ async function startHosting(): Promise<void> {
     created = (await api.host.createInvite()) as typeof created;
   } catch (error) {
     console.error(error);
-    notice('Could not create an invite', 'Something went wrong while creating the code. Try again.');
+    notice('Could not create an invite', 'Something went wrong. Try again.');
     return;
   } finally {
     start.disabled = false;
   }
   const { invite, peerId, expiresAt } = created;
   $('invite-code').textContent = invite;
-  $('invite-copy').textContent = 'Copy invite code';
-  $('host-wait-text').textContent = 'Connecting to the connection service…';
-  $('invite-expiry').textContent = 'Expires in 15 minutes. Single use.';
+  setInviteRevealed(false);
+  $('invite-copy').textContent = 'Copy invite';
+  $('host-wait-text').textContent = 'Getting ready…';
+  $('invite-expiry').textContent = 'Expires in 15 min · Works once';
   show('host-invite');
 
   const expiryTimer = setInterval(() => {
@@ -192,11 +200,11 @@ async function startHosting(): Promise<void> {
     if (left <= 0) {
       stopNetwork();
       api.host.cancel();
-      notice('Invite expired', 'Invite codes work for 15 minutes. Create a new one when your helper is ready.');
+      notice('Invite expired', 'Create a new one when your helper is ready.');
       return;
     }
     const minutes = Math.ceil(left / 60_000);
-    $('invite-expiry').textContent = `Expires in ${minutes} minute${minutes === 1 ? '' : 's'}. Single use.`;
+    $('invite-expiry').textContent = `Expires in ${minutes} min · Works once`;
   }, 1000);
   teardown = () => clearInterval(expiryTimer);
 
@@ -253,7 +261,7 @@ async function startHosting(): Promise<void> {
           current.close(true);
           if (result.inviteClosed) {
             stopNetwork();
-            notice('Sharing stopped', 'This invite can no longer be used. Create a new code to try again.');
+            notice('Sharing stopped', 'This invite no longer works. Create a new one to try again.');
           }
           return;
         }
@@ -281,7 +289,7 @@ async function startHosting(): Promise<void> {
           current.close(true);
           stopNetwork();
           api.host.cancel();
-          notice('Request declined', 'Nobody is connected. Create a new invite code whenever you are ready.');
+          notice('Request declined', 'Nobody is connected.');
         };
         return;
       }
@@ -300,7 +308,7 @@ function endHosting(reason = 'The session has ended.'): void {
   link?.close(true);
   stopNetwork();
   api.host.end();
-  notice('Session ended', 'Nobody is connected to this computer any more.');
+  notice('Session ended', 'Nobody is connected to this computer.');
 }
 
 // ---------------------------------------------------------------- helper role
@@ -316,21 +324,17 @@ function inviteLooksValid(text: string): boolean {
 }
 
 function updateInviteHint(): void {
-  const text = $<HTMLTextAreaElement>('helper-invite').value;
+  const text = $<HTMLInputElement>('helper-invite').value;
   const valid = inviteLooksValid(text);
   const hint = $('helper-invite-hint');
   $<HTMLButtonElement>('helper-connect').disabled = !valid || Boolean(config.networkError);
   hint.classList.toggle('ok', valid);
   hint.classList.toggle('warn', !valid && text.trim().length > 0);
-  hint.textContent = valid
-    ? 'Code looks complete. Press Enter or Connect.'
-    : text.trim()
-      ? 'This code is incomplete. Copy all of it, starting with WH1-.'
-      : 'Paste the code, then press Enter or Connect.';
+  hint.textContent = valid ? 'Press Enter to join' : text.trim() ? 'Incomplete code. Copy all of it, from WH1-' : '';
 }
 
 async function startHelping(): Promise<void> {
-  const invite = $<HTMLTextAreaElement>('helper-invite').value;
+  const invite = $<HTMLInputElement>('helper-invite').value;
   if (!inviteLooksValid(invite) || view !== 'home' || config.networkError) return;
   const name = $<HTMLInputElement>('helper-name').value.trim() || 'Helper';
   const errorBox = $('helper-join-error');
@@ -371,7 +375,7 @@ async function startHelping(): Promise<void> {
       if (!transcript) {
         fail(
           'No direct connection',
-          'The two computers could not reach each other. Some company or hotel networks block peer-to-peer traffic. Try another network, or set up a TURN relay (see the README).',
+          'The computers could not reach each other. Some networks block this. Try another network, or set up a TURN relay (see the README).',
         );
       }
     }, CONNECT_TIMEOUT_MS);
@@ -388,7 +392,7 @@ async function startHelping(): Promise<void> {
       $('helper-code').textContent = code;
       $('helper-code-panel').hidden = false;
       $('helper-wait-title').textContent = 'Waiting for approval';
-      $('helper-wait-text').textContent = 'The other person is deciding whether to let you in and what you may do.';
+      $('helper-wait-text').textContent = 'They choose whether to let you in.';
       current.send({ t: 'hello', v: PROTOCOL_VERSION, name, proof });
     });
 
@@ -412,7 +416,7 @@ async function startHelping(): Promise<void> {
           p.disconnect();
           teardown?.();
           teardown = undefined;
-          $<HTMLTextAreaElement>('helper-invite').value = ''; // single use
+          $<HTMLInputElement>('helper-invite').value = ''; // single use
           $('helping-name').textContent = cleanName(message.name, 'Remote computer');
           renderHelperGrants(parseGrants(message.grants));
           resetActivity('helper-activity', 'Waiting for your agent.');
@@ -446,14 +450,15 @@ async function startHelping(): Promise<void> {
 function renderHelperGrants(grants: Grants): void {
   const box = $('helper-grants');
   box.replaceChildren();
-  for (const [key, on, off] of [
-    ['view', 'See windows', 'No seeing windows'],
-    ['interact', 'Use apps', 'No using apps'],
-    ['terminal', 'Run commands (they approve each)', 'No commands'],
-  ] as const) {
+  // Only what is allowed, in plain words.
+  const labels: string[] = [];
+  if (grants.view) labels.push(grants.interact || grants.terminal ? 'View windows' : 'View only');
+  if (grants.interact) labels.push('Use apps');
+  if (grants.terminal) labels.push('Commands with approval');
+  for (const label of labels.length ? labels : ['No access']) {
     const pill = document.createElement('span');
-    pill.className = `pill ${grants[key] ? 'on' : 'off'}`;
-    pill.textContent = grants[key] ? on : off;
+    pill.className = `pill ${labels.length ? 'on' : 'off'}`;
+    pill.textContent = label;
     box.append(pill);
   }
 }
@@ -470,15 +475,15 @@ function renderClient(status: ClientStatus): void {
   const statusText = $(`setup-${id}-status`);
   const add = $<HTMLButtonElement>(`setup-${id}-add`);
   const registered = status.registration === 'registered';
-  statusText.textContent = registered ? 'Ready' : status.canRegister ? 'Found, not set up yet' : (status.reason ?? 'Not set up yet');
+  statusText.textContent = registered ? 'Ready' : status.canRegister ? 'Not added yet' : (status.reason ?? 'Not added yet');
   statusText.classList.toggle('ok', registered);
   add.hidden = !status.canRegister;
   add.disabled = false;
   $(`setup-${id}-scope`).textContent = registered
-    ? `WindowHarbor is in ${status.scope}. To remove it, run: ${status.removeCommand}`
+    ? `To remove: ${status.removeCommand}`
     : status.canRegister
-      ? `Adds one entry to ${status.scope}. You'll confirm first.`
-      : 'Run this command in a terminal, then restart the agent.';
+      ? `Adds one entry to ${status.scope}. You confirm first.`
+      : 'Run this in a terminal, then restart the agent.';
   $(`setup-${id}-cmd`).textContent = status.manualCommand;
   const manual = $<HTMLDetailsElement>(`setup-${id}-manual`);
   manual.hidden = registered;
@@ -503,16 +508,16 @@ function renderHomeAgent(status: SetupStatus): void {
     dot.classList.add('ok');
     $('home-agent-text').textContent = `${ready.map((c) => c.name).join(' and ')} ready`;
   } else if (addable.length === 1) {
-    $('home-agent-text').textContent = `${addable[0].name} not set up`;
-    action.textContent = `Add to ${addable[0].name}`;
+    $('home-agent-text').textContent = `${addable[0].name} not added`;
+    action.textContent = 'Add';
     action.dataset.client = addable[0].id;
     action.hidden = false;
   } else if (addable.length > 1) {
-    $('home-agent-text').textContent = `${addable.length} agents not set up`;
+    $('home-agent-text').textContent = 'No agent added';
     action.textContent = 'Choose agent';
     action.hidden = false;
   } else {
-    $('home-agent-text').textContent = 'No agent set up yet';
+    $('home-agent-text').textContent = 'No agent added';
   }
   // "Agent setup" always stays visible: it is the only way to the T3 prompt and manual setup.
 }
@@ -529,11 +534,11 @@ function renderSetup(status: SetupStatus): void {
   $('snip-raw').textContent = status.rawCommand;
   const ready = status.clients.filter((c) => c.registration === 'registered').map((c) => c.name);
   $('helper-agent-status').textContent = ready.length
-    ? `WindowHarbor is set up in ${ready.join(' and ')}. Ask your agent to use its WindowHarbor tools; it works while this window is connected.`
-    : 'Ask your agent to use its WindowHarbor tools. If it has none, add WindowHarbor with one of the commands below, then restart the agent.';
+    ? `Ask ${ready.join(' or ')} to use WindowHarbor.`
+    : 'No agent set up. Run a setup command, then restart it.';
   const devOnly = status.clients.every((c) => c.reason === 'One-click setup is available in the installed app.');
   $('setup-note').hidden = !devOnly;
-  $('setup-note').textContent = devOnly ? 'This is a development build, so one-click setup is off. Use the commands below.' : '';
+  $('setup-note').textContent = devOnly ? 'Development build: one-click setup is off. Use the commands below.' : '';
 }
 
 async function refreshSetup(): Promise<void> {
@@ -541,7 +546,7 @@ async function refreshSetup(): Promise<void> {
     renderSetup((await api.setup.status()) as SetupStatus);
   } catch (error) {
     for (const id of ['claude', 'codex'] as const) $(`setup-${id}-status`).textContent = 'Could not check setup.';
-    $('home-agent-text').textContent = 'Could not check agent setup';
+    $('home-agent-text').textContent = 'Could not check agents';
     console.error(error);
   }
 }
@@ -560,7 +565,7 @@ async function registerAgent(id: ClientId, trigger: HTMLButtonElement, homeLine 
     text = result.outcome === 'added' ? `Added. Restart ${result.status.name} if it is already running.` : result.outcome === 'cancelled' ? '' : (result.message ?? '');
     failed = result.outcome === 'failed';
   } catch (error) {
-    text = 'Setup did not run. Use the terminal command in Agent setup instead.';
+    text = 'Setup did not run. Use the terminal command in Agent setup.';
     failed = true;
     console.error(error);
   } finally {
@@ -587,7 +592,6 @@ function openSetup(): void {
 async function init(): Promise<void> {
   config = (await api.config()) as AppConfig;
   document.body.dataset.platform = config.platform;
-  $('footer').textContent = `WindowHarbor ${config.version} · Connections are end-to-end encrypted (WebRTC DTLS).`;
 
   void refreshSetup();
   document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
@@ -601,12 +605,10 @@ async function init(): Promise<void> {
     });
   });
 
-  // macOS permission help stays on the home screen, next to Create invite code.
-  $('ax-row').hidden = config.platform !== 'darwin';
-  $('host-note').hidden = config.platform === 'darwin';
+  // macOS permission help stays on the home screen, under Create invite, only while it is missing.
   refreshAccessibility(config.accessibility);
   if (config.networkError) {
-    $('network-error-text').textContent = `${config.networkError} Fix or delete the file, then restart WindowHarbor. Sharing and joining are off until then.`;
+    $('network-error-text').textContent = `${config.networkError} Fix or delete the file, then restart. Sharing and joining are off until then.`;
     $('network-error').hidden = false;
     $<HTMLButtonElement>('host-start').disabled = true;
     $<HTMLButtonElement>('helper-connect').disabled = true;
@@ -634,10 +636,25 @@ async function init(): Promise<void> {
   let inviteCopyTimer: ReturnType<typeof setTimeout> | undefined;
   $('invite-copy').onclick = () => {
     api.copy($('invite-code').textContent ?? '');
-    $('invite-copy').textContent = 'Copied. Send it to your helper';
+    $('invite-copy').textContent = 'Copied';
     clearTimeout(inviteCopyTimer);
-    inviteCopyTimer = setTimeout(() => ($('invite-copy').textContent = 'Copy invite code'), 2500);
+    inviteCopyTimer = setTimeout(() => ($('invite-copy').textContent = 'Copy invite'), 2000);
   };
+  $('invite-reveal').onclick = () => setInviteRevealed($('invite-code').classList.contains('masked'));
+  // Names popover: closes on Escape or a click outside it.
+  const names = $<HTMLDetailsElement>('names');
+  names.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && names.open) {
+      names.open = false;
+      $('edit-names').focus();
+    }
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (names.open && !names.contains(event.target as Node)) names.open = false;
+  });
+  names.addEventListener('toggle', () => {
+    if (names.open) $('host-name').focus();
+  });
   $('host-cancel').onclick = () => {
     stopNetwork();
     api.host.cancel();
@@ -691,11 +708,18 @@ async function init(): Promise<void> {
 
 function refreshAccessibility(trusted: boolean): void {
   $('ax-title').textContent = trusted ? 'Accessibility is on' : 'Accessibility is off';
-  $('ax-text').textContent = trusted
-    ? 'Your helper still sees nothing until you approve.'
-    : 'Needed to see windows and use apps. Turn on WindowHarbor in Privacy & Security › Accessibility.';
-  $('ax-row').classList.toggle('ok', trusted);
+  $('ax-text').textContent = trusted ? '' : 'Needed before a helper can see or use apps.';
+  $('ax-row').title = trusted ? '' : 'Needed before a helper can see or use apps. Privacy & Security › Accessibility.';
+  $('ax-row').hidden = config.platform !== 'darwin' || trusted;
   $('ax-button').hidden = trusted;
+}
+
+/** The invite is a secret: masked on screen by default, but always copied exactly. */
+function setInviteRevealed(revealed: boolean): void {
+  $('invite-code').classList.toggle('masked', !revealed);
+  const button = $('invite-reveal');
+  button.textContent = revealed ? 'Hide' : 'Show';
+  button.setAttribute('aria-pressed', String(revealed));
 }
 
 void init();

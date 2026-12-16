@@ -8,16 +8,34 @@
   </head>
   <body>
     <main role="alertdialog" aria-modal="true" aria-labelledby="command-title" aria-describedby="command-help">
-      <h1 id="command-title"><span id="command-helper">Your helper</span> wants to run this command on your computer</h1>
-      <p id="command-meta" class="meta"></p>
+      <header class="head">
+        <div class="head-row">
+          <svg class="mark" aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
+            <path d="M6 8l2.5 2L6 12" />
+            <path d="M10.5 12.5H14" />
+          </svg>
+          <h1 id="command-title"><span id="command-helper">Your helper</span> <span class="title-rest">wants to run a command</span></h1>
+        </div>
+        <p id="command-meta" class="meta"></p>
+      </header>
       <pre id="command-text" tabindex="0" aria-label="Command to run" aria-describedby="command-meta"></pre>
-      <p id="command-help" class="help">It runs once, as you, if you click Run once. Only run it if you understand it and agree.</p>
+      <p id="command-help" class="help">
+        <svg class="help-icon" aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 1.75l6.5 11.5h-13z" />
+          <path d="M8 6.25v3" />
+          <path d="M8 11.4v.1" />
+        </svg>
+        <span>It runs once, as you. Only run it if you understand it.</span>
+      </p>
       <div class="actions">
-        <button id="command-stop" type="button" class="stop">Stop session</button>
-        <span class="spacer"></span>
         <button id="command-decline" type="button" class="decline">Don't run</button>
         <button id="command-run" type="button" class="run" disabled>Run once</button>
       </div>
+      <button id="command-stop" type="button" class="stop">
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="2" /></svg>
+        Stop session
+      </button>
     </main>
     <script src="command.js"></script>
   </body>

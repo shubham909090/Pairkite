@@ -26,6 +26,8 @@ await Promise.all([
 for (const file of ['index.html', 'styles.css', 'banner.html', 'banner.css']) {
   cpSync(`src/renderer/${file}`, `dist/renderer/${file}`);
 }
+// The app icon doubles as the home screen's centerpiece.
+cpSync('build/icon.png', 'dist/renderer/icon.png');
 for (const file of ['command.html', 'command.css']) {
   cpSync(`src/command/${file}`, `dist/command/${file}`);
 }
