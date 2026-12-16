@@ -135,7 +135,7 @@ export const TOOLS: ToolSpec[] = [
     toRequest: a => pick('launch', a, ['app']),
   },
   {
-    name: 'remote_surface', description: 'Open a visible system panel on Windows, or notification-center on macOS. May move focus. Needs interact. May take focus. List windows again to see what is exposed.',
+    name: 'remote_surface', description: 'Open a visible system panel on Windows, or notification-center on macOS. Needs interact and may move focus. Snapshot the returned windowId directly, even if missing from remote_windows. If absent, list windows.',
     inputSchema: {type:'object', properties:{surface:{type:'string',enum:surfaces}}, required:['surface'], additionalProperties:false},
     toRequest: a => pick('surface', a, ['surface']),
   },

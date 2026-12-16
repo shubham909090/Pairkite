@@ -111,6 +111,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' && steps.rehearsal.outcome == 'success' }}
         env:
           WH_QA_PAIRED_UI: '1'
+          PAIRKITE_QA_START: "1"
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           TD_QA_TIMEOUT_MS: '225000'
         timeout-minutes: 4

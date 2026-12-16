@@ -36,6 +36,12 @@ switch (argv[0]) {
     { id: "w-pos", title: "Register", app_name: "POS", pid: 4242, state: { is_focused: true, minimized: false, accessible: true } },
   ]); break;
   case "snapshot": {
+    if (argv.includes("--surface=notification-center")) {
+      out({ app: mode === "changed-panel" ? "Other" : "Panels", snapshot_id: "panel01", complete: true,
+        window: { id: "w-panel", title: "Panel" },
+        tree: { role: "button", ref_id: "@panel01:e1", name: "Expand" } });
+      break;
+    }
     const counter = path.join(home, "counter");
     const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) + 1 : 1;
     fs.writeFileSync(counter, String(n));
@@ -74,7 +80,11 @@ switch (argv[0]) {
       ] } });
     break;
   }
-  case "open-system-surface": case "press": case "right-click": case "scroll": case "click":
+  case "open-system-surface":
+    out({ window: { id:"w-panel", app_name:"Panels", pid:mode === "private-panel" ? Number(process.env.FAKE_HOST_PID) : 4848 },
+      disposition: { delivery: "delivered_verified" } });
+    break;
+  case "press": case "right-click": case "scroll": case "click":
   case "set-value": out({ action: argv[0], disposition: { delivery: "delivered_verified", retry: "unsafe" } }); break;
   default: process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: argv[0], error: { code: "INVALID_ARGS", message: "unexpected", disposition: { delivery: "not_delivered", retry: "safe" } } }));
 }
@@ -214,6 +224,26 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     assert.deepEqual(calls().filter(c => c.argv.includes("--headed")).map(c => c.argv), [
       ["open-system-surface","--surface","notification-center","--headed"]
     ]);
+  });
+
+  test("an unlisted panel requires an explicit open and matching native owner", async () => {
+    const openPanel = {op:"surface", surface:"notification-center"};
+    const readPanel = {op:"snapshot", windowId:"w-panel"};
+    const e = engine();
+    assert.partialDeepStrictEqual(await e.run(readPanel), {ok:false});
+    assert.partialDeepStrictEqual(await e.run(openPanel), {ok:true, windowId:"w-panel"});
+    assert.partialDeepStrictEqual(await e.run(readPanel), {ok:true});
+    assert.partialDeepStrictEqual(await e.run({op:"click", ref:"@panel01:e1"}), {ok:true});
+    try {
+      process.env.FAKE_AD_MODE = "changed-panel";
+      const changed = engine();
+      assert.partialDeepStrictEqual(await changed.run(openPanel), {ok:true});
+      assert.partialDeepStrictEqual(await changed.run(readPanel), {ok:false, error:{code:"WINDOW_NOT_AVAILABLE"}});
+      process.env.FAKE_AD_MODE = "private-panel";
+      const hidden = engine();
+      assert.partialDeepStrictEqual(await hidden.run(openPanel), {ok:false, error:{code:"WINDOW_NOT_AVAILABLE"}});
+      assert.partialDeepStrictEqual(await hidden.run(readPanel), {ok:false});
+    } finally { delete process.env.FAKE_AD_MODE; }
   });
 
   test("agent-desktop state is private, unshared and removed on close", async () => {
