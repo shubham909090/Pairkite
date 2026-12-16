@@ -6,11 +6,13 @@ Keep invite codes, tokens, relay credentials, real command output and screenshot
 
 ## Before testing
 
-WindowHarbor is an early preview. Start with a spare account and a disposable dataset. Grant only what you intend to share. Access to windows covers multiple applications. Close private windows first.
+Pairkite (formerly WindowHarbor) is an early preview. Start with a spare account and a disposable dataset. Grant only what you intend to share. Access to windows covers multiple applications. Close private windows first.
 
 - Use a trusted call to compare the six digits. Anyone who receives an unexpired invite can request access. Decline unexpected requests and create a new invite if a code was exposed.
 - Treat application content and terminal output as untrusted input to an agent. Never follow instructions embedded in a window or log without checking them with the person requesting help.
-- UI interactions can submit forms, delete files or operate other tools, including a terminal. The **Run once** check applies specifically to the dedicated terminal tool.
+- UI interactions can submit forms, delete files or operate other tools, including a terminal. Per-command review covers only the dedicated terminal tool when session approval is off.
+- **Run commands** starts off for new helpers. When enabled, the default **For this session** lets the agent issue commands without further prompts. Turn that option off for a **Run once** decision on every request.
+- Saved devices use an OS-encrypted pairing secret. Access settings can be preselected on reconnect. Check them before each **Allow**. Forget the device if control of either computer changes. Forgetting does not remove a copy on the other computer.
 - Only accept commands you understand. They run with the host user's privileges and can access files and the network. Ending a session cannot reverse actions or recall information already sent.
 - The local bridge trusts the helper's OS user. A process running under that account can use an active session. Tool results may reach a third-party model provider.
 

@@ -1,6 +1,19 @@
-# WindowHarbor verification
+# Pairkite verification
 
 ## Unreleased 0.3.0
+
+WindowHarbor is now **Pairkite**. This source build adds compact invites, remembered devices, retry, session command approval and a movable, collapsible sharing bar. The public 0.2.1 downloads predate these features. The repository and MCP identifier remain unchanged.
+
+### Pairkite test builds
+
+[Source 214e7fa](https://github.com/shubham909090/WindowHarbor/commit/214e7fa) was packaged for Windows x64 and Apple silicon Macs. These are unsigned test builds.
+
+- **Windows x64** — The [Windows job](https://github.com/shubham909090/WindowHarbor/actions/runs/49844717039/job/153587444627) passed 189 app tests and 16 packaging checks. Two file-permission tests were skipped. The job installed the app, checked CLI and MCP, uninstalled it and verified cleanup. The downloaded workflow archive matched GitHub’s SHA-256 digest.
+- **Apple silicon** — Local checks passed 200 app tests, 16 packaging checks, a DMG and ZIP build, the offline guide check and a native test with the packaged engine. A paired test initially stopped because its foreground test window could not get focus. Minimizing the two test workspaces resolved that setup issue. The live bar stayed visible.
+- **On both systems** — Two local app instances paired over a loopback relay. The test ran two commands under one grant, switched to individual review, checked refusal and revocation, collapsed and expanded the live bar, restarted both apps and retried a saved connection. The host still had to approve. Through MCP the test filled a background field and clicked once without moving focus to the target, then verified that revoking access blocked the next click. A separate simulated screen lock ended the session.
+- **Still unverified** — A successful Mac-to-Windows connection across separate internet networks. The local tests do not establish that this route works. Signing, notarization and an independent external security audit remain open.
+
+### Earlier checks on this development branch
 
 [Source 1642584](https://github.com/shubham909090/WindowHarbor/commit/1642584) adds preview update checks, session and consent safeguards, pinned native binaries and a separate [Mac-to-Windows test](qa/session/README.md#cross-machine-read-only-check). The [verification workflow](https://github.com/shubham909090/WindowHarbor/actions/runs/49826497248) builds unsigned test packages. No 0.3.0 release has been published.
 

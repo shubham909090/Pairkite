@@ -1,20 +1,35 @@
-# WindowHarbor
+# Pairkite
 
 [![Desktop checks](https://github.com/shubham909090/WindowHarbor/actions/workflows/verify-desktop.yml/badge.svg?branch=main)](https://github.com/shubham909090/WindowHarbor/actions/workflows/verify-desktop.yml) [![MIT license](https://img.shields.io/badge/license-MIT-12635d)](LICENSE)
 
-**Let a coding agent help on another Windows PC or Mac.** It can read a window, fill a field or press a button by name. You choose what to share and approve each terminal request.
+**Help someone on another Mac or Windows PC with your coding agent.** Your agent can read app controls, fill fields and run commands. The person receiving help chooses access and can end the session at any time.
 
-[![Watch a session from invite to disconnect](docs/demo.gif)](https://github.com/shubham909090/WindowHarbor/raw/refs/heads/main/docs/windowharbor.mp4)
+[![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/WindowHarbor/raw/refs/heads/main/docs/pairkite.mp4)
 
-[**Watch the 30-second demo**](https://github.com/shubham909090/WindowHarbor/raw/refs/heads/main/docs/windowharbor.mp4) · [What we tested](RELEASE.md) · [Build from source](#build-and-verify)
+[**Watch the walkthrough**](https://github.com/shubham909090/WindowHarbor/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
 
-The recording uses two test profiles on one Mac. The version comes from a real command. We hid the invite and added captions and a pointer.
+The walkthrough combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Separate internet connections may require a [relay](docs/guide.md#networking).
 
-## Try the preview
+## Pair once
 
-[**Windows x64**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-Setup-0.2.1-x64.exe) · [**Mac with Apple silicon**](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-0.2.1-arm64.dmg) · [Checksums and release notes](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.2.1)
+1. **Get help** — Create a private invite and send it to your helper. It expires in 15 minutes.
+2. **Give help** — Paste the invite and press **Join**. Compare the six digits on a trusted call.
+3. **Allow** — Choose the permissions you want. **Run commands** starts off. Turn it on to approve commands for the session. Turn off **For this session** to review each command instead.
 
-**Use a spare account and test data.** These builds lack trusted publisher signatures and Mac notarization. Windows or macOS may block them. Respect your device’s security settings.
+Leave **Remember this helper** on to pair. **Next time**, select each other under **Saved**, starting with the person receiving help. Press **Allow** to confirm the remembered permissions. No new invite is needed. If your helper tried first, they can choose **Try again**. Either person can forget the pairing.
+
+Drag the live bar anywhere on screen. Shrink it to keep only the live indicator, expand control and **End**.
+
+## Downloads
+
+Pairkite is the new name for WindowHarbor. **The features above are in the [source build](#build-and-verify).** The older 0.2.1 preview still uses long invites and per-command prompts. Use the same version on both computers.
+
+[Windows x64 preview](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-Setup-0.2.1-x64.exe) · [Apple silicon preview](https://github.com/shubham909090/WindowHarbor/releases/download/v0.2.1/WindowHarbor-0.2.1-arm64.dmg) · [Checksums](https://github.com/shubham909090/WindowHarbor/releases/tag/v0.2.1)
+
+Use a spare account and test data. These builds lack trusted publisher signatures and Mac notarization. Respect the security settings on both computers.
+
+<details>
+<summary>Set up the older WindowHarbor preview</summary>
 
 1. **Install on both computers.** On Mac, drag WindowHarbor to Applications and open it from there. Only a Mac getting help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 2. **Set up the helper’s agent once.** Open **Agent setup**. Choose **Add** beside Codex or Claude Code and confirm. For T3 Code, choose **Copy prompt** and paste it into a chat. Start a fresh agent session.
@@ -22,8 +37,10 @@ The recording uses two test profiles on one Mac. The version comes from a real c
 4. **Give help.** Paste the invite and press Enter. Compare the six digits on a trusted call. Names alone don’t prove identity.
 5. **Choose access.** If the codes match, start with viewing only and select **Allow**. Change permissions at any time or click **End** on the floating bar.
 
+</details>
+
 <details>
-<summary>See the home screen and approval controls</summary>
+<summary>See the Pairkite home screen and approval controls</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
@@ -31,6 +48,11 @@ The recording uses two test profiles on one Mac. The version comes from a real c
 </picture>
 
 ![Choose which permissions to grant](docs/approval.png)
+
+![Reconnect to a saved computer without sharing another invite](docs/saved.png)
+
+For individual command review, turn off **For this session**.
+
 ![Review the exact terminal command](docs/review.png)
 
 </details>
@@ -49,7 +71,7 @@ The [agent guide](skills/windowharbor/SKILL.md) covers all seven tools and what 
 
 - **Viewing** covers accessible content across apps, including background windows. Close private apps first. Results can reach the helper’s AI provider.
 - **Using apps** can send messages, delete data or control a terminal app without another prompt. Grant it only to someone you trust.
-- **Running commands** asks you to review each request through the terminal tool. Commands run with your account’s permissions. Ending a session cannot undo a change.
+- **Running commands** gives the agent your account’s shell permissions. In session mode a request runs immediately. Ending a session cannot undo a change.
 
 Both people see changes to the same window. Background actions depend on app support. For independent work, use a separate test profile and database.
 
@@ -84,8 +106,8 @@ The [unreleased source](RELEASE.md#unreleased-030) includes [update checks](docs
 
 ## Contribute
 
-Start with a reproducible test case in a disposable app. Include the OS, CPU architecture, WindowHarbor version, the expected result and the first failing step. For UI actions, include whether the target was in the background and whether focus moved. Remove invites, desktop contents, command output and user paths before posting. See [security reporting](SECURITY.md) for sensitive issues.
+Start with a reproducible test case in a disposable app. Include the OS, CPU architecture, app version, the expected result and the first failing step. For UI actions, include whether the target was in the background and whether focus moved. Remove invites, desktop contents, command output and user paths before posting. See [security reporting](SECURITY.md) for sensitive issues.
 
 ## License
 
-WindowHarbor is available under the [MIT License](LICENSE). It bundles [Vercel Labs agent-desktop](https://github.com/vercel-labs/agent-desktop) 1.4.1 (Apache-2.0), [PeerJS](https://github.com/peers/peerjs) and [Electron](https://www.electronjs.org/). See [third-party notices](THIRD_PARTY_NOTICES.md).
+Pairkite is available under the [MIT License](LICENSE). It bundles [Vercel Labs agent-desktop](https://github.com/vercel-labs/agent-desktop) 1.4.1 (Apache-2.0), [PeerJS](https://github.com/peers/peerjs) and [Electron](https://www.electronjs.org/). See [third-party notices](THIRD_PARTY_NOTICES.md).
