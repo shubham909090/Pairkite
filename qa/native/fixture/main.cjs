@@ -71,7 +71,9 @@ app.whenReady().then(async () => {
     new Promise((r) => support.once('ready-to-show', r)),
     new Promise((r) => decoy.once('ready-to-show', r)),
   ]);
-  support.showInactive();
+  // Start like an app that was already in use before the user switched windows.
+  support.show();
+  await new Promise((resolve) => setTimeout(resolve, 500));
   decoy.show();
   // The fixture puts its own decoy in front so focus has a known baseline.
   if (process.platform === 'darwin') app.focus({ steal: true });

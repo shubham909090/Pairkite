@@ -1,6 +1,6 @@
 // WindowHarbor native smoke test. Run from the repo root:  npx tsx qa/native/smoke.mts
 // Exit codes: 0 pass, 1 fail, 2 unavailable (missing prerequisite or accessibility permission).
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -222,7 +222,21 @@ async function main(): Promise<number> {
     log(`PASS windows: fixture window id ${windowId}`);
 
     // 2. Snapshot the fixture window and pick its refs.
-    const snap = await run({ op: 'snapshot', windowId });
+    const snap = await run({ op: 'snapshot', windowId }).catch((failure) => {
+      // Only on the disposable runner, inspect the fixture's UIA roles when activation fails.
+      // No titles, values, window contents or stable refs are logged.
+      if (process.platform === 'win32' && process.env.GITHUB_ACTIONS === 'true' && target.pid === ready.pid) {
+        const probe = spawnSync(binary, ['snapshot', '--window-id=' + windowId, '--force-electron-a11y', '--max-depth=30'],
+          { encoding: 'utf8', timeout: 6000 });
+        try {
+          const data = JSON.parse(probe.stdout);
+          const roles: string[] = [];
+          findNode(data.data?.tree, (n) => (roles.push(n.role ?? '?'), false));
+          log('fixture role diagnostics: ' + JSON.stringify(roles.slice(0, 60)));
+        } catch { log('fixture role diagnostics unavailable'); }
+      }
+      throw failure;
+    });
     if (snap?.windowId !== undefined && snap.windowId !== windowId) throw new Error('snapshot returned a different window');
     const nodes: Node[] = Array.isArray(snap?.controls) ? snap.controls : [];
     if (!nodes.length && snap?.tree) findNode(snap.tree, (n) => (nodes.push(n), false));
