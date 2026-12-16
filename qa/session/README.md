@@ -25,7 +25,7 @@ The default Mac rehearsal simulates the helper’s Accessibility reading changin
 By default the rehearsal does not list or drive desktop windows. The Windows CI job enables an extra desktop test on a disposable GitHub-hosted runner. You can opt in locally on a Mac. It selects two test apps by PID and randomized titles. The second app uses AppKit on macOS and Windows Forms on Windows. The test reads both apps in one MCP call, edits a field, checks the new snapshot, switches to the CLI to press a button in the second app, then uses a ref from the first app again. The native button reports its click count independently. On macOS the test minimizes both temporary workspaces, checks that the separate live bar remains visible and restores the workspaces after the actions. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
 Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devtools:` or loopback, and the run fails if one was attempted.
 
-The normal session opens an interactive shell, checks state across requests, then tests taking control on the bar and giving it back in the window. The Windows hosted fixture also shares its disposable window for a photo, one visible mouse and keyboard action, a stale-frame refusal and a silent WebM clip. It deletes the clip after checking it. Personal windows and full-screen recording are outside the test.
+The normal session opens an interactive shell, checks state across requests, then tests taking control on the bar and giving it back in the window. The Windows hosted fixture turns on **Share screens** on a disposable runner, captures a photo, tests visible mouse and keyboard input and a stale-frame refusal, then checks a silent WebM clip. It minimizes, restores and focuses a fresh Notepad window. The normal reconnect run also retrieves one session through the CLI after disconnect, clears it and checks that another session remains. All test history is confined to the temporary helper profile.
 
 ## Prerequisites
 
@@ -71,7 +71,7 @@ Each step prints `[session] PASS …`. By default only page errors and warnings 
 ## Steps checked
 
 1. Both instances load their own local `network.json` (port check through `window.harbor.config()`).
-2. Before the session: `--cli session` says not connected, and `--cli status` fails. MCP `initialize` works, `tools/list` returns exactly the 12 tools, `remote_session` says not connected, and `remote_status` is an error.
+2. Before the session: `--cli session` says not connected, and `--cli status` fails. MCP `initialize` works, `tools/list` returns the expected remote tools and `local_history`, `remote_session` says not connected, and `remote_status` is an error.
 3. The host invites and the helper joins. The verification codes on both sides are equal. Before approval, the helper is still not connected.
 4. The host approves with **view only**. `--cli session` reports `helping: "Studio Mac"` and `{view: true, interact: false, terminal: false}`.
 5. `--cli status` and MCP `remote_status` return the host's real native status, and the platform matches this OS.

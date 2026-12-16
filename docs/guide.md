@@ -27,6 +27,7 @@ Drag the floating bar by its grip. Collapse it to a small live indicator that ke
 | --- | --- |
 | See your windows | Read desktop status, window titles and accessible contents across apps, including background windows. Close private apps first. |
 | Use your apps | Includes reading. Activate controls and change field values. This can send messages, place orders, delete data or operate a terminal app. There is no prompt for each UI action. |
+| Share screens | Request screenshots and short silent videos of every monitor. The helper retains these in History. Visible input also needs Use your apps. |
 | Run commands | Run commands as the signed-in user. With **For this session** on, commands run immediately. With it off, review each request separately. **Don’t run** is the default in that dialog. |
 
 <details>
@@ -47,17 +48,23 @@ Both people see changes to the **same window and data**. For independent work, u
 
 ### Taking control
 
-On the computer receiving help, use **Take control** on the floating bar or the main window. This pauses all new requests, including reads. It cancels queued work, closes command reviews and the interactive terminal, and ends window capture. It cannot undo work already delivered. The helper stays connected, but can't resume work. Choose **Give back** when ready. The helper should check the session again and take fresh snapshots.
+On the computer receiving help, use **Take control** on the floating bar or the main window. This pauses all new requests, including reads. It cancels queued work, closes command reviews and the interactive terminal, and ends screen capture. It cannot undo work already delivered. The helper stays connected, but can't resume work. Choose **Give back** when ready. The helper should check the session again and take fresh snapshots.
 
-### Share one window for pictures and clicks
+### Share screens
 
-1. Enable **See your windows** and choose **Window capture** in the active session. On Mac, allow Screen Recording locally if asked.
-2. Choose a window. To allow physical input, also enable **Use your apps** and **Allow visible clicks and typing**. Select **Share window**.
-3. The agent can request an image or a silent WebM clip of 1–15 seconds. The image must be under 600 KB and the recording under 4 MiB. MCP returns photos inline. CLI photos and all clips go to the helper’s Downloads folder. The recipient and their agent can retain them.
-4. For a click, bring that window to the front. The agent uses a single-use photo token and pixel coordinates from that image. Tokens expire after 30 seconds. If focus, visible content or geometry changes, take a new photo before acting. Input may affect the owner's pointer or keyboard. Never send credentials, private messages or app approvals as tests.
-5. Select **Stop capture** or use the capture indicator on the bar. This stops visual tools only. **Take control** pauses all access. **End** disconnects.
+On the computer receiving help, turn on **Share screens** at approval or during the session. It starts off for every connection. This covers **every display**, including notifications. Close sensitive windows first. On a Mac, allow Screen Recording locally if asked. Changing the monitor layout stops sharing.
 
-Window selection applies only to the visual tools. View, app control and terminal grants remain broader. A terminal can start programs outside Pairkite. Close sensitive apps first.
+- **Photo** returns a screenshot. **Clip** records 1–15 seconds of silent video. The helper keeps both in History. Pairkite holds transfers in memory on the shared computer.
+- **Use your apps** also permits visible clicks and typing. Bring the intended window to the front. The agent needs a fresh, single-use photo taken within 30 seconds. If the target changes, inspect again. Never use this to enter credentials or approve access.
+- Switch off **Share screens** to stop capture, or use the live indicator on the bar. **Take control** pauses all agent work and removes the screen tint. **Give back** lets the agent continue. Start a new shell or share screens again if needed.
+
+### Session history
+
+On the helper’s home screen, open **History**. Pick a device and date to review activity or open a screenshot or video. The history stores action summaries and times. It omits typed values, command lines, command output and the text of accessibility snapshots. Images and videos can still contain sensitive content.
+
+**Share with agent** lets local Pairkite clients retrieve this session for 30 minutes, including paths to its captures. A live connection is unnecessary. Ask the agent to use `local_history` or `pairkite history`. For additional pages, pass `next` as the offset. Sharing a different session replaces access. **Stop sharing**, quitting, locking or suspending the helper ends access.
+
+**Clear history → Delete** removes that one session and its files from Pairkite. Forgetting a device leaves its history intact. History stays in the helper’s local app data until cleared. No extra copies go to Downloads. Deletion cannot remove files copied elsewhere or content already sent to an agent or a backup. The access switch controls the Pairkite tools. Programs with direct access to your OS account can still read your files.
 
 ## Saved devices on Mac
 
@@ -81,7 +88,8 @@ An older preview can have the same name with a different signature. If relaunchi
 | The agent has no Pairkite tools | Keep the helper app open, check **Agent setup**, then restart the agent. If you moved the app, remove the stale entry using the command shown there before adding it again. |
 | An app closes as soon as the command finishes | The terminal cleans up background processes. Use `remote_launch` with the installed app name, then `remote_windows` to find its window. On Windows use the name shown in Start. |
 | Opening Start reports `POLICY_DENIED` | Update both computers to 0.5.0 or later. With **Use your apps** allowed, request `remote_surface` with `start-menu`. This opens the menu visibly. Leave Pairkite running as a normal user. |
-| A snapshot contains text but no picture | A snapshot lists controls. For a photo, the owner must first share a window under **Window capture**. |
+| The target app is buried or minimized | Read background windows directly. If a minimized window returns no controls, use `pairkite window restore <id>` and take a new snapshot. Use `window focus <id>` only for tasks that need the foreground. Never close someone’s work to clear space. |
+| A snapshot contains text but no picture | A snapshot lists controls. For a photo, the owner must first turn on **Share screens**. |
 | Several Mac windows share the same app name | Use the window ID and inspect the accessible document title before acting. Stop if you cannot confirm the intended window. |
 | A window has no controls | On a Mac, check Accessibility on the host. On Windows, use a normal, unlocked session. Some Chromium apps need a few seconds to publish their controls. A custom canvas or an elevated app may expose none. |
 | A field changed but the app did not react | Read another snapshot and confirm the effect with the host. Some apps depend on keyboard events. Avoid repeating an action that might have already submitted data. |
@@ -120,7 +128,9 @@ The executable supports a stdio MCP server with `--mcp` and a JSON CLI with `--c
 | `remote_press` | `press <windowId> ctrl+f` | App shortcut |
 | `remote_right_click` | `right-click <ref>` | Open a context menu |
 | `remote_terminal` | `terminal <command>` | stdout, stderr, exit code, timeout and truncation flags |
-| `remote_visual` | `photo`, `point <frame> <x> <y> [text]`, `clip 5` | The host chooses one window. Visible clicks and typing need a second opt-in. |
+| `remote_visual` | `photo`, `point <frame> <x> <y> [text]`, `clip 5` | Share screens covers all displays. Visible input also needs Use your apps. |
+| `remote_window` | `window restore <id>`, `window focus <id>`, `window minimize <id>` | Manage one app window. Requires Use your apps. Read in the background first. |
+| `local_history` | `history [offset]` | Read the [selected session](#session-history) on the helper, including local media paths. |
 | `remote_shell` | `shell open`, `shell line <id> <text>`, `shell read <id>`, `shell interrupt <id>`, `shell close <id>` | One interactive terminal per approved session |
 
 ### Work across apps

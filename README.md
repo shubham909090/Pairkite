@@ -8,7 +8,7 @@
 
 [**Download Pairkite**](#downloads) · [**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
 
-The walkthrough combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Our [Mac-to-Windows internet test](RELEASE.md#pairkite-test-builds) passed with a [relay configured on the Mac](docs/relay.md). The default build only tries a direct connection.
+The walkthrough shows an earlier preview and combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Our [Mac-to-Windows internet test](RELEASE.md#pairkite-test-builds) passed with a [relay configured on the Mac](docs/relay.md). The default build only tries a direct connection.
 
 ## Pair once
 
@@ -20,11 +20,13 @@ Leave **Remember this helper** on to pair. **Next time**, select each other unde
 
 Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access. **End** disconnects.
 
-For a custom interface, [share a window](docs/guide.md#share-one-window-for-pictures-and-clicks) for photos or short clips. Visible clicks and typing require a separate choice. The window selection only scopes the visual tools.
+**[Share screens](docs/guide.md#share-screens)** is off by default. Switch it on to allow screenshots and short silent clips of all displays. **Use your apps** also allows visible clicks and typing when screens are shared.
+
+**[History](docs/guide.md#session-history)** keeps activity summaries and captures on the helper’s computer until cleared. Open a session to review it, share it with a local agent for 30 minutes, or delete it.
 
 ## Downloads
 
-**Pairkite 0.5.0** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.5.0/Pairkite-Setup-0.5.0-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.5.0/Pairkite-0.5.0-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.0)
+**Pairkite 0.5.1** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.5.1/Pairkite-Setup-0.5.1-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.5.1/Pairkite-0.5.1-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.1)
 
 Install the same version on both computers. Already on 0.4.0 or later? End the session, choose **Check for updates**, then **Restart to update**. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
@@ -52,14 +54,14 @@ For individual command review, turn off **For this session**.
 
 Open **Agent setup → Copy for agent**. Paste it into a local coding agent. The same button appears after you connect. The agent starts by checking the session and permissions. It can use the app's command line immediately if MCP is unavailable.
 
-An agent can open an installed app by name, send shortcuts, scroll, and [find windows by app or title, compare up to five views and check a control after a change](docs/guide.md#work-across-apps). The bundled [agent guide](skills/pairkite/SKILL.md) covers the desktop and terminal tools and what to do if pairing stalls.
+An agent can open an installed app by name, restore or minimize a specific window, send shortcuts, scroll, and [find windows by app or title, compare up to five views and check a control after a change](docs/guide.md#work-across-apps). The bundled [agent guide](skills/pairkite/SKILL.md) covers the desktop and terminal tools and what to do if pairing stalls.
 
 ### For developers
 
 Install the desktop app on both machines. On the helper computer, use Node 22 or later. The optional [Node client](cli/README.md) connects directly to the running helper app. It includes a command line, a JavaScript API and an MCP server. No global configuration is needed for CLI use.
 
 ```sh
-npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.5.0/pairkite-cli-0.5.0.tgz
+npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.5.1/pairkite-cli-0.5.1.tgz
 pairkite open
 pairkite doctor
 ```

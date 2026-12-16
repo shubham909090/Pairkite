@@ -10,6 +10,10 @@ pairkite snapshot --app Calculator --interactive
 pairkite guide
 ```
 
+For multiple apps, use `pairkite snapshot <id1> <id2> --interactive`. Read windows in place. With app control, use `pairkite window restore <id>` for a minimized app, `window focus <id>` when the foreground matters, and `window minimize <id>` to put your own test window away. Refresh your snapshot after changing state.
+
+With **Share screens** enabled, `pairkite photo` or `pairkite clip 5` saves a capture of all displays to the local session. After disconnect, choose **History → a session → Share with agent** and run `pairkite history` for summaries and paths. Use `pairkite history 100` if the returned next offset is 100. **Clear history** deletes only that session.
+
 Register once with `codex mcp add pairkite -- pairkite mcp` or `claude mcp add --scope user pairkite -- pairkite mcp`. Skip this if the desktop app already registered Pairkite.
 
 ```js

@@ -1,5 +1,17 @@
 # Pairkite verification
 
+## Pairkite 0.5.1 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.1) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49922253994) · [Build source](https://github.com/shubham909090/Pairkite/commit/68f565a24ea20149b974db082b6d148ab0fc2dc7)
+
+The approval button fits **Allow session commands**. The floating bar keeps control and End visible, with a screen tint during remote control and the last-used time beside a saved computer. **Share screens** covers all displays for this connection only. The helper can review earlier sessions and clear one at a time.
+
+The [Windows x64 job](https://github.com/shubham909090/Pairkite/actions/runs/49921268422/job/153860275615) exercised the installer, launch and uninstall. Two local apps connected on a disposable Windows desktop. The agent read controls across apps, used Start and Notepad, minimized, restored and focused Notepad, captured a screenshot and transferred a WebM clip. Changing focus blocked visible input. The same job checked handoff, packet loss, revocation, lock and saved-device reconnection. A small Electron fixture took 1,380 ms on first read and 157 ms on the next read. These are observations from one run.
+
+The initial Mac test mistook a new window for a command review after two commands had completed. The [follow-up checks](https://github.com/shubham909090/Pairkite/actions/runs/49922253994) distinguish the control tint and live strip from permission prompts and check that approved media can be retrieved after restart and deleted. Both Apple silicon and Windows x64 passed. Only the rehearsal script changed between the two runs.
+
+These tests use disposable local sessions. Full capture on a physical Mac and multiple physical displays remain unverified. The preview has a signed update manifest. Trusted publisher signing, Apple notarization and a managed relay remain outstanding.
+
 ## Pairkite 0.5.0 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.0) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49912616789) · [Build source](https://github.com/shubham909090/Pairkite/commit/1924c1e1553f4fe89748a9c96452dcebd2053855)

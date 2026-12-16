@@ -9,7 +9,7 @@ installs software for the current user and deletes that user's Pairkite profile 
 PowerShell 7.2 or later (`pwsh`), Windows x64:
 
 ```powershell
-pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/Pairkite-Setup-0.3.0-x64.exe
+pwsh -NoProfile -File qa/packaged/windows-install.ps1 -Installer release/Pairkite-Setup-0.5.1-x64.exe
 ```
 
 `-Installer` takes the installer file, or a folder that holds exactly one `Pairkite-Setup-<version>-x64.exe`
@@ -54,7 +54,7 @@ started.
 4. CLI with no session: `--cli session` returns `connected: false` with a hint. `--cli status` fails with
    "not connected".
 5. Private stdio MCP (`--mcp`): `initialize` (protocol `2025-11-25`, `serverInfo` is `pairkite` with the
-   installer's version), `tools/list` returns exactly the 12 `remote_*` tools, `remote_session` returns
+   installer's version), `tools/list` returns the expected `remote_*` tools plus `local_history`, `remote_session` returns
    `connected: false`, and `remote_status` is an error that says "not connected". The server exits with code 0
    after stdin closes.
 6. The script closes the main window. The app and all of its child processes exit, the endpoint file is
