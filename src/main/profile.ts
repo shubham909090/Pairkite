@@ -73,11 +73,13 @@ export function keepLegacyProfile(
   app: ProfileApp,
   fs: Pick<ProfileFacts, 'isDirectory' | 'isFile'> = { isDirectory: isRealDirectory, isFile },
 ): string | undefined {
+  // An explicitly isolated process must never need the user's roaming profile.
+  if (app.commandLine.hasSwitch('user-data-dir')) return undefined;
   const legacy = legacyProfileDir({
     platform: process.platform,
     appData: app.getPath('appData'),
     userData: app.getPath('userData'),
-    explicit: app.commandLine.hasSwitch('user-data-dir'),
+    explicit: false,
     ...fs,
   });
   if (legacy) app.setPath('userData', legacy);

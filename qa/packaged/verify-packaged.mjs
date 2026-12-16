@@ -128,9 +128,9 @@ function checkOfflineGuide(app, resources) {
       encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
       env: { ...process.env, HOME: profile, USERPROFILE: profile },
     });
-    if (result.error) throw result.error;
+    if (result.error) throw new Error(`${result.error.message} (guide bytes: ${result.stdout?.length ?? 0}, stderr: ${result.stderr?.slice(-350) || 'none'})`);
     if (result.status !== 0 || normalize(result.stdout) !== guide)
-      return fail(`Offline --cli guide mismatch (exit ${result.status}).`);
+      return fail(`Offline --cli guide mismatch (exit ${result.status}, stderr: ${result.stderr?.slice(-350) || 'none'}).`);
     log('offline agent guide matches bundled SKILL.md');
   } finally {
     rmSync(profile, {recursive: true, force: true, maxRetries: 4});

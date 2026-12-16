@@ -55,3 +55,12 @@ test('keepLegacyProfile sets userData only when the legacy folder is selected', 
   }
   assert.deepEqual(calls, [`${MAC}/WindowHarbor`]);
 });
+
+test('an isolated agent never queries the system profile paths', () => {
+  const result = keepLegacyProfile({
+    getPath: () => assert.fail('explicit profile must not resolve appData or userData'),
+    setPath: () => assert.fail('explicit profile must not be changed'),
+    commandLine: { hasSwitch: (name) => name === 'user-data-dir' },
+  });
+  assert.equal(result, undefined);
+});

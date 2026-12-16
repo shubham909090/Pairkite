@@ -218,7 +218,11 @@ async function mcp(inst, calls, timeoutMs = 10_000) {
   const child = spawn(exe, [...appArgs, `--user-data-dir=${inst.dir}`, '--mcp'], { cwd: REPO, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
   children.add(child);
   child.on('exit', () => children.delete(child));
-  child.stderr.on('data', (d) => VERBOSE && process.stderr.write(`[mcp:stderr] ${clip(d)}\n`));
+  let diagnostic = '';
+  child.stderr.on('data', (d) => {
+    diagnostic = (diagnostic + d).slice(-350);
+    if (VERBOSE) process.stderr.write(`[mcp:stderr] ${clip(d)}\n`);
+  });
   const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
   const replies = new Map();
   const rl = createInterface({ input: child.stdout });
@@ -232,7 +236,7 @@ async function mcp(inst, calls, timeoutMs = 10_000) {
       /* not JSON-RPC; ignore */
     }
   });
-  const exited = new Promise((_, rej) => child.on('close', (c, s) => rej(new Error(`mcp exited early (${c ?? s}) after ${replies.size} replies`))));
+  const exited = new Promise((_, rej) => child.on('close', (c, s) => rej(new Error(`mcp exited early (${c ?? s}) after ${replies.size} replies (stderr: ${clip(diagnostic) || 'none'})`))));
   exited.catch(() => {});
   try {
     const results = [];

@@ -45,9 +45,11 @@ if (refusal) {
   }
   app.exit(1);
 } else {
-  keepLegacyProfile(app);
   if (agentMode) runAgentEntry(agentMode);
-  else runDesktopApp();
+  else {
+    keepLegacyProfile(app);
+    runDesktopApp();
+  }
 }
 
 // ---------------------------------------------------------------- agent entry
@@ -73,6 +75,9 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
   };
   process.on('uncaughtException', fatal);
   process.on('unhandledRejection', fatal);
+  // Resolve profiles after installing the error handlers. A failed profile
+  // lookup must be reported on stderr, never via a blocking native dialog.
+  keepLegacyProfile(app);
   const userData = app.getPath('userData');
   // The endpoint is read per call so an agent started before the window still works.
   // async: a missing endpoint becomes a rejected promise, never a synchronous throw.
