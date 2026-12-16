@@ -25,6 +25,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -- --production
+      - name: Exercise the terminal and wait for it to exit
+        timeout-minutes: 1
+        run: node qa/packaged/terminal.cjs dist/pty
       - name: Fetch the first published updater client
         if: ${{ !inputs.session_only }}
         shell: bash

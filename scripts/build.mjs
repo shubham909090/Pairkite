@@ -39,6 +39,16 @@ if (['win32','darwin'].includes(process.platform)) {
     cpSync('node_modules/node-pty/prebuilds/'+nativeTarget+'/'+name,ptyDir+'/'+name);
   }
   if(process.platform==='darwin') chmodSync(ptyDir+'/spawn-helper',0o755);
+  if(process.platform==='win32'){
+    // node-pty 1.1.0 only disposes this worker on explicit kill. Closing
+    // its one-shot listener after the bridge connects leaves the existing
+    // pipe intact and lets the worker exit when PowerShell exits normally.
+    const worker='dist/pty/lib/worker/conoutSocketWorker.js';
+    const source=readFileSync(worker,'utf8');
+    const marker='conoutSocket.pipe(workerSocket);';
+    if(source.split(marker).length!==2)throw Error('Recheck node-pty worker lifecycle before upgrading.');
+    writeFileSync(worker,source.replace(marker,'server.close(); '+marker));
+  }
 }
 
 if (process.platform==='darwin') {

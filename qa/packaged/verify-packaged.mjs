@@ -253,7 +253,7 @@ try {
     const test=spawnSync(process.execPath,[path.join(REPO,'qa','packaged','terminal.cjs'),path.join(resources,'pty')],{
       encoding:'utf8',timeout:12000,windowsHide:true
     });
-    if(test.status!==0)fail('Packaged terminal failed: '+(test.error?.message || test.stderr?.slice(0,300) || test.status));
+    if(test.status!==0)fail('Packaged terminal failed: '+[test.error?.message,test.stderr?.slice(0,300),test.status].join(' '));
     log('packaged terminal retained state and closed');
     checkOfflineGuide(app, resources);
     const bin = checkEngine(resources, version);

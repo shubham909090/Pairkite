@@ -18,6 +18,7 @@ child.onData(s=>{
 });
 child.onExit(e=>{
   clearTimeout(timer);
+  console.error('Shell exit',e.exitCode,'verified output',done);
   if(!done || e.exitCode!==0){console.error('Terminal state check failed');process.exitCode=1;}
 });
 child.write(win?'$pkNumber = 53 * 108 - 1\r':'pkNumber=$(( 53 * 108 - 1 ))\r');
