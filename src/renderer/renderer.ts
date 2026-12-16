@@ -544,6 +544,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           teardown = undefined;
           $('active-name').textContent = helperName;
           writeGrants('a', granted.grants);
+          showOwner(false);
           const savedNote = $('active-saved-note');
           savedNote.hidden = !(remember || granted.saveFailed);
           savedNote.classList.toggle('warn', Boolean(granted.saveFailed));
@@ -566,7 +567,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
       }
       if (approved && recovery?.message(message)) return;
       if (message.t === 'req' && approved && typeof message.id === 'number') {
-        const response = await api.host.request(message.request);
+        const response = await api.host.request(message.request, typeof message.turn==='string'?message.turn:undefined);
         current.send({ t: 'res', id: message.id, response: response as never });
         return;
       }
@@ -820,6 +821,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
           p.disconnect();
           $<HTMLInputElement>('helper-invite').value = ''; // single use
           $('helping-name').textContent = savedName ?? cleanName(message.name, 'Remote computer');
+          showHelperHold(false);
           renderHelperGrants(message.grants);
           resetActivity('helper-activity', 'Waiting for your agent.');
           renderConnection('helper', 'live', false);
@@ -828,6 +830,11 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
         }
         case 'deny':
           fail('Not connected', typeof message.reason === 'string' ? message.reason : 'The request was declined.');
+          return;
+        case 'control':
+          if (!connected || typeof message.local !== 'boolean' || typeof message.turn !== 'string' || message.turn.length!==36) return;
+          showHelperHold(message.local);
+          await api.helper.control(message.local,message.turn);
           return;
         case 'grants':
           if (!connected) return;
@@ -849,6 +856,19 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
       }
     });
   }));
+}
+
+function showOwner(local:boolean){
+  $('owner-note').hidden=!local;
+  $('active-control').textContent=local?'Give back':'Take control';
+  $('pick-window').toggleAttribute('disabled',local);
+  $('active-control').closest('section')!.classList.toggle('holding',local);
+}
+
+function showHelperHold(local:boolean){
+  $('helper-note').hidden=!local;
+  $('helper-grants').hidden=local;
+  $('helper-grants').closest('section')!.classList.toggle('holding',local);
 }
 
 function renderHelperGrants(raw: unknown): void {
@@ -1277,6 +1297,13 @@ async function init(): Promise<void> {
     api.host.cancel();
     show('home');
   };
+  $('active-control').onclick = () => api.host.control($('owner-note').hidden);
+  api.host.onControl(({local,turn})=>{
+    if(view!=='host-active')return;
+    showOwner(local);
+    link?.send({t:'control',local,turn});
+    addActivity('host-activity',{at:Date.now(),summary:local?'You took control':'Control returned to helper',outcome:'done'});
+  });
   $('active-end').onclick = () => endHosting();
   api.host.onForceEnd(() => endHosting());
   linkGrantBoxes('g');
@@ -1315,12 +1342,12 @@ async function init(): Promise<void> {
     api.helper.end();
     notice('Disconnected', 'You are no longer connected to the other computer.');
   };
-  api.helper.onRequest(({ id, request }) => {
+  api.helper.onRequest(({ id, request, turn }) => {
     if (!link || view !== 'helper-active' || recovery?.state === 'reconnecting') {
       api.helper.respond(id, { ok: false, error: 'Not connected.' });
       return;
     }
-    link.send({ t: 'req', id, request: request as never });
+    link.send({ t: 'req', id, request: request as never, turn });
   });
   api.helper.onActivity((entry) => addActivity('helper-activity', entry));
   // The OS noticed first: pause an approved session at once rather than waiting for missed pings.

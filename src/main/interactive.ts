@@ -15,7 +15,7 @@ function createPty():IPty {
   for(const [key,value] of Object.entries(process.env)) {
     if(value && /^(PATH|HOME|USER|LOGNAME|LANG|LC_.*|TEMP|TMPDIR|TMP|SystemRoot|SystemDrive|USERPROFILE|LOCALAPPDATA|APPDATA|ProgramData|ProgramFiles.*|ComSpec|PATHEXT|PSModulePath|windir)$/i.test(key)) env[key]=value;
   }
-  return pty.spawn(program,win?['-NoLogo','-NoProfile']:['-f'],{cwd:homedir(),env,cols:120,rows:36,name:'xterm-256color'});
+  return pty.spawn(program,win?['-NoLogo','-NoProfile']:['-f'],{useConptyDll:win,cwd:homedir(),env,cols:120,rows:36,name:'xterm-256color'});
 }
 
 export class Interactive {

@@ -14,7 +14,7 @@ export type BannerMode = 'expanded' | 'collapsed';
 export const BANNER_SIZE: Record<BannerMode, { width: number; height: number }> = {
   expanded: { width: 600, height: 44 },
   // Reserve room for "Paused" as well as "Live" so End stays fully clickable.
-  collapsed: { width: 204, height: 36 },
+  collapsed: { width: 322, height: 36 },
 };
 
 /** Gap kept from the top of the work area for the first placement. */

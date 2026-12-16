@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Interactive } from './interactive';
 import { Visual } from './visual';
 import { receiveCapture } from './receive';
@@ -190,8 +191,11 @@ function runDesktopApp(): void {
   let hostSessionDevice: string | undefined;
   const terminal = new Interactive();
   let running='';
+  let hostTurn: string | undefined;
+  let helperTurn: string | undefined;
+  let ownerHasControl = false;
   const visual:Visual = new Visual({
-    allowed:()=>hostSession.isActive && !hostSession.isPaused && hostSession.currentGrants.view,
+    allowed:()=>hostSession.isActive && !hostSession.ownerControl && !hostSession.isPaused && hostSession.currentGrants.view,
     contents:()=>mainWindow?.webContents,
     changed:()=>updateBanner(),
     windows:async()=>{
@@ -262,6 +266,7 @@ function runDesktopApp(): void {
 
   function endHostSession(notifyRenderer: boolean): void {
     const wasActive = hostSession.isActive;
+    hostTurn = undefined;
     hostSession.end();
     commandPrompt.cancel();
     hostInvite?.cancel();
@@ -298,6 +303,8 @@ function runDesktopApp(): void {
   }
 
   function endHelperSession(): void {
+    helperTurn = undefined;
+    ownerHasControl = false;
     helperKey = undefined;
     helperKeyDevice = undefined;
     helperStage = undefined;
@@ -340,6 +347,10 @@ function runDesktopApp(): void {
       if (helper.connected && helper.reconnecting) {
         return { connected: false, stage: 'reconnecting', hint: helperStageHint('reconnecting'), guide };
       }
+      if (helper.connected && ownerHasControl) return {
+        connected:true, stage:'owner-control', grants:{...NO_GRANTS}, helping:helper.hostName,
+        hint:'The owner has control. Wait until they give it back. Recheck permissions, then take fresh snapshots. Never replay actions.'
+      };
       return helper.connected
         ? { connected: true, helping: helper.hostName, grants: helper.grants }
         : helperStage
@@ -348,6 +359,7 @@ function runDesktopApp(): void {
     }
     if (!helper.connected) throw new Error(`Pairkite is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
     if (helper.reconnecting) throw new Error(RECONNECTING_ERROR);
+    if (ownerHasControl) throw new Error('The owner has control. Nothing was sent. Wait for them to give control back.');
     const epoch = helperEpoch;
     // Checked per request: a multi-step run stops the moment the session, grants or connection change.
     async function sendEngineRequest(request: EngineRequest): Promise<unknown> {
@@ -363,7 +375,7 @@ function runDesktopApp(): void {
           resolve({ ok: false, error: 'The remote computer did not answer in time.' });
         }, 15 * 60 * 1000);
         pending.set(id, { resolve, timer });
-        send('helper:request', { id, request: parsed });
+        send('helper:request', { id, request: parsed, turn: helperTurn });
       });
       if (!response.ok) throw new Error(response.error);
       return response.result;
@@ -548,7 +560,25 @@ function runDesktopApp(): void {
   handle('visual:started',()=>visual.started());
   handle('visual:stop',()=>visual.stop(),true);
   handle('visual:deliver',(id:string,data:unknown)=>visual.deliver(id,data));
-  handle('host:request', (request: unknown) => hostSession.handle(request));
+  handle('host:request', (request: unknown, turn?: string) => turn === hostTurn
+    ? hostSession.handle(request)
+    : {ok:false, error:'Control changed. Nothing was sent. Update both apps and check the session.'});
+  handle('host:control', (local:unknown) => {
+    if (!hostSession.isActive || typeof local!=='boolean' || hostSession.ownerControl===local) return;
+    if (!local && hostSession.isPaused) return;
+    hostTurn = randomUUID();
+    hostSession.takeControl(local);
+    commandPrompt.cancel();
+    updateBanner();
+    send('host:controlChanged', {local,turn:hostTurn});
+  }, true);
+  handle('helper:control', (local:unknown, turn:unknown) => {
+    if (!helper.connected || typeof local!=='boolean' || typeof turn!=='string' || turn.length!==36) return;
+    helperTurn = turn;
+    ownerHasControl = local;
+    failPending('Control changed. Check the result before taking any further action.');
+    resetHelperWork();
+  });
   handle('banner:end', () => endHostSession(true), true);
   handle(
     'banner:focus',
@@ -767,6 +797,7 @@ function runDesktopApp(): void {
         running: !!running,
         collapsed: bannerMode === 'collapsed',
         reconnecting: hostSession.isPaused,
+        local: hostSession.ownerControl,
       });
     }
   }

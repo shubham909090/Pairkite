@@ -82,16 +82,21 @@ export function bannerSentence(helper: string, grants: Partial<Grants> | undefin
     : `${helper} is connected but may not do anything right now.`;
 }
 
-function render(state: { helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; running?: boolean }): void {
+let owner=false;
+function render(state: { local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; running?: boolean }): void {
   const helper = oneLineName(state.helperName);
   const allowed = grantChips(state.grants);
   const reconnecting = state.reconnecting === true;
-  const status = bannerStatus(reconnecting);
+  owner=state.local===true;
+  const status = owner ? {live:'You', verb:'is waiting',chips:false} : bannerStatus(reconnecting);
+  document.body.classList.toggle('owner',owner);
+  $('handoff').textContent=owner?'Give back':'Take control';
+  ($('handoff') as HTMLButtonElement).disabled=owner&&reconnecting;
   document.body.classList.toggle('collapsed', state.collapsed === true);
   document.body.classList.toggle('reconnecting', reconnecting);
 
   $('name').textContent = helper;
-  $('live-text').textContent = reconnecting ? status.live : state.capture ? (state.capture==='Capturing'?'REC':'Share') : state.running?'Shell':status.live;
+  $('live-text').textContent = owner ? "You" : reconnecting ? status.live : state.capture ? (state.capture==='Capturing'?'REC':'Share') : state.running?'Shell':status.live;
   $('live').title=state.capture?'Stop window capture':'';
   $('live').toggleAttribute('disabled',!state.capture);
   // "<name> can [See] [Use apps]": the live dot already says someone is connected.
@@ -112,7 +117,7 @@ function render(state: { helperName: string; grants: Grants; collapsed?: boolean
         : [Object.assign(document.createElement('span'), { className: 'chip none', textContent: 'Nothing right now' })]),
   );
 
-  const sentence = bannerSentence(helper, state.grants, reconnecting);
+  const sentence = owner ? 'You have control. Remote access is paused.' : bannerSentence(helper, state.grants, reconnecting);
   $('summary').title = sentence;
   if(!state.capture) $('live').title = sentence;
   document.querySelector('.bar')!.setAttribute('aria-label', sentence);
@@ -121,6 +126,7 @@ function render(state: { helperName: string; grants: Grants; collapsed?: boolean
 
 if (api?.banner) {
   api.banner.onState(render);
+  $('handoff').onclick=()=>void api.host.control(!owner);
   $('live').onclick=()=>void api.visual.stop();
   $('end').addEventListener('click', () => api.banner.end());
   $('open').addEventListener('click', () => api.banner.focus());

@@ -71,7 +71,7 @@ export class Visual {
   stop(){
     this.generation++;
     clearTimeout(this.expiry);
-    const wasActive=this.active||this.armed;
+    const wasActive=this.active||this.armed||this.choices.size;
     this.job?.kill();
     this.job=undefined;
     this.pending?.done(null);

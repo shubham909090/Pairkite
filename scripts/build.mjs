@@ -35,7 +35,7 @@ if (['win32','darwin'].includes(process.platform)) {
   mkdirSync(ptyDir,{recursive:true});
   cpSync('node_modules/node-pty/lib','dist/pty/lib',{recursive:true,filter:file=>!file.endsWith('.map')&&!file.includes('.test.')});
   cpSync('node_modules/node-pty/LICENSE','dist/pty/LICENSE');
-  for(const name of process.platform==='darwin'?['pty.node','spawn-helper']:['conpty.node','conpty_console_list.node']){
+  for(const name of process.platform==='darwin'?['pty.node','spawn-helper']:['conpty.node','conpty/conpty.dll','conpty/OpenConsole.exe']){
     cpSync('node_modules/node-pty/prebuilds/'+nativeTarget+'/'+name,ptyDir+'/'+name);
   }
   if(process.platform==='darwin') chmodSync(ptyDir+'/spawn-helper',0o755);
@@ -45,7 +45,7 @@ if (process.platform==='darwin') {
   execFileSync('xcrun',['swiftc','-O','native/Point.swift','-o','dist/PairkitePoint'],{stdio:'inherit'});
 } else if(process.platform==='win32') {
   execFileSync(join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
-    ['/nologo','/target:winexe','/platform:x64','/out:dist/PairkitePoint.exe','native/Point.cs'],{stdio:'inherit'});
+    ['/nologo','/target:winexe','/platform:x64','/out:'+join('dist','PairkitePoint.exe'),join('native','Point.cs')],{stdio:'inherit'});
 }
 
 const common = { bundle: true, sourcemap: !production, minify: production, logLevel: 'info', target: 'es2023' };

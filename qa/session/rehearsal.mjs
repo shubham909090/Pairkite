@@ -936,7 +936,15 @@ async function rehearse() {
       if(!out.includes('527'))out+=(await cli(helper,'shell','read',term.id)).output;
       assert.ok(out.includes('527'));
     });
-    await cli(helper,'shell','close',term.id);
+    const strip=host.app.windows().find(p=>p.url().endsWith('banner.html'));
+    await strip.click('#handoff');
+    await eventually('owner has control',async()=>assert.equal((await cli(helper,'session')).stage,'owner-control'));
+    await cliFails(helper,/owner has control/i,'status');
+    await cliFails(helper,/owner has control/i,'shell','line',term.id,'echo refused');
+    await host.page.click('#active-control');
+    await eventually('helper has control',async()=>assert.equal((await cli(helper,'session')).grants.terminalSession,true));
+    await cli(helper,'status');
+    pass('Take control blocks reads and input. Give back restores access without reopening the terminal.');
     await cliFails(helper,/expired|closed/i,'shell','read',term.id);
     pass('interactive terminal kept state between independent requests and closed');
   }

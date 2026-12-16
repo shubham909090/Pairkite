@@ -44,7 +44,9 @@ const api = {
     /** The approved session's connection: 'reconnecting' pauses all work, 'live' resumes it. Returns current grants. */
     connection: (state: 'reconnecting' | 'live') => invoke('host:connection', state) as Promise<Grants | undefined>,
     end: () => invoke('host:end'),
-    request: (request: unknown) => invoke('host:request', request),
+    request: (request: unknown, turn?:string) => invoke('host:request', request, turn),
+    control: (local:boolean) => invoke('host:control', local),
+    onControl:(cb:(s:{local:boolean;turn:string})=>void)=>on('host:controlChanged',cb),
     onActivity: (cb: (a: any) => void) => on('host:activity', cb),
     onForceEnd: (cb: () => void) => on('host:forceEnd', cb),
   },
@@ -61,7 +63,8 @@ const api = {
     end: () => invoke('helper:end'),
     /** Advisory join progress for the local agent: an allowlisted code, or null to clear. */
     stage: (stage: HelperStage | null) => invoke('helper:stage', parseHelperStage(stage) ?? null),
-    onRequest: (cb: (r: { id: number; request: unknown }) => void) => on('helper:request', cb),
+    control: (local:boolean,turn:string) => invoke('helper:control', local, turn),
+    onRequest: (cb: (r: { id: number; request: unknown; turn?:string }) => void) => on('helper:request', cb),
     onActivity: (cb: (a: any) => void) => on('helper:activity', cb),
   },
   devices: {

@@ -70,6 +70,18 @@ export class HostSession {
   private active = false;
   // The connection to the helper is interrupted: nothing runs until it is proven live again.
   private paused = false;
+  private local = false;
+  private inputQueue: Promise<unknown> = Promise.resolve();
+
+  get ownerControl(): boolean { return this.active && this.local; }
+
+  // This latch is independent of connectivity. Neither a network recovery nor
+  // a grant update can pass control back to the helper.
+  takeControl(local: boolean): void {
+    if (!this.active || this.local === local) return;
+    this.local = local;
+    this.invalidate();
+  }
   // Every request belongs to the generation it arrived in. Ending, restarting or
   // narrowing a session starts a new generation; older requests can then never
   // run, act or deliver a result.
@@ -135,6 +147,7 @@ export class HostSession {
   end(): void {
     this.sessionSerial += 1;
     this.active = false;
+    this.local = false;
     this.paused = false;
     this.grants = { ...NO_GRANTS };
     this.invalidate();
@@ -149,6 +162,7 @@ export class HostSession {
     const cancellation = this.cancellation;
     this.cancellation = newCancellation();
     // Requests of the old generation refuse themselves; new ones never wait behind them.
+    this.inputQueue = Promise.resolve();
     this.terminalQueue = Promise.resolve();
     cancellation.cancel();
     try {
@@ -167,6 +181,12 @@ export class HostSession {
     } catch (error) {
       return Promise.resolve({ ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' });
     }
+    if (GRANT_FOR_OP[request.op] === 'interact' || (request.op==='visual' && request.action==='point')) {
+      // Native pointer actions are outside the accessibility engine's input lock.
+      const task = this.inputQueue.then(() => this.process(request, generation, serial));
+      this.inputQueue = task.catch(() => undefined);
+      return task;
+    }
     if (request.op !== 'terminal' && request.op !== 'shell') return this.process(request, generation, serial);
     const queued = Date.now();
     const run = this.terminalQueue.then(() => Date.now()-queued>90_000 ? {ok:false as const,error:'The command expired in the queue. Nothing was sent.'}:this.process(request, generation, serial));
@@ -183,6 +203,7 @@ export class HostSession {
     const grant = GRANT_FOR_OP[request.op];
     const stale = () => generation !== this.generation || !this.active;
     if (!this.active || serial !== this.sessionSerial) return refuse('The session has ended.');
+    if (this.local) return refuse('The owner has control. Nothing was done. Wait for them to hand back.');
     if (this.paused) return refuse('The connection was interrupted. Nothing was done.');
     if (generation !== this.generation) return refuse('The session changed before this could run. Nothing was done.');
     if (!this.grants[grant]) return refuse(`The person you are helping has not allowed "${grant}".`);

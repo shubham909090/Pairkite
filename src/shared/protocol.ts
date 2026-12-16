@@ -145,7 +145,8 @@ export type PeerMessage =
   | { t: 'deny'; reason: string }
   // `sync` marks the host's answer to a helper's `sync`: the current grants after a recovery.
   | { t: 'grants'; grants: Grants; sync?: true }
-  | { t: 'req'; id: number; request: EngineRequest }
+  | { t: 'control'; local: boolean; turn: string }
+  | { t: 'req'; id: number; request: EngineRequest; turn?: string }
   | { t: 'res'; id: number; response: AgentResponse }
   | { t: 'bye'; reason: string }
   // Recovery after a brief interruption of the same channel. The host asks with `resync`

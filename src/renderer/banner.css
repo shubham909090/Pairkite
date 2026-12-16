@@ -122,3 +122,13 @@ body.reconnecting .grants { display: none; }
   .dot::after { animation: none; }
   button { transition: none; }
 }
+
+.handoff { color:var(--cobalt); background:var(--cobalt-soft); font-weight:650; }
+.handoff:hover { box-shadow:inset 0 0 0 1px currentColor; }
+.handoff:disabled { opacity:0.6; }
+.owner .live { color:var(--cobalt); }
+.owner .dot { background:currentColor; }
+.owner .dot::after { animation:none; }
+.owner .bar { border-color:var(--cobalt); }
+.collapsed .handoff { border-radius:999px; }
+.bar .grants[hidden] { display:none; }

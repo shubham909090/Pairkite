@@ -251,7 +251,11 @@
         </div>
         <h1 class="ask"><span class="peer-name" id="active-name"></span> <span id="active-verb">is connected</span></h1>
         <p class="conn-line" id="active-conn" role="status" hidden></p>
-        <button class="danger big" id="active-end">End session</button>
+        <div class="session-actions">
+          <button class="secondary big" id="active-control">Take control</button>
+          <button class="danger big" id="active-end">End session</button>
+        </div>
+        <p class="turn-note" role="status" id="owner-note" hidden>You have control. Remote access is paused.</p>
         <fieldset class="grants card">
           <legend class="sr-only">Allowed</legend>
           <label class="grant">
@@ -311,6 +315,7 @@
         </div>
         <h1 class="ask"><span id="helping-verb">Helping</span> <span class="peer-name" id="helping-name"></span></h1>
         <p class="conn-line" id="helper-conn" role="status" hidden></p>
+        <p class="turn-note" role="status" id="helper-note" hidden>The owner has control. Wait for them to give it back.</p>
         <div class="pills" id="helper-grants" aria-label="Allowed"></div>
         <button class="primary big handoff-btn" id="helper-agent-copy" disabled>Copy for agent</button>
         <p class="quiet-line agent-note" id="helper-agent-status" aria-live="polite">Paste into your agent's chat.</p>
