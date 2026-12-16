@@ -245,9 +245,10 @@
       <section data-view="host-active" class="view session">
         <div class="live">
           <span class="live-dot" aria-hidden="true"></span>
-          <span class="live-label">Live</span>
+          <span class="live-label" id="active-live-label">Live</span>
         </div>
-        <h1 class="ask"><span class="peer-name" id="active-name"></span> <span>is connected</span></h1>
+        <h1 class="ask"><span class="peer-name" id="active-name"></span> <span id="active-verb">is connected</span></h1>
+        <p class="conn-line" id="active-conn" role="status" hidden></p>
         <button class="danger big" id="active-end">End session</button>
         <fieldset class="grants card">
           <legend class="sr-only">Allowed</legend>
@@ -291,9 +292,10 @@
       <section data-view="helper-active" class="view session">
         <div class="live helper">
           <span class="live-dot" aria-hidden="true"></span>
-          <span class="live-label">Connected</span>
+          <span class="live-label" id="helper-live-label">Connected</span>
         </div>
-        <h1 class="ask"><span>Helping</span> <span class="peer-name" id="helping-name"></span></h1>
+        <h1 class="ask"><span id="helping-verb">Helping</span> <span class="peer-name" id="helping-name"></span></h1>
+        <p class="conn-line" id="helper-conn" role="status" hidden></p>
         <div class="pills" id="helper-grants" aria-label="Allowed"></div>
         <button class="primary big handoff-btn" id="helper-agent-copy" disabled>Copy for agent</button>
         <p class="quiet-line agent-note" id="helper-agent-status" aria-live="polite">Paste into your agent's chat.</p>
@@ -317,6 +319,7 @@
         <span class="notice-mark" id="notice-mark" data-kind="done" aria-hidden="true">
           <svg class="mark-done" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" /></svg>
           <svg class="mark-retry" viewBox="0 0 24 24"><path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6" /><path d="M17.2 3.8v3.9h-3.9" /></svg>
+          <svg class="mark-alert" viewBox="0 0 24 24"><path d="M12 7v6" /><path d="M12 16.75v.01" /></svg>
         </span>
         <h1 id="notice-title"></h1>
         <p class="lead" id="notice-text"></p>

@@ -129,3 +129,43 @@ test('terminalSession without terminal is ignored', () => {
   const { session } = setup();
   assert.deepEqual(session.start('Sam', { view: true, terminalSession: true }), { view: true, interact: false, terminal: false });
 });
+
+test('pausing for a connection drop stops running work, refuses new work, keeps grants; resume runs again', async () => {
+  let release!: () => void;
+  let block = true;
+  const { session, calls, closed } = setup(() =>
+    block ? new Promise((resolve) => (release = () => resolve({ ok: true }))) : Promise.resolve({ ok: true }),
+  );
+  session.start('Sam', { view: true, terminal: true, terminalSession: true });
+  const running = session.handle({ op: 'terminal', command: 'make' });
+  const queued = session.handle({ op: 'windows' });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(session.pause(), true);
+  assert.equal(session.pause(), false, 'already paused');
+  assert.equal(closed(), 1, 'engine closed at once');
+  assert.match((await running as { error: string }).error, /interrupted while this was running/);
+  assert.equal((await queued).ok, false);
+  release();
+  assert.equal(session.isActive, true);
+  assert.equal(session.isPaused, true);
+  assert.deepEqual(session.currentGrants, { view: true, interact: false, terminal: true, terminalSession: true });
+  const refused = await session.handle({ op: 'windows' });
+  assert.deepEqual(refused, { ok: false, error: 'The connection was interrupted. Nothing was done.' });
+  assert.equal(calls.length, 1, 'nothing new reached the engine while paused');
+
+  block = false;
+  assert.deepEqual(session.resume(), { view: true, interact: false, terminal: true, terminalSession: true });
+  assert.equal(session.isPaused, false);
+  assert.equal((await session.handle({ op: 'windows' })).ok, true);
+});
+
+test('a paused session can still be narrowed or ended; resume after end throws', () => {
+  const { session } = setup();
+  session.start('Sam', { view: true, interact: true });
+  session.pause();
+  assert.deepEqual(session.setGrants({ view: true }), { view: true, interact: false, terminal: false });
+  session.end();
+  assert.equal(session.isPaused, false);
+  assert.equal(session.pause(), false);
+  assert.throws(() => session.resume(), /No active session/);
+});

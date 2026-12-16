@@ -4,15 +4,21 @@ import { FrameReader, type PeerMessage, frameMessage, sdpFingerprint, transcript
 
 /**
  * Heartbeat: every tick each side sends a ping, and the other side answers with
- * a pong straight from its data handler. A link that receives nothing for
- * HEARTBEAT_MISSES ticks in a row is closed, so a peer that vanished without
- * ICE noticing (screen lock, sleep, a half-open path) ends the session on this
- * side too. Misses are counted in our own ticks rather than wall-clock time, so
- * a throttled or suspended local timer never blames the peer, and the peer's
- * timers do not matter because it answers from its message handler.
+ * a pong straight from its data handler. Misses are counted in our own ticks
+ * rather than wall-clock time, so a throttled local timer never blames the peer.
+ *
+ * Recovery: after STALL_MISSES silent ticks, an ICE 'disconnected', or `suspect()`
+ * (the OS reports offline) the link turns 'reconnecting' at once, so the session can
+ * pause work. The same channel comes back only on liveness proof: any data from the
+ * peer. Without it within RECOVERY_WAIT_MS the link closes for good (path death).
+ * ICE 'failed' or 'closed' closes it immediately: PeerJS cannot restart ICE, so a
+ * network switch that kills the path always needs a fresh connection and approval.
  */
 export const HEARTBEAT_INTERVAL_MS = 5_000;
-export const HEARTBEAT_MISSES = 4;
+export const STALL_MISSES = 2;
+export const RECOVERY_WAIT_MS = 45_000;
+
+export type LinkState = 'live' | 'reconnecting';
 
 export class Link {
   private reader = new FrameReader();
@@ -20,15 +26,21 @@ export class Link {
   private closed = false;
   private heard = false;
   private misses = 0;
+  private stalled = false;
+  private recovery: ReturnType<typeof setTimeout> | undefined;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private deadlines = new Set<ReturnType<typeof setTimeout>>();
   private messageHandler: (message: Record<string, unknown>) => void = () => {};
   private closeHandler: () => void = () => {};
+  private stateHandler: (state: LinkState) => void = () => {};
 
   constructor(readonly conn: DataConnection) {
     conn.on('data', (data) => {
       if (this.closed || typeof data !== 'string') return;
       this.heard = true;
+      // Liveness proof: the peer reached us again over the same authenticated channel.
+      if (this.stalled) this.resume();
+      if (this.closed) return;
       try {
         const message = this.reader.push(data);
         if (!message || typeof message !== 'object') return;
@@ -50,6 +62,9 @@ export class Link {
     conn.on('iceStateChanged', (state) => {
       // 'disconnected' can recover on its own; 'failed' and 'closed' cannot.
       if (state === 'failed' || state === 'closed') onGone();
+      else if (state === 'disconnected') this.suspect();
+      // ICE is back: ask for proof right away instead of waiting for the next tick.
+      else if (state === 'connected' || state === 'completed') this.probe();
     });
     if (conn.open) this.startHeartbeat();
     else conn.on('open', () => this.startHeartbeat());
@@ -59,22 +74,53 @@ export class Link {
     if (this.closed || this.heartbeat) return;
     this.heartbeat = setInterval(() => {
       if (this.heard) this.misses = 0;
-      else if (++this.misses >= HEARTBEAT_MISSES) {
-        this.close();
-        return;
-      }
+      else if (++this.misses >= STALL_MISSES) this.suspect();
       this.heard = false;
-      try {
-        this.send({ t: 'ping' });
-      } catch {
-        this.close();
-      }
+      this.probe();
     }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  /** Marks the path as interrupted (no-op before the channel opened or once closed). */
+  suspect(): void {
+    if (this.closed || !this.heartbeat || this.stalled) return;
+    this.stalled = true;
+    this.heard = false;
+    this.recovery = setTimeout(() => this.close(), RECOVERY_WAIT_MS);
+    this.stateHandler('reconnecting');
+  }
+
+  /** Sends a ping now; the answer is the liveness proof. */
+  probe(): void {
+    if (this.closed || !this.heartbeat) return;
+    try {
+      this.send({ t: 'ping' });
+    } catch {
+      // A send that fails while the path is down is retried on the next tick.
+      this.suspect();
+    }
+  }
+
+  private resume(): void {
+    this.stalled = false;
+    this.misses = 0;
+    clearTimeout(this.recovery);
+    this.recovery = undefined;
+    this.stateHandler('live');
+  }
+
+  get state(): LinkState {
+    return this.stalled ? 'reconnecting' : 'live';
+  }
+
+  onState(handler: (state: LinkState) => void): void {
+    this.stateHandler = handler;
   }
 
   private stopHeartbeat(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
+    clearTimeout(this.recovery);
+    this.recovery = undefined;
     for (const timer of this.deadlines) clearTimeout(timer);
     this.deadlines.clear();
   }

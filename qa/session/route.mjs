@@ -9,6 +9,9 @@ export async function observeRoute(page, forceRelay) {
       construct(Target, args) {
         if (force) args[0] = { ...args[0], iceTransportPolicy: 'relay' };
         const pc = new Target(...args);
+        // A host receives the channel from the peer. QA can close just this
+        // channel to simulate a transport that cannot survive an IP change.
+        pc.addEventListener('datachannel', e => { window.__qaHostChannel = e.channel; });
         connections.push(pc);
         return pc;
       },

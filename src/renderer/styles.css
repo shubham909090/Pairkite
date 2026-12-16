@@ -400,6 +400,10 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 .live.helper { background: var(--cobalt-soft); color: var(--cobalt); }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: breathe 1.6s ease-in-out infinite; }
 .session h1 { margin-bottom: 16px; }
+/* Reconnecting: amber, still; End/Disconnect stay as they are. */
+.session[data-conn="reconnecting"] .live { background: var(--warn-soft); color: var(--warn); }
+.session[data-conn="reconnecting"] .live-dot { animation: none; }
+.conn-line { margin: -6px 0 12px; color: var(--warn); font-size: 13px; }
 .session .grants { margin-top: 18px; }
 
 .log { width: var(--col); max-width: 100%; margin-top: 12px; text-align: left; }
@@ -438,7 +442,8 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 /* ---- notice */
 .notice-mark { width: 44px; height: 44px; margin-bottom: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--cobalt-soft); color: var(--cobalt); }
 .notice-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; display: none; }
-.notice-mark[data-kind="done"] .mark-done, .notice-mark[data-kind="retry"] .mark-retry { display: block; }
+.notice-mark[data-kind="done"] .mark-done, .notice-mark[data-kind="retry"] .mark-retry, .notice-mark[data-kind="alert"] .mark-alert { display: block; }
+.notice-mark[data-kind="alert"] { background: var(--warn-soft); color: var(--warn); }
 
 /* ---- agent setup */
 /* One grouped list, rows split by hairlines: quieter than a stack of cards. */

@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mock, test } from 'node:test';
 import type { DataConnection } from 'peerjs';
 import { frameMessage } from '../shared/protocol';
-import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_MISSES, Link } from './link';
+import { HEARTBEAT_INTERVAL_MS, Link, type LinkState, RECOVERY_WAIT_MS, STALL_MISSES } from './link';
 
 class FakeConn extends EventEmitter {
   open = true;
@@ -26,29 +26,79 @@ function setup(open = true) {
   conn.open = open;
   const link = new Link(conn as unknown as DataConnection);
   const messages: unknown[] = [];
+  const states: LinkState[] = [];
   let closed = 0;
   link.onMessage((m) => messages.push(m));
   link.onClose(() => closed++);
-  return { conn, link, messages, closed: () => closed };
+  link.onState((s) => states.push(s));
+  return { conn, link, messages, states, closed: () => closed };
 }
 
-test('a silent peer is closed after the allowed misses, once', (t) => {
+test('a silent peer turns the link reconnecting, then closes it once after the recovery wait', (t) => {
   t.after(() => mock.timers.reset());
-  const { conn, closed } = setup();
-  mock.timers.tick(HEARTBEAT_INTERVAL_MS * (HEARTBEAT_MISSES - 1));
+  const { conn, link, states, closed } = setup();
+  mock.timers.tick(HEARTBEAT_INTERVAL_MS * (STALL_MISSES - 1));
+  assert.deepEqual(states, []);
+  mock.timers.tick(HEARTBEAT_INTERVAL_MS);
+  assert.deepEqual(states, ['reconnecting']);
+  assert.equal(link.state, 'reconnecting');
   assert.equal(closed(), 0);
   assert.ok(conn.sent.every((m) => (m as { t: string }).t === 'ping'));
-  mock.timers.tick(HEARTBEAT_INTERVAL_MS);
+  mock.timers.tick(RECOVERY_WAIT_MS - 1);
+  assert.equal(closed(), 0);
+  mock.timers.tick(1);
   assert.equal(closed(), 1);
   assert.equal(conn.closes, 1);
   mock.timers.tick(HEARTBEAT_INTERVAL_MS * 10);
   assert.equal(closed(), 1);
+  assert.deepEqual(states, ['reconnecting']);
+});
+
+test('any data from the peer is liveness proof: the same link recovers and keeps working', (t) => {
+  t.after(() => mock.timers.reset());
+  const { conn, link, messages, states, closed } = setup();
+  mock.timers.tick(HEARTBEAT_INTERVAL_MS * STALL_MISSES);
+  assert.equal(link.state, 'reconnecting');
+  conn.receive({ t: 'pong' });
+  assert.deepEqual(states, ['reconnecting', 'live']);
+  assert.equal(link.state, 'live');
+  // The recovery deadline is gone and the heartbeat counts afresh.
+  mock.timers.tick(RECOVERY_WAIT_MS);
+  conn.receive({ t: 'pong' });
+  assert.equal(closed(), 0);
+  conn.receive({ t: 'grants', grants: {} });
+  assert.deepEqual(messages, [{ t: 'grants', grants: {} }]);
+});
+
+test('ICE disconnected or offline pause at once; ICE back probes; failed closes', (t) => {
+  t.after(() => mock.timers.reset());
+  const { conn, link, states, closed } = setup();
+  conn.emit('iceStateChanged', 'disconnected');
+  assert.deepEqual(states, ['reconnecting']);
+  link.suspect(); // already reconnecting: no second event
+  assert.deepEqual(states, ['reconnecting']);
+  conn.sent.length = 0;
+  conn.emit('iceStateChanged', 'connected');
+  assert.deepEqual(conn.sent, [{ t: 'ping' }]);
+  assert.equal(link.state, 'reconnecting'); // ICE alone is not proof
+  conn.receive({ t: 'pong' });
+  assert.equal(link.state, 'live');
+  conn.emit('iceStateChanged', 'failed');
+  assert.equal(closed(), 1);
+});
+
+test('suspect before the channel opens does nothing', (t) => {
+  t.after(() => mock.timers.reset());
+  const { link, states } = setup(false);
+  link.suspect();
+  assert.deepEqual(states, []);
+  assert.equal(link.state, 'live');
 });
 
 test('pongs keep the link open; ping and pong never reach the session', (t) => {
   t.after(() => mock.timers.reset());
   const { conn, messages, closed } = setup();
-  for (let i = 0; i < HEARTBEAT_MISSES * 3; i++) {
+  for (let i = 0; i < STALL_MISSES * 6; i++) {
     mock.timers.tick(HEARTBEAT_INTERVAL_MS);
     conn.receive({ t: 'pong' });
   }
@@ -63,13 +113,13 @@ test('pongs keep the link open; ping and pong never reach the session', (t) => {
 test('heartbeat waits for the channel to open and stops on close', (t) => {
   t.after(() => mock.timers.reset());
   const { conn, closed } = setup(false);
-  mock.timers.tick(HEARTBEAT_INTERVAL_MS * HEARTBEAT_MISSES * 2);
+  mock.timers.tick((HEARTBEAT_INTERVAL_MS * STALL_MISSES + RECOVERY_WAIT_MS) * 2);
   assert.equal(closed(), 0);
   assert.equal(conn.sent.length, 0);
   conn.emit('open');
   conn.emit('close');
   assert.equal(closed(), 1);
-  mock.timers.tick(HEARTBEAT_INTERVAL_MS * HEARTBEAT_MISSES * 2);
+  mock.timers.tick((HEARTBEAT_INTERVAL_MS * STALL_MISSES + RECOVERY_WAIT_MS) * 2);
   assert.equal(conn.sent.length, 0);
 });
 

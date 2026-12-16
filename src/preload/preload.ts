@@ -37,8 +37,12 @@ const api = {
         grants: Grants;
         pairSecret?: string;
         saveFailed?: boolean;
+        /** The saved helper behind this session, if any: lets a lost connection offer Reconnect. */
+        deviceId?: string;
       }>,
     setGrants: (grants: unknown) => invoke('host:grants', grants),
+    /** The approved session's connection: 'reconnecting' pauses all work, 'live' resumes it. Returns current grants. */
+    connection: (state: 'reconnecting' | 'live') => invoke('host:connection', state) as Promise<Grants | undefined>,
     end: () => invoke('host:end'),
     request: (request: unknown) => invoke('host:request', request),
     onActivity: (cb: (a: any) => void) => on('host:activity', cb),
@@ -49,8 +53,10 @@ const api = {
     join: (invite: string, deviceId?: string) => invoke('helper:join', invite, deviceId) as Promise<{ peerId: string; name?: string }>,
     proof: (transcript: string) => invoke('helper:proof', transcript),
     verifyHost: (transcript: string, proof: unknown, hostName: unknown, grants: unknown, pairSecret?: unknown, remember?: boolean) =>
-      invoke('helper:verifyHost', transcript, proof, hostName, grants, pairSecret, remember) as Promise<boolean>,
+      invoke('helper:verifyHost', transcript, proof, hostName, grants, pairSecret, remember) as Promise<false | { deviceId?: string }>,
     setGrants: (grants: unknown) => invoke('helper:grants', grants),
+    /** 'reconnecting' fails pending requests and pauses the agent; 'live' resumes with the host's resent grants. */
+    connection: (state: 'reconnecting' | 'live', grants?: unknown) => invoke('helper:connection', state, grants) as Promise<boolean>,
     respond: (id: number, response: unknown) => invoke('helper:respond', id, response),
     end: () => invoke('helper:end'),
     /** Advisory join progress for the local agent: an allowlisted code, or null to clear. */

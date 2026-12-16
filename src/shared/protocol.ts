@@ -129,10 +129,16 @@ export type PeerMessage =
   | { t: 'hello'; v: number; name: string; proof: string; remember?: boolean }
   | { t: 'welcome'; name: string; grants: Grants; proof: string; pairSecret?: string }
   | { t: 'deny'; reason: string }
-  | { t: 'grants'; grants: Grants }
+  // `sync` marks the host's answer to a helper's `sync`: the current grants after a recovery.
+  | { t: 'grants'; grants: Grants; sync?: true }
   | { t: 'req'; id: number; request: EngineRequest }
   | { t: 'res'; id: number; response: AgentResponse }
   | { t: 'bye'; reason: string }
+  // Recovery after a brief interruption of the same channel. The host asks with `resync`
+  // once its side is live again; the helper sends `sync` when its side is live again or
+  // when asked. Work resumes only after the host answers `sync` with `grants` + `sync`.
+  | { t: 'resync' }
+  | { t: 'sync' }
   // Link-level liveness, handled inside Link and never passed to the session code.
   | { t: 'ping' }
   | { t: 'pong' };
@@ -163,6 +169,13 @@ export function sdpFingerprint(sdp: string | undefined | null): string {
   if (!match) throw new ProtocolError('Connection has no well-formed sha-256 DTLS fingerprint');
   return match[1].toUpperCase();
 }
+
+/**
+ * After the channel shows life again, how long either side waits for the resync handshake
+ * before treating the path as dead. Bounded so a peer that never answers (e.g. an older
+ * version) cannot keep a session paused forever.
+ */
+export const RESYNC_WAIT_MS = 15_000;
 
 /** How long the host waits for a helper's hello on a fresh connection before dropping it. */
 export const HELLO_TIMEOUT_MS = 15_000;

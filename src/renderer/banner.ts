@@ -65,29 +65,52 @@ function oneLineName(name: unknown): string {
 
 const $ = (id: string) => document.getElementById(id)!;
 
-function render(state: { helperName: string; grants: Grants; collapsed?: boolean }): void {
-  const helper = oneLineName(state.helperName);
-  const allowed = grantChips(state.grants);
-  document.body.classList.toggle('collapsed', state.collapsed === true);
+/**
+ * The bar's status word, verb and whether grant chips show. Paused shows no chips: nothing
+ * runs until the connection is back, and End still ends everything. Pure.
+ */
+export function bannerStatus(reconnecting: boolean): { live: string; verb: string; chips: boolean } {
+  return reconnecting ? { live: 'Paused', verb: 'is reconnecting…', chips: false } : { live: 'Live', verb: 'can', chips: true };
+}
 
-  $('name').textContent = helper;
-  // "<name> can [See] [Use apps]": the live dot already says someone is connected.
-  $('verb').textContent = 'can';
-  $('grants').replaceChildren(
-    ...(allowed.length
-      ? allowed.map(({ key, label, sentence }) => {
-          const el = document.createElement('span');
-          el.className = 'chip';
-          el.title = `${helper} may ${sentence}`;
-          el.append(icon(ICONS[key]), label);
-          return el;
-        })
-      : [Object.assign(document.createElement('span'), { className: 'chip none', textContent: 'Nothing right now' })]),
-  );
-
-  const sentence = allowed.length
+/** The bar's full sentence, for its tooltip and screen readers. Pure. */
+export function bannerSentence(helper: string, grants: Partial<Grants> | undefined, reconnecting: boolean): string {
+  if (reconnecting) return `Paused: ${helper} is reconnecting. End stops the session.`;
+  const allowed = grantChips(grants);
+  return allowed.length
     ? `${helper} is connected and may ${allowed.map((chip) => chip.sentence).join(', ')}.`
     : `${helper} is connected but may not do anything right now.`;
+}
+
+function render(state: { helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean }): void {
+  const helper = oneLineName(state.helperName);
+  const allowed = grantChips(state.grants);
+  const reconnecting = state.reconnecting === true;
+  const status = bannerStatus(reconnecting);
+  document.body.classList.toggle('collapsed', state.collapsed === true);
+  document.body.classList.toggle('reconnecting', reconnecting);
+
+  $('name').textContent = helper;
+  $('live-text').textContent = status.live;
+  // "<name> can [See] [Use apps]": the live dot already says someone is connected.
+  // Paused: "<name> is reconnecting…" with no chips, so nothing claims access is live.
+  $('verb').textContent = status.verb;
+  $('grants').hidden = !status.chips;
+  $('grants').replaceChildren(
+    ...(!status.chips
+      ? []
+      : allowed.length
+        ? allowed.map(({ key, label, sentence }) => {
+            const el = document.createElement('span');
+            el.className = 'chip';
+            el.title = `${helper} may ${sentence}`;
+            el.append(icon(ICONS[key]), label);
+            return el;
+          })
+        : [Object.assign(document.createElement('span'), { className: 'chip none', textContent: 'Nothing right now' })]),
+  );
+
+  const sentence = bannerSentence(helper, state.grants, reconnecting);
   $('summary').title = sentence;
   $('live').title = sentence;
   document.querySelector('.bar')!.setAttribute('aria-label', sentence);

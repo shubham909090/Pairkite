@@ -6,8 +6,9 @@ import { type Grants, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName,
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { homeAgentLine } from './homeAgent';
 import { Attempt, JOIN_REFUSED_TEXT, type WaitStage, joinControl, waitTimeoutText } from './joinFlow';
-import { Link } from './link';
+import { Link, type LinkState } from './link';
 import { noConnectionText, peerOptions } from './network';
+import { type NoticeMark, Recovery, lostNotice, pausedCopy } from './recovery';
 import { type SavedDevice, deviceTag, grantLabels, savedRows, sessionNote } from './saved';
 import { updateLine } from './updateLine';
 import type { HelperStage } from '../shared/helperStage';
@@ -34,6 +35,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 let config: AppConfig;
 let peer: Peer | undefined;
 let link: Link | undefined;
+/** Same-channel recovery of the approved session, while there is one. */
+let recovery: Recovery | undefined;
 /** The invite or join in progress. Ending it clears its wait and silences its late events. */
 let attempt: Attempt | undefined;
 /** True while main is checking a pasted invite, so Join and Enter cannot start a second join. */
@@ -131,15 +134,16 @@ function revealOpenedDetails(): void {
 /** The one retry the notice offers, for failures a second try can fix. Never after a denial. */
 let retryAction: (() => void) | undefined;
 
-function notice(title: string, text: string, retry?: () => void): void {
+function notice(title: string, text: string, retry?: () => void, retryLabel = 'Try again', mark?: NoticeMark): void {
   retryAction = retry;
   $('notice-title').textContent = title;
   $('notice-text').textContent = text;
-  // A retryable failure shows a retry mark, never a success check.
-  $('notice-mark').dataset.kind = retry ? 'retry' : 'done';
+  // A retryable failure shows a retry mark, a final failure an alert, never a success check.
+  $('notice-mark').dataset.kind = mark ?? (retry ? 'retry' : 'done');
   const retryButton = $<HTMLButtonElement>('notice-retry');
   retryButton.hidden = !retry;
   retryButton.disabled = false;
+  retryButton.textContent = retryLabel;
   const done = $('notice-home');
   done.className = `${retry ? 'secondary' : 'primary'} big`;
   done.textContent = retry ? 'Not now' : 'Done';
@@ -157,6 +161,8 @@ function runRetry(): void {
 }
 
 function stopNetwork(): void {
+  recovery?.end();
+  recovery = undefined;
   attempt?.end();
   attempt = undefined;
   teardown?.();
@@ -181,6 +187,30 @@ function peerErrorText(type: string): string {
     default:
       return `Connection problem (${type}).`;
   }
+}
+
+/**
+ * Shows the approved session's connection on its active view. While reconnecting, End and
+ * Disconnect stay where they are and keep working.
+ */
+function renderConnection(role: 'host' | 'helper', state: LinkState, log = true): void {
+  const section = document.querySelector<HTMLElement>(`[data-view="${role}-active"]`)!;
+  if (section.dataset.conn === state && log) return;
+  section.dataset.conn = state;
+  const prefix = role === 'host' ? 'active' : 'helper';
+  const copy = pausedCopy(role, state);
+  $(`${prefix}-live-label`).textContent = copy.label;
+  // Paused never says "is connected": the heading says it is reconnecting instead.
+  $(role === 'host' ? 'active-verb' : 'helping-verb').textContent = copy.heading;
+  const line = $(`${prefix}-conn`);
+  line.hidden = state === 'live';
+  line.textContent = copy.line;
+  if (!log) return;
+  addActivity(`${role}-activity`, {
+    at: Date.now(),
+    summary: state === 'reconnecting' ? 'Connection interrupted · work paused' : 'Reconnected',
+    outcome: state === 'reconnecting' ? 'refused' : 'done',
+  });
 }
 
 function addActivity(listId: string, entry: { at: number; summary: string; outcome: string; detail?: string }): void {
@@ -359,6 +389,10 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
     let transcript = '';
     let approved = false;
     let helperName = '';
+    /** The other side said bye: an explicit end, never followed by a reconnect offer. */
+    let byeSeen = false;
+    /** The saved helper behind this session, if any. */
+    let sessionDevice: string | undefined;
     // A connection that never says hello is dropped, so it cannot hold the invite open.
     // The timer stops at the hello: the approval prompt waits as long as the person reads it.
     const helloWait = current.deadline(HELLO_TIMEOUT_MS);
@@ -366,10 +400,18 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
     current.onClose(() => {
       if (link !== current) return;
       link = undefined;
-      if (approved) {
+      if (approved && byeSeen) {
         stopNetwork();
         api.host.end();
         notice('Session ended', `${helperName} is no longer connected.`);
+      } else if (approved) {
+        // The path died (or recovery gave up). The session ends here; only a person's click
+        // opens a fresh connection, and the host always approves it again.
+        stopNetwork();
+        api.host.end();
+        const device = sessionDevice;
+        const lost = lostNotice('host', helperName, device !== undefined);
+        notice(lost.title, lost.text, device !== undefined ? () => void startHosting(device, helperName) : () => void startHosting(), lost.retryLabel, lost.mark);
       } else if (view === 'host-approve') {
         show('host-invite');
       }
@@ -470,6 +512,19 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
             return;
           }
           approved = true;
+          sessionDevice = typeof granted.deviceId === 'string' ? granted.deviceId : undefined;
+          const r = new Recovery({
+            role: 'host',
+            send: (m) => current.send(m),
+            pause: () => void api.host.connection('reconnecting').catch(() => {}),
+            resume: async () => (await api.host.connection('live')) ?? undefined,
+            giveUp: () => current.close(),
+            render: (state) => renderConnection('host', state),
+          });
+          recovery = r;
+          current.onState((state) => {
+            if (recovery === r) r.linkState(state);
+          });
           // The pairing secret travels only inside the verified, encrypted welcome. Never shown or logged.
           const welcome: { t: 'welcome'; name: string; grants: Grants; proof: string; pairSecret?: string } = {
             t: 'welcome',
@@ -492,6 +547,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
             ? `Couldn’t save ${helperName} on this computer. This session still works.`
             : remember ? 'Saved for next time. Forget it on the home screen.' : '';
           resetActivity('host-activity', 'Nothing yet.');
+          renderConnection('host', 'live', false);
           show('host-active');
         };
         deny.onclick = () => {
@@ -504,19 +560,26 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         };
         return;
       }
+      if (approved && recovery?.message(message)) return;
       if (message.t === 'req' && approved && typeof message.id === 'number') {
         const response = await api.host.request(message.request);
         current.send({ t: 'res', id: message.id, response: response as never });
         return;
       }
-      if (message.t === 'bye') current.close();
+      if (message.t === 'bye') {
+        byeSeen = true;
+        current.close();
+      }
     });
   }));
 }
 
 function endHosting(reason = 'The session has ended.'): void {
-  link?.send({ t: 'bye', reason });
-  link?.close(true);
+  // Detached first, so its close is never read as a lost connection.
+  const current = link;
+  link = undefined;
+  current?.send({ t: 'bye', reason });
+  current?.close(true);
   stopNetwork();
   api.host.end();
   notice('Session ended', 'Nobody is connected to this computer.');
@@ -591,7 +654,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
   } catch {
     // Main's error text is not shown or logged: it could quote the pasted invite.
     reportStage('failed_invite');
-    if (reconnect) notice('Could not reconnect', 'This saved computer can’t be used now. Forget it and pair again with a new invite.');
+    if (reconnect) notice('Could not reconnect', 'This saved computer can’t be used now. Forget it and pair again with a new invite.', undefined, undefined, 'alert');
     else if (from === 'notice') notice('Could not connect', JOIN_REFUSED_TEXT);
     else {
       errorBox.textContent = JOIN_REFUSED_TEXT;
@@ -656,6 +719,9 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     link = current;
     let transcript = '';
     let connected = false;
+    let byeSeen = false;
+    /** The saved host behind this session, if any: a lost connection then offers Reconnect. */
+    let sessionDevice: string | undefined;
 
     conn.on('open', a.guard(async () => {
       a.wait('proof');
@@ -690,7 +756,18 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     current.onClose(a.guard(() => {
       if (link !== current) return;
       link = undefined;
-      if (connected) fail('Session ended', 'You are no longer connected.', null);
+      if (connected && byeSeen) fail('Session ended', 'You are no longer connected.', null);
+      else if (connected) {
+        if (attempt !== a) return;
+        // Never reconnects by itself: Reconnect (saved) or a fresh invite, and the host approves again.
+        stopNetwork();
+        api.helper.end();
+        reportStage('lost');
+        const device = sessionDevice;
+        const lost = lostNotice('helper', $('helping-name').textContent || 'the other computer', device !== undefined);
+        if (device === undefined) focusOnHome = 'helper-invite';
+        notice(lost.title, lost.text, device !== undefined ? () => void startHelping({ id: device, tag: savedTags.get(device) }) : undefined, lost.retryLabel, lost.mark);
+      }
       // Closed before the channel ever opened: the computers never reached each other.
       else if (view === 'helper-wait' && !transcript) failNoConnection();
       else if (view === 'helper-wait') fail('Could not connect', 'The connection closed before it was approved.', 'failed', true);
@@ -698,6 +775,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
 
     current.onMessage(async (message) => {
       if (!a.active) return;
+      if (connected && recovery?.message(message)) return;
       switch (message.t) {
         case 'welcome': {
           if (connected) return;
@@ -716,12 +794,31 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
             return;
           }
           connected = true;
+          sessionDevice = reconnect ? saved.id : ok.deviceId;
           a.settle();
+          const r = new Recovery({
+            role: 'helper',
+            send: (m) => current.send(m),
+            pause: () => void api.helper.connection('reconnecting').catch(() => {}),
+            resume: async (grants) => {
+              if (!(await api.helper.connection('live', grants))) return undefined;
+              renderHelperGrants(grants);
+              return grants;
+            },
+            giveUp: () => current.close(),
+            render: (state) => renderConnection('helper', state),
+          });
+          recovery = r;
+          current.onState((state) => {
+            if (recovery === r) r.linkState(state);
+          });
+          // Stop listening on the connection service; the direct channel stays up.
           p.disconnect();
           $<HTMLInputElement>('helper-invite').value = ''; // single use
           $('helping-name').textContent = savedName ?? cleanName(message.name, 'Remote computer');
           renderHelperGrants(message.grants);
           resetActivity('helper-activity', 'Waiting for your agent.');
+          renderConnection('helper', 'live', false);
           show('helper-active');
           return;
         }
@@ -742,6 +839,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
           }
           return;
         case 'bye':
+          byeSeen = true;
           current.close();
           return;
       }
@@ -1188,20 +1286,29 @@ async function init(): Promise<void> {
     $('helper-invite').focus();
   };
   $('helper-end').onclick = () => {
-    link?.send({ t: 'bye', reason: 'The helper disconnected.' });
-    link?.close(true);
+    // Detached first, so its close is never read as a lost connection.
+    const current = link;
+    link = undefined;
+    current?.send({ t: 'bye', reason: 'The helper disconnected.' });
+    current?.close(true);
     stopNetwork();
     api.helper.end();
     notice('Disconnected', 'You are no longer connected to the other computer.');
   };
   api.helper.onRequest(({ id, request }) => {
-    if (!link || view !== 'helper-active') {
+    if (!link || view !== 'helper-active' || recovery?.state === 'reconnecting') {
       api.helper.respond(id, { ok: false, error: 'Not connected.' });
       return;
     }
     link.send({ t: 'req', id, request: request as never });
   });
   api.helper.onActivity((entry) => addActivity('helper-activity', entry));
+  // The OS noticed first: pause an approved session at once rather than waiting for missed pings.
+  window.addEventListener('offline', () => {
+    if (recovery) link?.suspect();
+  });
+  // Back online: ask for liveness proof now; the same channel resumes only if the peer answers.
+  window.addEventListener('online', () => link?.probe());
 
   show('home');
 }

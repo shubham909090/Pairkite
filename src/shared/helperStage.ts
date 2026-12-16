@@ -15,6 +15,8 @@ export const HELPER_STAGES = [
   'failed_direct', // the computers could not open a direct connection
   'failed_proof', // the secure check did not finish
   'failed', // declined, closed or not trusted before approval
+  'reconnecting', // set by main only: an approved session's connection dropped briefly; work is paused
+  'lost', // an approved session's connection could not recover; nothing reconnects by itself
 ] as const;
 
 export type HelperStage = (typeof HELPER_STAGES)[number];
@@ -38,6 +40,9 @@ const HINTS: Readonly<Record<HelperStage, string>> = Object.freeze({
     'Join failed: the computers could not connect directly over the internet. Try another network or a phone hotspot on either side, or a relay, then join with a fresh invite.',
   failed_proof: 'Join failed: the secure check did not finish. Press Join again, or use a fresh invite.',
   failed: 'Join stopped before approval (declined, closed or not trusted). Ask the user what happened; a fresh invite usually helps.',
+  reconnecting:
+    'The connection dropped briefly. All work is paused and earlier requests were stopped. Check again in a minute; verify state before repeating any action.',
+  lost: 'The connection was lost. If saved, both choose Reconnect and the other person selects Allow again; otherwise they need a fresh invite.',
 });
 
 /** Fixed, brief text for the agent. Never asks for or repeats the invite. */

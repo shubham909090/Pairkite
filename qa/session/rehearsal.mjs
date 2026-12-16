@@ -14,8 +14,10 @@
 //
 // Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
 
+import { isolateRelay } from './outage.mjs';
 import { localRelay } from './coturn.mjs';
 import { observeRoute, verifyRoute } from './route.mjs';
+import { launchCompanion } from '../native/companion.mjs';
 import { fixtureTarget, verifyFixtureTitle } from '../native/target.mjs';
 import { _electron } from 'playwright-core';
 import { PeerServer } from 'peer';
@@ -109,10 +111,13 @@ async function eventually(what, fn, ms = 6000) {
 
 // ---------------------------------------------------------------- local network: PeerServer + loopback TURN
 const route = process.env.PAIRKITE_QA_COTURN;
+const outage = process.env.PAIRKITE_QA_OUTAGE === '1';
+let testRelay;
 async function startNetwork() {
   let turnPort;
   do { turnPort = await freeUdpPort(); } while (turnPort >= 49160 && turnPort <= 49223);
   let iceServers;
+  if (route && outage) throw new Error('Outage tests require the built-in loopback relay');
   if (route) {
     iceServers = await localRelay(root, turnPort, route, cleanup);
   } else {
@@ -126,6 +131,7 @@ async function startNetwork() {
       debugLevel: VERBOSE ? 'INFO' : 'ERROR',
     });
     turn.start();
+    testRelay = turn;
     cleanup.push(() => turn.stop());
     iceServers = [{ urls: `turn:127.0.0.1:${turnPort}?transport=udp`, username: 'qa', credential }];
   }
@@ -195,7 +201,7 @@ async function launch(role, network) {
   await page.locator('#choose-host').waitFor();
   const cfg = await page.evaluate(() => window.harbor.config());
   assert.equal(cfg.network.peerServer.port, network.peerServer.port, `${role} did not load the local network.json`);
-  if (route) await observeRoute(page, route !== 'direct');
+  if (route || outage) await observeRoute(page, route !== 'direct');
   return { role, app, page, dir };
 }
 
@@ -310,6 +316,7 @@ async function pairedDesktop(host, helper) {
     ), true, 'sharing strip must stay visible');
   }
   await setWorkspacesMinimized(true);
+  const other = await launchCompanion(root, nonce, childEnv, children, withTimeout);
   const fixture = spawn(exe, [path.join(REPO, 'qa/native/fixture/main.cjs'), '--qa-nonce=' + nonce,
     '--user-data-dir=' + path.join(root, 'fixture')], { env: childEnv, stdio: ['pipe', 'pipe', 'inherit'] });
   children.add(fixture);
@@ -353,14 +360,46 @@ async function pairedDesktop(host, helper) {
     assert.ok(!windows.some(w => w.pid === host.app.process().pid), 'host approval UI visible to helper');
     const title = 'Pairkite QA Fixture ' + nonce;
     const target = fixtureTarget(windows, fixture.pid, title);
-    const { controls } = await call('remote_snapshot', { windowId: target.windowId });
+    const companion = windows.find(w => w.pid === other.pid && w.title === other.title);
+    assert.ok(companion, 'native companion is missing from the window list');
+    assert.notEqual(target.app, companion.app);
+    const grouped = await call('remote_windows', { title: nonce, group: true });
+    assert.ok(grouped.apps.some(a => a.windows.some(w => w.windowId === companion.windowId)));
+    if (windows.filter(w => w.title.includes(nonce)).length > 1) {
+      // A partial title must never silently pick the first match.
+      const [, ambiguous] = await mcp(helper, [mcpCalls[0], ['tools/call', {
+        name: 'remote_snapshot', arguments: { title: nonce },
+      }]]);
+      assert.equal(ambiguous.isError, true);
+      const choice = toolJson(ambiguous);
+      assert.equal(choice.error.code, 'AMBIGUOUS_WINDOW');
+      assert.ok(choice.candidates.some(w => w.windowId === companion.windowId));
+    }
+    const targeted = await cli(helper, 'snapshot', '--title', other.title, '--interactive', '--query', 'QA Confirm');
+    assert.equal(targeted.windowId, companion.windowId);
+    assert.equal(targeted.controls.length, 1);
+    assert.equal(targeted.controls[0].name, 'QA Confirm');
+    const { snapshots } = await call('remote_snapshot', { windowIds: [target.windowId, companion.windowId] });
+    assert.deepEqual(snapshots.map(s => s.windowId), [target.windowId, companion.windowId]);
+    const { controls } = snapshots[0];
     verifyFixtureTitle(target, title, controls);
     const field = controls.find(c => c.ref && c.name === 'QA Name' && /field|edit|text/i.test(c.role));
-    const button = controls.find(c => c.ref && c.name === 'QA Apply' && /button/i.test(c.role));
-    assert.ok(field && button, 'fixture field and button must have semantic refs');
-    await call('remote_set_value', { ref: field.ref, text: nonce });
+    const confirm = snapshots[1].controls.find(c => c.ref && c.name === 'QA Confirm');
+    assert.ok(field && confirm, 'both processes must supply real actionable refs');
+    // Refreshing window A must not break window B's refs. Switch interfaces
+    // and processes without using the global foreground window as a target.
+    const edited = await call('remote_set_value', { ref: field.ref, text: nonce, verify: true });
+    assert.equal(edited.snapshot?.windowId, target.windowId);
+    const button = edited.snapshot.controls.find(c => c.ref && c.name === 'QA Apply' && /button/i.test(c.role));
+    assert.ok(button, 'missing refreshed Apply ref');
+    const confirmed = await cli(helper, 'click', '--expect', 'Applied 1', confirm.ref);
+    assert.equal(confirmed.snapshot?.windowId, companion.windowId);
+    assert.equal(confirmed.verified, true);
+    other.assertClickedOnce();
     await call('remote_click', { ref: button.ref });
     await eventually('background action', async () => assert.equal((await checkState()).focused, 'decoy'));
+    other.assertClickedOnce();
+    pass('two apps, one multi-window read, interleaved MCP/CLI actions and fresh verification without focus');
     await setWorkspacesMinimized(false);
     await host.page.uncheck('#a-interact');
     await eventually('interact revoke', async () => assert.equal((await cli(helper, 'session')).grants.interact, false));
@@ -368,6 +407,7 @@ async function pairedDesktop(host, helper) {
     await checkState();
     pass('paired MCP set the fixture value and invoked the button once without focus, then refused after revocation');
   } finally {
+    other.close();
     lines.close();
     fixture.stdin.end('{"type":"quit"}\n');
   }
@@ -428,6 +468,57 @@ async function runSessionCommands(host, helper) {
   }
 }
 
+async function exerciseOutage(host, helper) {
+  // Send a harmless command into the black hole BEFORE either end detects it.
+  // Once the connection recovers, SCTP can still deliver the queued frame.
+  // No successful receipt for it may ever appear in the host's activity.
+  const restore = isolateRelay(testRelay);
+  const interrupted = runChild([`--user-data-dir=${helper.dir}`, '--cli', 'terminal', DENIED],
+    { timeoutMs: 26000 }).then(() => 'ran', error => error.message);
+  try {
+    await eventually('agent sees interruption', async () => {
+      const state = await cli(helper, 'session');
+      assert.equal(state.stage, 'reconnecting');
+      assert.equal(state.connected, false);
+      assert.equal(state.grants, undefined);
+    }, 17500);
+    assert.match(await interrupted, /reconnect|lost|paused|interrupt|unknown|stopped|changed/i);
+    const state = toolJson((await mcp(helper, mcpCalls.slice(0, 3)))[2]);
+    assert.equal(state.stage, 'reconnecting');
+    assert.equal(state.connected, false);
+    await cliFails(helper, /reconnect|not connected|paused|interrupted/i, 'terminal', DENIED);
+    await shot(helper.page, '03-reconnecting');
+    const banner = host.app.windows().find(p => p.url().endsWith('banner.html'));
+    await banner.locator('#live-text').filter({ hasText: 'Paused' }).waitFor();
+    assert.ok(await banner.isVisible('#end'));
+    await shot(banner, '03-paused-bar');
+    await banner.click('#collapse');
+    await banner.locator('#expand').waitFor();
+    assert.ok(await banner.isVisible('#end'));
+    await shot(banner, '03-paused-mini');
+    await banner.click('#expand');
+    await banner.locator('#collapse').waitFor();
+    await shot(host.page, '03-paused');
+    // The host keeps control of the existing grants during the interruption.
+    await host.page.uncheck('#a-view');
+  } finally {
+    restore();
+  }
+  await eventually('original session and latest permissions', async () => {
+    const s = await cli(helper, 'session');
+    assert.equal(s.connected, true);
+    assert.equal(s.grants.terminalSession, true);
+    assert.equal(s.grants.view, false);
+  }, 23000);
+  await cliFails(helper, /allowed|permission/i, 'status');
+  await host.page.check('#a-view');
+  await eventually('view restored', async () => assert.equal((await cli(helper, 'session')).grants.view, true));
+  assert.match(String((await cli(helper, 'status')).platform), NATIVE_PLATFORM);
+  assert.equal(await host.page.locator('#host-activity .outcome-done').filter({hasText:'QA-denied'}).count(), 0,
+    'a buffered command ran after recovery');
+  pass('UDP loss paused MCP/CLI, discarded a buffered command and respected permissions changed offline');
+}
+
 async function exerciseBar(host, banner) {
   const width = () => host.app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('banner.html')).getBounds().width);
@@ -450,6 +541,31 @@ async function exerciseBar(host, banner) {
   await banner.click('#expand');
   await eventually('expanded native bar', async () => assert.equal(await width(), full));
   pass('sharing strip shrinks the native window, keeps End visible and expands again');
+}
+
+async function replaceDeadChannel(host, helper) {
+  await host.page.evaluate(() => {
+    const dc = window.__qaHostChannel;
+    if (dc?.readyState !== 'open') throw Error('No active data channel');
+    dc.close(); // no Pairkite goodbye, no opportunity to reuse this transport
+  });
+  for (const inst of [host, helper]) await inst.page.locator('#notice-retry').waitFor({timeout: 15000});
+  const disconnected = await cli(helper, 'session');
+  assert.equal(disconnected.connected, false);
+  assert.equal(disconnected.stage, 'lost');
+  await shot(helper.page, '09-lost');
+  await shot(host.page, '09-lost-host');
+  await host.page.click('#notice-retry');
+  await host.page.locator('#host-wait-text').filter({hasText:/waiting/i}).waitFor();
+  await helper.page.click('#notice-retry');
+  await host.page.locator('#approve-allow').waitFor({timeout: 15000});
+  assert.equal(await host.page.isVisible('#approve-code'), false);
+  await cliFails(helper, /not connected/i, 'terminal', DENIED);
+  await host.page.click('#approve-allow');
+  await helper.page.locator('#helper-end').waitFor();
+  await verifyRoute(helper.page, 'relay');
+  assert.equal((await cli(helper, 'session')).grants.terminalSession, true);
+  pass('dead transport replaced with a fresh channel only after the host approved');
 }
 
 async function reconnect(host, helper, network) {
@@ -492,11 +608,12 @@ async function reconnect(host, helper, network) {
   await cliFails(helper, /not connected/i, 'terminal', DENIED);
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor();
-  if (route) await verifyRoute(helper.page, route);
+  if (route || outage) await verifyRoute(helper.page, route ?? 'relay');
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
   assert.equal(session.grants.terminalSession, true);
   await runSessionCommands(host, helper);
+  if (outage) await replaceDeadChannel(host, helper);
   await shot(host.page, '08-session');
   await shot(helper.page, '08-helper');
   await host.page.uncheck('#a-terminal');
@@ -658,7 +775,7 @@ async function rehearse() {
   }
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor({ timeout: 10_000 });
-  if (route) await verifyRoute(helper.page, route);
+  if (route || outage) await verifyRoute(helper.page, route ?? 'relay');
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
   assert.equal(session.helping, 'Studio Mac');
@@ -714,6 +831,7 @@ async function rehearse() {
   await eventually('session commands reach helper', async () =>
     assert.equal((await cli(helper, 'session')).grants.terminalSession, true));
   await runSessionCommands(host, helper);
+  if (outage) await exerciseOutage(host, helper);
   await shot(host.page, '03-session-commands');
   if (SHOTS) {
     const activeBar = host.app.windows().find(p => p.url().endsWith('banner.html'));
@@ -727,8 +845,11 @@ async function rehearse() {
   });
   async function review(command, action) {
     const prompt = host.app.waitForEvent('window', { timeout: 9000 });
+    const refusal = action === 'offline' ? /interrupt|paused|session changed|connection|stopped|ended/i
+      : action.startsWith('revoke') ? /changed permissions|stopped|session changed/i
+      : /did not approve|denied/i;
     const request = action === 'run' ? cli(helper, 'terminal', command) :
-      cliFails(helper, /did not approve|denied|changed permissions|stopped/i, 'terminal', command);
+      cliFails(helper, refusal, 'terminal', command);
     request.catch(() => {});
     const page = await prompt;
     page.setDefaultTimeout(8000);
@@ -755,6 +876,15 @@ async function rehearse() {
       assert.equal(staleRejected, true, 'stale command decision must be refused');
       assert.equal(await page.locator('#command-text img').count(), 0);
       await page.keyboard.down('Escape').catch((e) => { if (!page.isClosed()) throw e; });
+    } else if (action === 'offline') {
+      // Let Electron signal a local connection change while a review is open.
+      await host.page.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await closed;
+      await host.page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await eventually('recover on network return', async () => {
+        assert.ok(await host.page.isHidden('#active-conn'));
+        assert.equal((await cli(helper, 'session')).connected, true);
+      }, 15_000);
     } else if (action === 'revoke-view') {
       await host.page.uncheck('#a-view');
     } else if (action === 'revoke') {
@@ -769,6 +899,7 @@ async function rehearse() {
   assert.equal(ran.stdout, 'QA-approved');
   assert.equal(ran.exitCode, 0);
   await review(DENIED, 'decline');
+  if (outage) await review(DENIED, 'offline');
   await review(DENIED + '\n' + '# <img src="no">\n'.repeat(40) + '# QA-end', 'escape');
   await review(DENIED, 'revoke-view');
   await eventually('command review cancelled on view withdrawal', async () => {
@@ -823,7 +954,7 @@ async function rehearse() {
     assert.equal(await withTimeout(closed, 6000, 'host process exit'), 0);
     assert.equal(existsSync(path.join(host.dir, 'agent-endpoint.json')), false, 'host endpoint survived shutdown');
   }
-  await helper.page.locator('#notice-home').waitFor({ timeout: stop === 'button' ? 10_000 : 55_000 });
+  await helper.page.locator('#notice-home').waitFor({ timeout: stop === 'button' ? 10_000 : 75_000 });
   await eventually('session end reaches helper CLI', async () => assert.equal((await cli(helper, 'session')).connected, false));
   assert.equal(toolJson((await mcp(helper, mcpCalls.slice(0, 3)))[2]).connected, false);
   await cliFails(helper, /not connected/i, 'status');

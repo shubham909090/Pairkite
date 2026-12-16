@@ -65,6 +65,8 @@ export class HostSession {
   private engine: Engine | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private active = false;
+  // The connection to the helper is interrupted: nothing runs until it is proven live again.
+  private paused = false;
   // Every request belongs to the generation it arrived in. Ending, restarting or
   // narrowing a session starts a new generation; older requests can then never
   // run, act or deliver a result.
@@ -80,6 +82,10 @@ export class HostSession {
     return this.active;
   }
 
+  get isPaused(): boolean {
+    return this.active && this.paused;
+  }
+
   get currentGrants(): Grants {
     return { ...this.grants };
   }
@@ -89,6 +95,25 @@ export class HostSession {
     this.helperName = helperName;
     this.grants = parseGrants(grants);
     this.active = true;
+    return this.currentGrants;
+  }
+
+  /**
+   * The connection dropped: stop running and queued work now (and the engine with it) but
+   * keep the session and its grants, so End and permission changes still work while it
+   * reconnects. Returns true if this paused a live session.
+   */
+  pause(): boolean {
+    if (!this.active || this.paused) return false;
+    this.paused = true;
+    this.invalidate();
+    return true;
+  }
+
+  /** The same channel proved live and resynced. Grants are unchanged by recovery. */
+  resume(): Grants {
+    if (!this.active) throw new Error('No active session');
+    this.paused = false;
     return this.currentGrants;
   }
 
@@ -107,6 +132,7 @@ export class HostSession {
   end(): void {
     this.sessionSerial += 1;
     this.active = false;
+    this.paused = false;
     this.grants = { ...NO_GRANTS };
     this.invalidate();
   }
@@ -151,6 +177,7 @@ export class HostSession {
     const grant = GRANT_FOR_OP[request.op];
     const stale = () => generation !== this.generation || !this.active;
     if (!this.active || serial !== this.sessionSerial) return refuse('The session has ended.');
+    if (this.paused) return refuse('The connection was interrupted. Nothing was done.');
     if (generation !== this.generation) return refuse('The session changed before this could run. Nothing was done.');
     if (!this.grants[grant]) return refuse(`The person you are helping has not allowed "${grant}".`);
 
@@ -160,7 +187,9 @@ export class HostSession {
       const outcome = await Promise.race([engine.run(request), cancelled]);
       if (outcome === 'cancelled' || stale() || !this.grants[grant]) {
         return refuse(
-          this.active && serial === this.sessionSerial
+          this.paused
+            ? 'The connection was interrupted while this was running; it was stopped.'
+            : this.active && serial === this.sessionSerial
             ? 'The person you are helping changed permissions while this was running; it was stopped.'
             : 'The session ended while this was running.',
         );

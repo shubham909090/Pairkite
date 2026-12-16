@@ -10,9 +10,20 @@ import { GUIDE_URI, guideMarkdown } from '../agent/guide';
 import { serveStdio } from '../agent/mcpServer';
 import { openStdin } from '../agent/stdin';
 import type { LocalRequest } from '../agent/tools';
+import { AgentWorkspace } from '../agent/workspace';
 import { createEngine } from '../engine';
 import { type HelperStage, helperStageHint, parseHelperStage } from '../shared/helperStage';
-import { type AgentResponse, type Grants, NO_GRANTS, cleanName, describeRequest, grantsReduced, parseEngineRequest, parseGrants } from '../shared/protocol';
+import {
+  type AgentResponse,
+  type EngineRequest,
+  type Grants,
+  NO_GRANTS,
+  cleanName,
+  describeRequest,
+  grantsReduced,
+  parseEngineRequest,
+  parseGrants,
+} from '../shared/protocol';
 import { createAccessibility } from './accessibility';
 import { AgentIpcServer, callAgentIpc, readEndpoint } from './agentIpc';
 import { HostInvite, InviteKey, newPairSecret } from './auth';
@@ -126,6 +137,12 @@ const DISCONNECTED_HINT =
   'Call remote_session again once the user says it is done; do not poll. If it cannot reach the other computer, try another network or a fresh invite. ' +
   'Never ask for or share the invite code.';
 
+// Brief connection drop on an approved session (helper side).
+const RECONNECTING_ERROR =
+  'The connection to the other computer was interrupted. Pairkite paused all work and is reconnecting; nothing was sent. Call remote_session to check.';
+const INTERRUPTED_ERROR =
+  'The connection was interrupted. Pairkite stopped this request; it may not have finished on the other computer. Check before repeating it.';
+
 function runDesktopApp(): void {
   if (!app.requestSingleInstanceLock()) {
     app.quit();
@@ -165,10 +182,20 @@ function runDesktopApp(): void {
   });
 
   // ---- helper state (this computer gives help; its local agent drives the remote one)
+  // The local agent's multi-step work. Reset whenever the session, its grants or its connection changes.
+  const workspace = new AgentWorkspace();
+  // Bumped with every workspace reset: work started before it can never send afterwards.
+  let helperEpoch = 0;
   let helperKey: InviteKey | undefined;
   // Remembered host behind helperKey (a reconnect). Its local name and record win over anything the peer claims.
   let helperKeyDevice: { id: string; name: string } | undefined;
-  let helper: { connected: boolean; hostName: string; grants: Grants } = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
+  // `reconnecting`: approved, but the connection dropped briefly. Nothing is sent until it resyncs.
+  let helper: { connected: boolean; reconnecting: boolean; hostName: string; grants: Grants } = {
+    connected: false,
+    reconnecting: false,
+    hostName: '',
+    grants: { ...NO_GRANTS },
+  };
   // Advisory join progress reported by the main window's page; never decides connected or grants.
   let helperStage: HelperStage | undefined;
   let requestSeq = 0;
@@ -193,7 +220,7 @@ function runDesktopApp(): void {
     if (granted.terminal && granted.terminalSession === true) return true;
     const helperName = hostSession.helperName;
     const approved = await commandPrompt.ask(helperName, command);
-    return approved && hostSession.isActive && hostSession.currentGrants.terminal && hostSession.helperName === helperName;
+    return approved && hostSession.isActive && !hostSession.isPaused && hostSession.currentGrants.terminal && hostSession.helperName === helperName;
   }
 
   function endHostSession(notifyRenderer: boolean): void {
@@ -237,13 +264,24 @@ function runDesktopApp(): void {
     helperKey = undefined;
     helperKeyDevice = undefined;
     helperStage = undefined;
-    helper = { connected: false, hostName: '', grants: { ...NO_GRANTS } };
+    helper = { connected: false, reconnecting: false, hostName: '', grants: { ...NO_GRANTS } };
+    failPending('The session ended.');
+    resetHelperWork();
+    updates.busyChanged();
+  }
+
+  /** Every request still waiting for the other computer is answered now; a late reply is dropped. */
+  function failPending(error: string): void {
     for (const [id, entry] of pending) {
       clearTimeout(entry.timer);
-      entry.resolve({ ok: false, error: 'The session ended.' });
+      entry.resolve({ ok: false, error });
       pending.delete(id);
     }
-    updates.busyChanged();
+  }
+
+  function resetHelperWork(): void {
+    helperEpoch += 1;
+    workspace.reset();
   }
 
   // Updates: no network in dev, with a custom network.json, or while anything is in progress;
@@ -260,28 +298,40 @@ function runDesktopApp(): void {
   // ---- requests arriving from the local agent (helper side)
   async function handleLocalAgent(raw: unknown): Promise<unknown> {
     const local = raw as LocalRequest;
+    const guide = `${GUIDE_URI} (or --cli guide)`;
     if (local?.kind === 'session') {
+      if (helper.connected && helper.reconnecting) {
+        return { connected: false, stage: 'reconnecting', hint: helperStageHint('reconnecting'), guide };
+      }
       return helper.connected
         ? { connected: true, helping: helper.hostName, grants: helper.grants }
         : helperStage
-          ? { connected: false, stage: helperStage, hint: helperStageHint(helperStage), guide: `${GUIDE_URI} (or --cli guide)` }
-          : { connected: false, hint: DISCONNECTED_HINT, guide: `${GUIDE_URI} (or --cli guide)` };
+          ? { connected: false, stage: helperStage, hint: helperStageHint(helperStage), guide }
+          : { connected: false, hint: DISCONNECTED_HINT, guide };
     }
-    if (local?.kind !== 'engine') throw new Error('Unknown request');
     if (!helper.connected) throw new Error(`Pairkite is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
-    const request = parseEngineRequest(local.request);
-    const id = ++requestSeq;
-    send('helper:activity', { at: Date.now(), summary: describeRequest(request), outcome: 'sent' });
-    const response = await new Promise<AgentResponse>((resolve) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        resolve({ ok: false, error: 'The remote computer did not answer in time.' });
-      }, 15 * 60 * 1000);
-      pending.set(id, { resolve, timer });
-      send('helper:request', { id, request });
-    });
-    if (!response.ok) throw new Error(response.error);
-    return response.result;
+    if (helper.reconnecting) throw new Error(RECONNECTING_ERROR);
+    const epoch = helperEpoch;
+    // Checked per request: a multi-step run stops the moment the session, grants or connection change.
+    async function sendEngineRequest(request: EngineRequest): Promise<unknown> {
+      if (!helper.connected) throw new Error('The session ended. Nothing was sent.');
+      if (helper.reconnecting) throw new Error(RECONNECTING_ERROR);
+      if (epoch !== helperEpoch) throw new Error('The session changed (connection or permissions). Nothing was sent; check state and try again.');
+      const parsed = parseEngineRequest(request);
+      const id = ++requestSeq;
+      send('helper:activity', { at: Date.now(), summary: describeRequest(parsed), outcome: 'sent' });
+      const response = await new Promise<AgentResponse>((resolve) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          resolve({ ok: false, error: 'The remote computer did not answer in time.' });
+        }, 15 * 60 * 1000);
+        pending.set(id, { resolve, timer });
+        send('helper:request', { id, request: parsed });
+      });
+      if (!response.ok) throw new Error(response.error);
+      return response.result;
+    }
+    return workspace.run(local, sendEngineRequest);
   }
 
   // ---- renderer IPC. Only the main window's own page (top frame) may call these; a few also the banner's.
@@ -409,7 +459,7 @@ function runDesktopApp(): void {
     if (record) {
       hostSessionDevice = record.id;
       const saved = tryRemember(() => devices().touch(record.id, granted));
-      return saved ? { proof, grants: granted } : { proof, grants: granted, saveFailed: true };
+      return saved ? { proof, grants: granted, deviceId: record.id } : { proof, grants: granted, saveFailed: true, deviceId: record.id };
     }
     if (remember !== true || deviceId) return { proof, grants: granted };
     // First pairing the host opted to remember: a new device-specific secret, sent once in the welcome.
@@ -419,7 +469,7 @@ function runDesktopApp(): void {
       return { proof, grants: granted, saveFailed: true };
     }
     hostSessionDevice = id;
-    return { proof, grants: granted, pairSecret };
+    return { proof, grants: granted, pairSecret, deviceId: id };
   });
   handle('host:grants', (grants: unknown) => {
     const before = hostSession.currentGrants;
@@ -432,6 +482,17 @@ function runDesktopApp(): void {
     }
     updateBanner();
     return updated;
+  });
+  // The approved session's connection dropped ('reconnecting') or proved live and resynced ('live').
+  // Paused: running and queued work and any command review stop; grants, banner and End stay.
+  handle('host:connection', (state: unknown) => {
+    if (!hostSession.isActive) return undefined;
+    if (state === 'reconnecting') {
+      if (hostSession.pause()) commandPrompt.cancel();
+    } else if (state === 'live') hostSession.resume();
+    else throw new Error('Unknown state');
+    updateBanner();
+    return hostSession.currentGrants;
   });
   handle('host:end', () => endHostSession(false));
   handle('host:request', (request: unknown) => hostSession.handle(request));
@@ -477,18 +538,44 @@ function runDesktopApp(): void {
       helperKeyDevice = undefined;
       helperStage = undefined;
       const name = device ? device.name : cleanName(hostName, 'Remote computer');
-      helper = { connected: true, hostName: name, grants: parseGrants(grants) };
+      helper = { connected: true, reconnecting: false, hostName: name, grants: parseGrants(grants) };
+      resetHelperWork();
       // Saving never fails the pairing; problems show through devices.error().
-      if (device) tryRemember(() => devices().touch(device.id));
+      // The saved id (if any) lets the window offer Reconnect if this connection is lost.
+      let deviceId: string | undefined;
+      if (device) {
+        tryRemember(() => devices().touch(device.id));
+        deviceId = device.id;
+      }
       // A pairing secret is taken only with the first valid host proof of a fresh invite, and only if this person opted in.
       else if (remember === true && isPairSecret(pairSecret)) {
-        tryRemember(() => devices().add({ role: 'helper', name, secret: pairSecret }));
+        tryRemember(() => (deviceId = devices().add({ role: 'helper', name, secret: pairSecret })));
       }
-      return true;
+      return { deviceId };
     },
   );
   handle('helper:grants', (grants: unknown) => {
-    if (helper.connected) helper.grants = parseGrants(grants);
+    if (!helper.connected) return;
+    const next = parseGrants(grants);
+    if (JSON.stringify(next) !== JSON.stringify(helper.grants)) resetHelperWork();
+    helper.grants = next;
+  });
+  // 'reconnecting': the connection dropped. Pending requests fail now and the agent's work resets.
+  // 'live': the same channel proved live and the host resent its current grants.
+  handle('helper:connection', (state: unknown, grants?: unknown) => {
+    if (!helper.connected) return false;
+    if (state === 'reconnecting') {
+      if (!helper.reconnecting) {
+        helper.reconnecting = true;
+        failPending(INTERRUPTED_ERROR);
+        resetHelperWork();
+      }
+      return true;
+    }
+    if (state !== 'live') return false;
+    helper = { ...helper, reconnecting: false, grants: parseGrants(grants) };
+    resetHelperWork();
+    return true;
   });
   handle('helper:respond', (id: number, response: AgentResponse) => {
     const entry = pending.get(id);
@@ -499,8 +586,10 @@ function runDesktopApp(): void {
   });
   handle('helper:end', () => endHelperSession());
   // Only an allowlisted code; anything else clears it. Ignored once connected.
+  // 'reconnecting' is main's own state and never taken from the page.
   handle('helper:stage', (stage: unknown) => {
-    helperStage = helper.connected ? undefined : parseHelperStage(stage);
+    const parsed = parseHelperStage(stage);
+    helperStage = helper.connected || parsed === 'reconnecting' ? undefined : parsed;
   });
 
   // ---- windows
@@ -622,6 +711,7 @@ function runDesktopApp(): void {
         helperName: hostSession.helperName,
         grants: hostSession.currentGrants,
         collapsed: bannerMode === 'collapsed',
+        reconnecting: hostSession.isPaused,
       });
     }
   }

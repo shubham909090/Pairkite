@@ -95,7 +95,21 @@ The executable supports a stdio MCP server with `--mcp` and a JSON CLI with `--c
 | `remote_set_value` | `set-value <ref> <text>` | Field update attempt |
 | `remote_terminal` | `terminal <command>` | stdout, stderr, exit code, timeout and truncation flags |
 
-Read a fresh snapshot after any action, especially before retrying. New snapshots invalidate the previous references for that window. A timeout does not prove an action had no effect.
+### Work across apps
+
+Use **Copy for agent** on the helper computer. You can ask “Compare the total on my test invoice with the preview in the browser. Tell me if they differ.” The agent can read both windows without moving the pointer. Each app decides which controls it makes accessible.
+
+| Task | MCP arguments | CLI example after `--cli` |
+| --- | --- | --- |
+| Group open windows by app | `remote_windows` with `{"group":true}` | `windows --group` |
+| Find one window by name | `remote_snapshot` with `{"app":"Calculator","interactive":true}` | `snapshot --app Calculator --interactive` |
+| Compare up to five windows | `remote_snapshot` with `{"windowIds":["w-1","w-2"],"query":"Total"}` | `snapshot w-1 w-2 --query Total` |
+| Change a field and read it back | `remote_set_value` with `{"ref":"@abc:e1","text":"Demo","verify":true}` | `set-value --verify @abc:e1 Demo` |
+| Press once and look for text | `remote_click` with `{"ref":"@xyz:e2","expect":"Saved"}` | `click --expect Saved @xyz:e2` |
+
+Use real window IDs and refs from the current session. App and title filters match parts of names without regard to case. If several windows match, the agent gets candidates to choose from. A multi-window read returns separate results in sequence. Use `role`, `query` and `interactive` to trim large views. A missing item in a partial view may still be present in the app.
+
+Each new snapshot replaces that window's previous refs. Verification reads the same window once after the action. Seeing expected text helps check the result, but the text might already have been there. If a dialog opens, list windows again. Never repeat a write on the assumption that a timeout means nothing happened.
 
 Each terminal request starts a **fresh noninteractive shell** in the user's home directory. Use one short command at a time. Working directory and environment changes do not persist. The default deadline is 60 seconds, with 64 KiB captured per stream. Session teardown cancels pending work and attempts to stop running processes. It cannot undo completed work or guarantee termination of processes that detach or hand work to another service.
 
@@ -104,8 +118,16 @@ Each terminal request starts a **fresh noninteractive shell** in the user's home
 - The helper’s agent speaks stdio to the local bridge. A per-run token authenticates it to the open app over a Unix socket or Windows named pipe. Other software with access to the same user profile can also use that bridge. Keep the helper’s computer trusted.
 - A first-time invite contains 128 random bits. Pairkite derives the public room identifier and private proof key separately. The new helper also accepts older WH1 invites. The invite is hidden on screen by default. The person sharing can reveal it. Only the room identifier is needed for signaling. Remember that copying the invite puts it on the clipboard.
 - An encrypted WebRTC data channel carries requests and responses. Both endpoints prove knowledge of the secret with HMAC-SHA256 over a transcript containing both DTLS fingerprints. A separate six-digit comparison helps people confirm the connection.
-- The host enforces grants locally and excludes its own process windows from the accessibility interface. Reducing a grant cancels queued work, stops the current engine and invalidates references. A lock or suspend event, reloading the main window, or losing or reloading the sharing bar ends the session. Withdrawing any permission also closes open command reviews. A heartbeat detects a silent peer after four missed five-second intervals. The helper may display a stale connection until that check runs.
+- The host enforces grants locally and excludes its own process windows from the accessibility interface. Reducing a grant cancels queued work, stops the current engine and invalidates references. A lock or suspend event, reloading the main window, or losing or reloading the sharing bar ends the session. Withdrawing any permission also closes open command reviews. A heartbeat checks the connection every five seconds. Two missed checks pause the session. Local offline and WebRTC disconnect events can pause it sooner.
 - There is no unattended service. Up to 12 saved entries are encrypted locally with Electron safeStorage. Each pairing uses a separate random 256-bit secret. If secure storage is unavailable, use a fresh invite. A reconnect reuses a pair-specific signaling identifier, so the signaling service can link subsequent connections. Local app settings and agent registration can persist. Activity displays can include command text.
+
+### If Wi-Fi drops or you switch networks
+
+The app shows **Reconnecting** when it detects an interruption. It pauses work and closes any pending command review. You can still end the session or withdraw permissions. Both agent interfaces report `connected: false` and `stage: reconnecting`.
+
+If the same encrypted connection recovers, Pairkite checks the current permissions with the host and resumes automatically. Check the session and take new snapshots. Pairkite never resubmits interrupted actions. An action sent just before the outage might already have taken effect.
+
+If the channel fails or stays silent through the 45-second recovery window, access ends. The agent sees `stage: lost`. With a saved device, the person sharing chooses **Reconnect** first. The helper chooses **Reconnect** and waits for approval. Without a saved device, use a fresh invite. The network must still support a direct or relayed connection.
 
 ### Networking
 

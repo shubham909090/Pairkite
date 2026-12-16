@@ -18,4 +18,6 @@ test('every stage has a brief, internet-focused hint that never mentions Wi-Fi',
   }
   assert.match(helperStageHint('ready'), /press Join/);
   assert.match(helperStageHint('failed_invite'), /fresh invite/);
+  assert.match(helperStageHint('reconnecting'), /paused/);
+  assert.match(helperStageHint('lost'), /Allow again/);
 });

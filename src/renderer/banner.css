@@ -109,6 +109,12 @@ body.collapsed button { height: 28px; }
 body.collapsed .icon { width: 28px; border-radius: 999px; }
 body.collapsed .end { border-radius: 999px; padding: 0 11px; }
 
+/* Reconnecting: the dot stops pulsing and turns muted; End stays red and works. */
+body.reconnecting .live { color: var(--muted); }
+body.reconnecting .dot { background: var(--muted); }
+body.reconnecting .dot::after { animation: none; }
+body.reconnecting .grants { display: none; }
+
 @media (prefers-reduced-motion: reduce) {
   .dot::after { animation: none; }
   button { transition: none; }

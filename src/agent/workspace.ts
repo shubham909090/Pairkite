@@ -1,0 +1,332 @@
+// Helper-side orchestration of the existing engine ops, so an agent can find,
+// read and act on windows across many apps in one call. It adds no wire op:
+// every step is one ordinary EngineRequest sent through `send`, so the host's
+// grants, stale-ref checks and activity log apply to each step as before.
+//
+// Requests with none of the extra fields pass through unchanged. Refusals and failed
+// actions are thrown as WorkspaceError (JSON message), so MCP and the CLI see an error. Nothing read
+// from a window is kept between calls; only snapshotId -> windowId ids are
+// remembered (for verify), and reset() forgets them when the session changes.
+
+import { type EngineRequest, parseEngineRequest } from '../shared/protocol';
+import type { LocalRequest } from './tools';
+
+type Send = (request: EngineRequest) => Promise<unknown>;
+type Obj = Record<string, unknown>;
+type Control = { ref?: string; role?: string; name?: string; value?: string; description?: string; depth?: number; [k: string]: unknown };
+
+export const WORKSPACE_LIMITS = { windowIds: 5, candidates: 20, apps: 30, knownSnapshots: 64, responseChars: 900_000, filterChars: 200 };
+
+const EXTRA_FIELDS = ['app', 'title', 'group', 'windowIds', 'interactive', 'query', 'role', 'verify', 'expect'];
+const REF_SNAPSHOT = /^@([A-Za-z0-9_-]{3,64}):e\d{1,7}$/;
+// Engine refusals raised before anything reaches the app (src/engine.ts).
+const NOT_SENT_CODES = new Set(['INVALID_REQUEST', 'INVALID_REF', 'STALE_REF', 'UNKNOWN_REF', 'TEXT_TOO_LARGE']);
+// The helper's send throws Error('message (CODE)') when the host engine answered with a failure
+// (src/main/hostSession.ts). Errors without a code come from the connection or session layer
+// (ended, reconnecting, permissions changed, timed out): after those nothing more is read.
+const ENGINE_CODE = /\(([A-Z0-9_]{1,64})\)$/;
+// Uncoded refusals that the host or helper raise before sending anything.
+const NOT_SENT_TEXT = /Nothing was (sent|done)|has not allowed/;
+
+class SessionChanged extends Error {}
+
+/**
+ * A structured refusal or failed action. The message is the JSON detail, so MCP (isError: true)
+ * and the CLI (stderr, non-zero exit) both report it as an error without losing candidates or next steps.
+ */
+export class WorkspaceError extends Error {
+  constructor(readonly detail: Obj) {
+    super(JSON.stringify(detail, null, 2));
+    this.name = 'WorkspaceError';
+  }
+}
+
+interface Failure {
+  error: Obj;
+  delivered: false | 'unknown';
+  /** The host engine answered and the session is still live, so one fresh snapshot may be read. */
+  canRead: boolean;
+}
+
+/** Classifies an action failure, thrown (real helper) or returned as { ok: false } (engine shape). */
+function failureOf(thrown: unknown, result?: unknown): Failure {
+  if (thrown === undefined) {
+    const e = isObj(result) && isObj(result.error) ? result.error : { message: String((isObj(result) && result.error) || 'The request failed.') };
+    const notSent = e.retry === 'safe' || NOT_SENT_CODES.has(String(e.code));
+    return { error: e, delivered: notSent ? false : 'unknown', canRead: !notSent && typeof e.code === 'string' && e.code !== 'ENGINE_CLOSED' };
+  }
+  const message = thrown instanceof Error ? thrown.message : String(thrown);
+  const code = ENGINE_CODE.exec(message)?.[1];
+  const notSent = code ? NOT_SENT_CODES.has(code) : NOT_SENT_TEXT.test(message);
+  return { error: code ? { code, message } : { message }, delivered: notSent ? false : 'unknown', canRead: !notSent && !!code && code !== 'ENGINE_CLOSED' };
+}
+
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const lower = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : '');
+const refusal = (code: string, message: string, extra: Obj = {}) => new WorkspaceError({ ok: false, error: { code, message }, ...extra });
+
+function optText(r: Obj, key: string): string | undefined {
+  const v = r[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || v.length === 0 || v.length > WORKSPACE_LIMITS.filterChars) {
+    throw new Error(`"${key}" must be a non-empty string of at most ${WORKSPACE_LIMITS.filterChars} characters.`);
+  }
+  return v;
+}
+function optFlag(r: Obj, key: string): boolean {
+  const v = r[key];
+  if (v === undefined || v === false) return false;
+  if (v === true) return true;
+  throw new Error(`"${key}" must be true or false.`);
+}
+
+interface Filter {
+  interactive: boolean;
+  query?: string;
+  role?: string;
+}
+const readFilter = (r: Obj): Filter => ({ interactive: optFlag(r, 'interactive'), query: optText(r, 'query'), role: optText(r, 'role') });
+const filtering = (f: Filter) => f.interactive || f.query !== undefined || f.role !== undefined;
+
+function matchesText(c: Control, text: string): boolean {
+  const needle = text.toLowerCase();
+  return [c.name, c.value, c.description].some((v) => lower(v).includes(needle));
+}
+
+/** Compacts a snapshot result by filter and trims it to `budget` JSON characters. Failed results pass through. */
+function shape(result: unknown, filter: Filter, budget: number): unknown {
+  if (!isObj(result) || result.ok !== true || !Array.isArray(result.controls)) return result;
+  const out: Obj = { ...result };
+  let controls = result.controls as Control[];
+  if (filtering(filter)) {
+    const role = filter.role?.toLowerCase();
+    controls = controls
+      .filter((c) => (!filter.interactive || typeof c.ref === 'string') && (!role || lower(c.role).includes(role)) && (!filter.query || matchesText(c, filter.query)))
+      .map(({ depth: _depth, ...rest }) => rest);
+    out.totalControls = result.controls.length;
+    out.shownControls = controls.length;
+  }
+  out.controls = controls;
+  let size = JSON.stringify(out).length;
+  if (size > budget) {
+    const all = controls.length;
+    while (size > budget && controls.length > 0) {
+      controls = controls.slice(0, Math.floor((controls.length * budget * 0.9) / size));
+      out.controls = controls;
+      size = JSON.stringify(out).length;
+    }
+    out.truncatedControls = all - controls.length;
+    out.note = [out.note, 'Response size limit: some controls were left out; narrow with interactive, query or role.'].filter(Boolean).join(' ');
+  }
+  return out;
+}
+
+type Win = { windowId: string; app: string; title: string; [k: string]: unknown };
+
+export class AgentWorkspace {
+  private generation = 0;
+  private snapshotWindows = new Map<string, string>();
+
+  /** Call when the session ends, pauses or changes: forgets ids and makes in-flight calls fail. */
+  reset(): void {
+    this.generation++;
+    this.snapshotWindows.clear();
+  }
+
+  async run(local: LocalRequest, send: Send): Promise<unknown> {
+    if (local.kind !== 'engine') throw new Error('Unknown request');
+    const raw = local.request;
+    const extended = isObj(raw) && EXTRA_FIELDS.some((k) => raw[k] !== undefined);
+    const generation = this.generation;
+    const step = async (request: Obj): Promise<unknown> => {
+      if (generation !== this.generation) throw new SessionChanged();
+      let result: unknown;
+      try {
+        result = await send(parseEngineRequest(request));
+      } catch (error) {
+        // A pause or disconnect rejects in-flight requests: report the session change, never the step error.
+        if (generation !== this.generation) throw new SessionChanged();
+        throw error;
+      }
+      if (generation !== this.generation) throw new SessionChanged();
+      this.learn(result);
+      return result;
+    };
+    try {
+      if (!extended) return await step(raw);
+      switch (raw.op) {
+        case 'windows':
+          return await this.windows(raw, step);
+        case 'snapshot':
+          return await this.snapshot(raw, step);
+        case 'click':
+        case 'setValue':
+          return await this.act(raw, step);
+        default:
+          throw new Error(`Op "${String(raw.op)}" takes no extra options.`);
+      }
+    } catch (error) {
+      if (error instanceof SessionChanged) {
+        throw new Error('The session changed during this call. Results were discarded; anything already sent has an unknown outcome. Call remote_session and do not repeat actions blindly.');
+      }
+      throw error;
+    }
+  }
+
+  private learn(result: unknown): void {
+    if (!isObj(result) || result.ok !== true || typeof result.snapshotId !== 'string' || typeof result.windowId !== 'string') return;
+    this.snapshotWindows.delete(result.snapshotId);
+    this.snapshotWindows.set(result.snapshotId, result.windowId);
+    while (this.snapshotWindows.size > WORKSPACE_LIMITS.knownSnapshots) {
+      this.snapshotWindows.delete(this.snapshotWindows.keys().next().value as string);
+    }
+  }
+
+  private async listMatching(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<{ result: Obj; all: Win[]; matched: Win[] } | { failed: unknown }> {
+    const app = optText(raw, 'app')?.toLowerCase();
+    const title = optText(raw, 'title')?.toLowerCase();
+    const result = await step({ op: 'windows' });
+    if (!isObj(result) || result.ok !== true || !Array.isArray(result.windows)) return { failed: result };
+    const all = result.windows as Win[];
+    const matched = all.filter((w) => (!app || lower(w.app).includes(app)) && (!title || lower(w.title).includes(title)));
+    return { result, all, matched };
+  }
+
+  private async windows(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<unknown> {
+    const group = optFlag(raw, 'group');
+    const listed = await this.listMatching(raw, step);
+    if ('failed' in listed) return listed.failed;
+    const { result, all, matched } = listed;
+    const out: Obj = { ...result, matched: matched.length, total: all.length };
+    if (group) {
+      const apps = new Map<string, Obj[]>();
+      for (const { app, pid: _pid, ...win } of matched) {
+        if (!apps.has(app)) apps.set(app, []);
+        apps.get(app)!.push(win);
+      }
+      delete out.windows;
+      out.apps = [...apps].map(([app, windows]) => ({ app, windows }));
+    } else out.windows = matched;
+    return out;
+  }
+
+  private async snapshot(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<unknown> {
+    const filter = readFilter(raw);
+    const byName = raw.app !== undefined || raw.title !== undefined;
+    const forms = [raw.windowId !== undefined, raw.windowIds !== undefined, byName].filter(Boolean).length;
+    if (forms !== 1) throw new Error('Give exactly one of windowId, windowIds, or app/title.');
+
+    if (raw.windowIds !== undefined) {
+      const ids = raw.windowIds;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > WORKSPACE_LIMITS.windowIds || !ids.every((id) => typeof id === 'string' && id.length > 0)) {
+        throw new Error(`"windowIds" must list 1 to ${WORKSPACE_LIMITS.windowIds} window ids.`);
+      }
+      const unique = [...new Set(ids as string[])];
+      const budget = Math.floor(WORKSPACE_LIMITS.responseChars / unique.length);
+      const snapshots: unknown[] = [];
+      let stopped: string | undefined;
+      for (const windowId of unique) {
+        if (stopped !== undefined) {
+          snapshots.push({ windowId, ok: false, error: { code: 'NOT_READ', message: 'Not read: an earlier window failed at the connection or session level.' } });
+          continue;
+        }
+        try {
+          snapshots.push(shape(await step({ op: 'snapshot', windowId }), filter, budget));
+        } catch (error) {
+          if (error instanceof SessionChanged) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          const code = ENGINE_CODE.exec(message)?.[1];
+          // A per-window engine failure (coded) lets the rest be read; anything else stops reading.
+          if (!code || code === 'ENGINE_CLOSED') stopped = message;
+          snapshots.push({ windowId, ok: false, error: { code: code ?? 'REQUEST_FAILED', message } });
+        }
+      }
+      const out: Obj = { ok: true, snapshots, next: 'Each snapshot replaces older refs for its window. Act on refs from these results.' };
+      if (stopped !== undefined) out.next = 'Reading stopped after a connection or session error. Call remote_session before reading or acting again.';
+      return out;
+    }
+
+    let windowId = raw.windowId;
+    if (byName) {
+      const listed = await this.listMatching(raw, step);
+      if ('failed' in listed) return listed.failed;
+      const { all, matched } = listed;
+      if (matched.length === 0) {
+        const apps = [...new Set(all.map((w) => w.app))].slice(0, WORKSPACE_LIMITS.apps);
+        throw refusal('NO_MATCHING_WINDOW', 'No open window matches. Check the app names below or list windows.', { apps });
+      }
+      if (matched.length > 1) {
+        const candidates = matched.slice(0, WORKSPACE_LIMITS.candidates).map(({ windowId: id, app, title }) => ({ windowId: id, app, title }));
+        throw refusal('AMBIGUOUS_WINDOW', `${matched.length} windows match. Nothing was read. Pick one windowId (ask the user if unsure), or narrow app/title.`, {
+          candidates,
+          ...(matched.length > candidates.length ? { moreCandidates: matched.length - candidates.length } : {}),
+        });
+      }
+      windowId = matched[0].windowId;
+    }
+    return shape(await step({ op: 'snapshot', windowId }), filter, WORKSPACE_LIMITS.responseChars);
+  }
+
+  private async act(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<unknown> {
+    const expect = optText(raw, 'expect');
+    const verify = optFlag(raw, 'verify') || expect !== undefined;
+    const filter = readFilter(raw);
+    const { verify: _v, expect: _e, interactive: _i, query: _q, role: _r, ...plain } = raw;
+    if (!verify) {
+      if (filtering(filter)) throw new Error('interactive, query and role apply to the verify snapshot; add verify: true.');
+      return step(plain);
+    }
+    const snapshotId = typeof raw.ref === 'string' ? REF_SNAPSHOT.exec(raw.ref)?.[1] : undefined;
+    const windowId = snapshotId && this.snapshotWindows.get(snapshotId);
+    if (!windowId) {
+      throw refusal('VERIFY_WINDOW_UNKNOWN', 'Nothing was done: this ref is not from a snapshot taken in this session through this helper, so its window is unknown. Take a snapshot and use its refs.');
+    }
+    let action: unknown;
+    let failure: Failure | undefined;
+    try {
+      action = await step(plain);
+      if (!isObj(action) || action.ok !== true) failure = failureOf(undefined, action);
+    } catch (error) {
+      if (error instanceof SessionChanged || error instanceof WorkspaceError) throw error;
+      failure = failureOf(error);
+    }
+    if (failure?.delivered === false) {
+      throw new WorkspaceError({
+        ok: false, delivered: false, verified: null, error: failure.error,
+        next: 'Not delivered: nothing changed and nothing was read. Fix the cause (for refs: take a fresh snapshot) before acting again.',
+      });
+    }
+    if (failure && !failure.canRead) {
+      throw new WorkspaceError({
+        ok: false, delivered: 'unknown', verified: null, error: failure.error,
+        next: 'Outcome unknown: it may have taken effect. Nothing more was read. Call remote_session; once connected, take a fresh snapshot to check. Do not repeat it blindly.',
+      });
+    }
+    let snapshot: unknown;
+    try {
+      snapshot = await step({ op: 'snapshot', windowId });
+    } catch (error) {
+      if (error instanceof SessionChanged) throw error;
+      snapshot = { ok: false, error: { code: 'REQUEST_FAILED', message: error instanceof Error ? error.message : String(error) } };
+    }
+    const snapOk = isObj(snapshot) && snapshot.ok === true && Array.isArray(snapshot.controls);
+    const out: Obj = failure
+      ? { ok: false, delivered: 'unknown', verified: null, error: failure.error }
+      : { ok: true, action, delivered: true, verified: null };
+    // verified only says whether the text is in the fresh snapshot; null when it could not be read.
+    if (expect !== undefined && snapOk && !failure) out.verified = (snapshot as { controls: Control[] }).controls.some((c) => matchesText(c, expect));
+    out.snapshot = shape(snapshot, filter, WORKSPACE_LIMITS.responseChars - 20_000);
+    if (failure) {
+      out.next = 'Outcome unknown: it may have taken effect. Do not repeat it; check the fresh snapshot or ask the user.';
+      throw new WorkspaceError(out);
+    }
+    out.next = !snapOk
+      ? 'The host reported the action done, but the fresh snapshot failed, so nothing was checked. Call remote_session, then take a snapshot; earlier refs for this window are stale.'
+      : out.verified === true
+        ? 'The expected text is in the fresh snapshot. That shows only that the text is there now, not that this action caused it. Use its refs from now on.'
+        : out.verified === false
+          ? 'The expected text is not in the fresh snapshot. Do not repeat the action blindly; look at the snapshot (the change may be elsewhere or later) or ask the user.'
+          : 'The host reported the action done; that alone does not show the intended effect. Check the fresh snapshot before the next step; earlier refs for this window are stale.';
+    return out;
+  }
+}

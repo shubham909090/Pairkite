@@ -11,20 +11,74 @@ export const CLI_USAGE = `Pairkite agent CLI
   --cli guide                       how to use Pairkite safely (markdown; offline)
   --cli session                     connection, remote person and granted permissions
   --cli status                      remote desktop status              (view)
-  --cli windows                     list remote windows                (view)
-  --cli snapshot <windowId>         accessibility tree of a window     (view)
-  --cli click <ref>                 press an element                   (interact)
-  --cli set-value <ref> <text>      set an element's text              (interact)
+  --cli windows [--app A] [--title T] [--group]
+                                    list remote windows, filtered or per app (view)
+  --cli snapshot <windowId...>      accessibility tree of one window, or of up
+                                    to 5 listed windows in one call      (view)
+  --cli snapshot --app A [--title T]
+                                    the one matching window; if several match,
+                                    nothing is read and candidates are listed
+        snapshot filters: --interactive (only controls with refs)
+                          --query TEXT  --role ROLE
+  --cli click [--verify] [--expect TEXT] <ref>
+                                    press an element                   (interact)
+  --cli set-value [--verify] [--expect TEXT] <ref> <text>
+                                    set an element's text              (interact)
+        --verify: act once, then return a fresh snapshot of its window
+        (snapshot filters apply); --expect TEXT also reports verified
   --cli terminal <command...>       run a shell command                (terminal)
                                     off unless the person enabled it; each command
                                     needs their approval unless they allowed
                                     commands for the whole current session
 
+  Options take --name value or --name=value; -- ends options. For set-value they
+  must come before the ref, as the text is used verbatim. terminal takes none.
+
   --mcp                             run as a stdio MCP server instead
 `;
 
+const VALUE_OPTIONS = new Set(['app', 'title', 'query', 'role', 'expect']);
+const FLAG_OPTIONS = new Set(['group', 'interactive', 'verify']);
+const ALLOWED: Record<string, string[]> = {
+  windows: ['app', 'title', 'group'],
+  snapshot: ['app', 'title', 'interactive', 'query', 'role'],
+  click: ['verify', 'expect', 'interactive', 'query', 'role'],
+  'set-value': ['verify', 'expect', 'interactive', 'query', 'role'],
+};
+
+/** Splits options from positionals. With `leadingOnly`, options end at the first positional (text stays verbatim). */
+function splitOptions(command: string, args: string[], leadingOnly: boolean): { options: Record<string, unknown>; rest: string[] } {
+  const options: Record<string, unknown> = {};
+  const rest: string[] = [];
+  const allowed = ALLOWED[command] ?? [];
+  let ended = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (ended || !arg.startsWith('--') || arg === '--') {
+      if (arg === '--' && !ended) { ended = true; continue; }
+      rest.push(arg);
+      if (leadingOnly) ended = true;
+      continue;
+    }
+    const eq = arg.indexOf('=');
+    const name = arg.slice(2, eq < 0 ? undefined : eq);
+    if (!allowed.includes(name)) throw new Error(`Unknown option --${name} for ${command}.\n\n${CLI_USAGE}`);
+    if (FLAG_OPTIONS.has(name)) {
+      if (eq >= 0) throw new Error(`--${name} takes no value.`);
+      options[name] = true;
+    } else if (VALUE_OPTIONS.has(name)) {
+      const value = eq >= 0 ? arg.slice(eq + 1) : args[++i];
+      if (value === undefined) throw new Error(`--${name} needs a value.`);
+      options[name] = value;
+    }
+  }
+  return { options, rest };
+}
+
 export function parseCliArgs(args: string[]): CliCommand {
-  const [command, ...rest] = args;
+  const [command, ...all] = args;
+  const leadingOnly = command === 'set-value';
+  const { options, rest } = command in ALLOWED ? splitOptions(command, all, leadingOnly) : { options: {}, rest: all };
   const need = (count: number) => {
     if (rest.length < count) throw new Error(`Missing arguments.\n\n${CLI_USAGE}`);
   };
@@ -34,17 +88,19 @@ export function parseCliArgs(args: string[]): CliCommand {
     case 'session':
       return { kind: 'session' };
     case 'status':
-    case 'windows':
       return { kind: 'engine', request: { op: command } };
+    case 'windows':
+      return { kind: 'engine', request: { op: command, ...options } };
     case 'snapshot':
-      need(1);
-      return { kind: 'engine', request: { op: 'snapshot', windowId: rest[0] } };
+      if (options.app === undefined && options.title === undefined) need(1);
+      if (rest.length > 1) return { kind: 'engine', request: { op: 'snapshot', windowIds: rest, ...options } };
+      return { kind: 'engine', request: { op: 'snapshot', ...(rest.length ? { windowId: rest[0] } : {}), ...options } };
     case 'click':
       need(1);
-      return { kind: 'engine', request: { op: 'click', ref: rest[0] } };
+      return { kind: 'engine', request: { op: 'click', ref: rest[0], ...options } };
     case 'set-value':
       need(2);
-      return { kind: 'engine', request: { op: 'setValue', ref: rest[0], text: rest.slice(1).join(' ') } };
+      return { kind: 'engine', request: { op: 'setValue', ref: rest[0], text: rest.slice(1).join(' '), ...options } };
     case 'terminal':
       need(1);
       return { kind: 'engine', request: { op: 'terminal', command: rest.join(' ') } };

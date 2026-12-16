@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { EngineRequest } from '../shared/protocol';
+import { parseCliArgs } from './cli';
+import { TOOLS } from './tools';
+import { createMcpHandler } from './mcpServer';
+import { AgentWorkspace, WORKSPACE_LIMITS, WorkspaceError } from './workspace';
+
+/** What the real helper send throws for an engine failure (src/main/hostSession.ts engineFailure + main.ts). */
+const engineError = (message: string, code: string) => new Error(`${message} (${code})`);
+/** Runs and expects a WorkspaceError; returns its detail (the JSON in its message). */
+async function refused(promise: Promise<unknown>): Promise<any> {
+  const error = await promise.then(() => assert.fail('expected an error'), (e: unknown) => e);
+  assert.ok(error instanceof WorkspaceError, String(error));
+  assert.deepEqual(JSON.parse(error.message), error.detail);
+  return error.detail;
+}
+
+const WINDOWS = [
+  { windowId: 'w1', app: 'Mail', title: 'Inbox', pid: 10 },
+  { windowId: 'w2', app: 'Mail', title: 'New Message', pid: 10 },
+  { windowId: 'w3', app: 'Notes', title: 'Groceries', pid: 11 },
+];
+const controls = (windowId: string, snap: string) => [
+  { ref: `@${snap}:e1`, role: 'button', name: 'Send', depth: 2 },
+  { role: 'text', name: `Body of ${windowId}`, depth: 3 },
+  { ref: `@${snap}:e2`, role: 'textfield', name: 'Subject', value: 'Hi', depth: 2 },
+];
+
+/** A fake host: records every engine request and answers like the engine would. */
+function fakeHost(overrides: Partial<Record<EngineRequest['op'], (r: any) => unknown>> = {}) {
+  const sent: EngineRequest[] = [];
+  let seq = 0;
+  const send = async (request: EngineRequest) => {
+    sent.push(request);
+    const custom = overrides[request.op];
+    if (custom) return custom(request);
+    switch (request.op) {
+      case 'windows':
+        return { ok: true, windows: WINDOWS, hiddenWindows: 0 };
+      case 'snapshot': {
+        const snap = `snap${++seq}`;
+        return { ok: true, windowId: request.windowId, title: 't', app: 'a', snapshotId: snap, complete: true, controls: controls(request.windowId, snap) };
+      }
+      default:
+        return { ok: true, ref: (request as { ref?: string }).ref };
+    }
+  };
+  return { sent, send };
+}
+const engine = (request: Record<string, unknown>) => ({ kind: 'engine' as const, request });
+
+test('plain requests pass through unchanged', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost();
+  await ws.run(engine({ op: 'windows' }), send);
+  await ws.run(engine({ op: 'snapshot', windowId: 'w1' }), send);
+  await ws.run(engine({ op: 'click', ref: '@snap1:e1' }), send);
+  assert.deepEqual(sent, [{ op: 'windows' }, { op: 'snapshot', windowId: 'w1' }, { op: 'click', ref: '@snap1:e1' }]);
+});
+
+test('windows filter and group by app', async () => {
+  const ws = new AgentWorkspace();
+  const { send } = fakeHost();
+  const filtered = (await ws.run(engine({ op: 'windows', app: 'mail', title: 'new' }), send)) as any;
+  assert.deepEqual(filtered.windows.map((w: any) => w.windowId), ['w2']);
+  assert.equal(filtered.total, 3);
+  const grouped = (await ws.run(engine({ op: 'windows', group: true }), send)) as any;
+  assert.equal(grouped.windows, undefined);
+  assert.deepEqual(grouped.apps.map((a: any) => [a.app, a.windows.length]), [['Mail', 2], ['Notes', 1]]);
+});
+
+test('snapshot by unique app/title, ambiguity lists candidates without reading', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost();
+  const one = (await ws.run(engine({ op: 'snapshot', app: 'notes' }), send)) as any;
+  assert.equal(one.windowId, 'w3');
+  sent.length = 0;
+  const many = await refused(ws.run(engine({ op: 'snapshot', app: 'Mail' }), send));
+  assert.equal(many.error.code, 'AMBIGUOUS_WINDOW');
+  assert.deepEqual(many.candidates.map((c: any) => c.windowId), ['w1', 'w2']);
+  assert.deepEqual(sent, [{ op: 'windows' }], 'no snapshot when ambiguous');
+  const none = await refused(ws.run(engine({ op: 'snapshot', title: 'zzz' }), send));
+  assert.equal(none.error.code, 'NO_MATCHING_WINDOW');
+  assert.deepEqual(none.apps, ['Mail', 'Notes']);
+  await assert.rejects(ws.run(engine({ op: 'snapshot', windowId: 'w1', app: 'Mail' }), send), /exactly one/);
+});
+
+test('filters keep valid refs and drop depth', async () => {
+  const ws = new AgentWorkspace();
+  const { send } = fakeHost();
+  const r = (await ws.run(engine({ op: 'snapshot', windowId: 'w1', interactive: true, role: 'BUTTON' }), send)) as any;
+  assert.deepEqual(r.controls, [{ ref: '@snap1:e1', role: 'button', name: 'Send' }]);
+  assert.equal(r.totalControls, 3);
+  const q = (await ws.run(engine({ op: 'snapshot', windowId: 'w1', query: 'hi' }), send)) as any;
+  assert.deepEqual(q.controls.map((c: any) => c.ref), ['@snap2:e2']);
+});
+
+test('several explicit windows in one call, per-window errors, bounded', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost({
+    snapshot: (r) => {
+      if (r.windowId === 'bad') throw engineError('The window closed.', 'WINDOW_NOT_FOUND');
+      return { ok: true, windowId: r.windowId, snapshotId: `s_${r.windowId}`, controls: [] };
+    },
+  });
+  const r = (await ws.run(engine({ op: 'snapshot', windowIds: ['w1', 'bad', 'w1', 'w3'] }), send)) as any;
+  assert.deepEqual(r.snapshots.map((s: any) => [s.windowId, s.ok]), [['w1', true], ['bad', false], ['w3', true]]);
+  assert.equal(sent.length, 3);
+  const tooMany = Array.from({ length: WORKSPACE_LIMITS.windowIds + 1 }, (_, i) => `w${i}`);
+  await assert.rejects(ws.run(engine({ op: 'snapshot', windowIds: tooMany }), send), /1 to 5/);
+});
+
+test('large snapshots are trimmed to the response budget', async () => {
+  const ws = new AgentWorkspace();
+  const big = Array.from({ length: 600 }, (_, i) => ({ ref: `@s1234:e${i}`, role: 'text', name: 'x'.repeat(300), value: 'y'.repeat(300), depth: 1 }));
+  const { send } = fakeHost({ snapshot: (r) => ({ ok: true, windowId: r.windowId, snapshotId: 's1234', controls: big }) });
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const r = (await ws.run(engine({ op: 'snapshot', windowIds: ids }), send)) as any;
+  assert.ok(JSON.stringify(r).length < 1024 * 1024 * 0.95);
+  assert.ok(r.snapshots[0].truncatedControls > 0);
+});
+
+test('click with verify: delivered, fresh snapshot of the same window, expect', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost();
+  await ws.run(engine({ op: 'snapshot', windowId: 'w2' }), send);
+  const r = (await ws.run(engine({ op: 'click', ref: '@snap1:e1', expect: 'body of w2', interactive: true }), send)) as any;
+  assert.equal(r.delivered, true);
+  assert.equal(r.verified, true, 'expect is checked against the unfiltered snapshot');
+  assert.match(r.next, /not that this action caused it/);
+  assert.equal(r.snapshot.windowId, 'w2');
+  assert.ok(r.snapshot.controls.every((c: any) => c.ref));
+  assert.deepEqual(sent.slice(1), [{ op: 'click', ref: '@snap1:e1' }, { op: 'snapshot', windowId: 'w2' }]);
+  const noExpect = (await ws.run(engine({ op: 'setValue', ref: '@snap2:e2', text: 'x', verify: true }), send)) as any;
+  assert.equal(noExpect.verified, null);
+});
+
+test('verify refuses before acting when the window is unknown', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost();
+  const r = await refused(ws.run(engine({ op: 'click', ref: '@nope1:e1', verify: true }), send));
+  assert.equal(r.error.code, 'VERIFY_WINDOW_UNKNOWN');
+  assert.equal(sent.length, 0);
+  await assert.rejects(ws.run(engine({ op: 'click', ref: '@nope1:e1', interactive: true }), send), /verify/);
+});
+
+test('legacy { ok: false } action results: not-sent and unknown, never retried', async () => {
+  const ws = new AgentWorkspace();
+  let clicks = 0;
+  let answer: unknown = { ok: false, error: { code: 'ACTION_FAILED', message: 'x', retry: 'unsafe' } };
+  const { sent, send } = fakeHost({ click: () => (clicks++, answer) });
+  await ws.run(engine({ op: 'snapshot', windowId: 'w1' }), send);
+  const unknown = await refused(ws.run(engine({ op: 'click', ref: '@snap1:e1', verify: true }), send));
+  assert.equal(unknown.delivered, 'unknown');
+  assert.equal(unknown.snapshot.ok, true);
+  answer = { ok: false, error: { code: 'STALE_REF', message: 'stale' } };
+  const stale = await refused(ws.run(engine({ op: 'click', ref: '@snap2:e1', verify: true }), send));
+  assert.equal(stale.delivered, false);
+  assert.equal(stale.snapshot, undefined);
+  assert.equal(clicks, 2);
+  assert.equal(sent.filter((r) => r.op === 'snapshot').length, 2);
+});
+
+test('thrown engine failures: stale is not sent, a coded action failure is unknown and read once', async () => {
+  const ws = new AgentWorkspace();
+  let fail = engineError('That ref is not from the current snapshot of its window.', 'STALE_REF');
+  const { sent, send } = fakeHost({
+    click: () => {
+      throw fail;
+    },
+  });
+  await ws.run(engine({ op: 'snapshot', windowId: 'w1' }), send);
+  const stale = await refused(ws.run(engine({ op: 'click', ref: '@snap1:e1', expect: 'x' }), send));
+  assert.equal(stale.delivered, false);
+  assert.equal(stale.error.code, 'STALE_REF');
+  assert.equal(stale.snapshot, undefined);
+  assert.equal(sent.length, 2, 'no snapshot after a not-sent action');
+
+  fail = engineError('The press failed.', 'ACTION_FAILED');
+  const unknown = await refused(ws.run(engine({ op: 'click', ref: '@snap1:e1', expect: 'Body of w1' }), send));
+  assert.equal(unknown.delivered, 'unknown');
+  assert.equal(unknown.verified, null, 'never verified after a failed action');
+  assert.equal(unknown.snapshot.windowId, 'w1');
+  assert.match(unknown.next, /Do not repeat/);
+  assert.deepEqual(sent.slice(2).map((r) => r.op), ['click', 'snapshot'], 'one action, one read, no retry');
+});
+
+test('connection-level action failures are never followed by a read or retry', async () => {
+  const ws = new AgentWorkspace();
+  let fail = new Error('The remote computer did not answer in time.');
+  const { sent, send } = fakeHost({
+    click: () => {
+      throw fail;
+    },
+  });
+  await ws.run(engine({ op: 'snapshot', windowId: 'w1' }), send);
+  const timeout = await refused(ws.run(engine({ op: 'click', ref: '@snap1:e1', verify: true }), send));
+  assert.equal(timeout.delivered, 'unknown');
+  assert.equal(timeout.snapshot, undefined);
+  assert.match(timeout.next, /remote_session/);
+
+  fail = new Error('The person you are helping has not allowed "interact".');
+  const denied = await refused(ws.run(engine({ op: 'click', ref: '@snap1:e1', verify: true }), send));
+  assert.equal(denied.delivered, false);
+
+  fail = new Error('The person you are helping changed permissions while this was running; it was stopped.');
+  const revoked = await refused(ws.run(engine({ op: 'click', ref: '@snap1:e1', verify: true }), send));
+  assert.equal(revoked.delivered, 'unknown');
+  assert.equal(revoked.snapshot, undefined);
+  assert.deepEqual(sent.map((r) => r.op), ['snapshot', 'click', 'click', 'click']);
+});
+
+test('disconnect during an action: rejected like main.ts (pending failed, then reset), nothing read', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost({
+    click: () => {
+      ws.reset();
+      throw new Error('The connection was interrupted. Pairkite stopped this request; it may not have finished on the other computer.');
+    },
+  });
+  await ws.run(engine({ op: 'snapshot', windowId: 'w1' }), send);
+  await assert.rejects(ws.run(engine({ op: 'click', ref: '@snap1:e1', verify: true }), send), /session changed.*unknown outcome/is);
+  assert.deepEqual(sent.map((r) => r.op), ['snapshot', 'click']);
+});
+
+test('a pause during the last window of a multi-read drops the earlier results', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost({
+    snapshot: (r) => {
+      if (r.windowId === 'w3') {
+        ws.reset();
+        throw new Error('The connection was interrupted. Pairkite stopped this request.');
+      }
+      return { ok: true, windowId: r.windowId, snapshotId: `s_${r.windowId}`, controls: [{ role: 'text', name: 'secret' }] };
+    },
+  });
+  const error = await ws.run(engine({ op: 'snapshot', windowIds: ['w1', 'w2', 'w3'] }), send).then(() => assert.fail('resolved'), (e: Error) => e);
+  assert.match(error.message, /session changed/i);
+  assert.doesNotMatch(error.message, /secret|w1/);
+  assert.equal(sent.length, 3);
+});
+
+test('a connection-level error stops a multi-read; per-window engine errors do not', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost({
+    snapshot: (r) => {
+      if (r.windowId === 'gone') throw engineError('No such window.', 'WINDOW_NOT_FOUND');
+      if (r.windowId === 'slow') throw new Error('The remote computer did not answer in time.');
+      return { ok: true, windowId: r.windowId, snapshotId: `s_${r.windowId}`, controls: [] };
+    },
+  });
+  const r = (await ws.run(engine({ op: 'snapshot', windowIds: ['w1', 'gone', 'slow', 'w3'] }), send)) as any;
+  assert.deepEqual(r.snapshots.map((s: any) => s.ok === true || s.error.code), [true, 'WINDOW_NOT_FOUND', 'REQUEST_FAILED', 'NOT_READ']);
+  assert.deepEqual(sent.map((x: any) => x.windowId), ['w1', 'gone', 'slow']);
+  assert.match(r.next, /remote_session/);
+});
+
+test('MCP marks structured refusals as errors and keeps their details', async () => {
+  const ws = new AgentWorkspace();
+  const { send } = fakeHost();
+  const handle = createMcpHandler((request) => ws.run(request, send), '0');
+  const call = async (name: string, args: object) =>
+    ((await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })) as any).result;
+  const ambiguous = await call('remote_snapshot', { app: 'Mail' });
+  assert.equal(ambiguous.isError, true);
+  const detail = JSON.parse(ambiguous.content[0].text);
+  assert.equal(detail.error.code, 'AMBIGUOUS_WINDOW');
+  assert.deepEqual(detail.candidates.map((c: any) => c.windowId), ['w1', 'w2']);
+  const unknownWindow = await call('remote_click', { ref: '@zz123:e1', verify: true });
+  assert.equal(unknownWindow.isError, true);
+  assert.equal(JSON.parse(unknownWindow.content[0].text).error.code, 'VERIFY_WINDOW_UNKNOWN');
+  const fine = await call('remote_snapshot', { app: 'Notes' });
+  assert.equal(fine.isError, false);
+});
+
+test('delivered and expect make no claim of cause; a failed check snapshot leaves verified null', async () => {
+  const ws = new AgentWorkspace();
+  let snaps = 0;
+  const { send } = fakeHost({
+    snapshot: (r) => {
+      if (++snaps > 1) throw new Error('The remote computer did not answer in time.');
+      return { ok: true, windowId: r.windowId, snapshotId: 'sa1', controls: [{ ref: '@sa1:e1', role: 'button', name: 'Go' }] };
+    },
+  });
+  await ws.run(engine({ op: 'snapshot', windowId: 'w1' }), send);
+  const r = (await ws.run(engine({ op: 'click', ref: '@sa1:e1', expect: 'Go' }), send)) as any;
+  assert.equal(r.delivered, true);
+  assert.equal(r.verified, null);
+  assert.match(r.next, /nothing was checked/);
+});
+
+test('a session change mid-call discards results and stops further steps', async () => {
+  const ws = new AgentWorkspace();
+  const { sent, send } = fakeHost({
+    snapshot: (r) => {
+      ws.reset();
+      return { ok: true, windowId: r.windowId, snapshotId: 'sx1', controls: [] };
+    },
+  });
+  await assert.rejects(ws.run(engine({ op: 'snapshot', windowIds: ['w1', 'w2'] }), send), /session changed/i);
+  assert.equal(sent.length, 1);
+  // reset forgot the snapshot -> window mapping, so verify refuses before acting.
+  const r = await refused(ws.run(engine({ op: 'click', ref: '@sx1:e1', verify: true }), send));
+  assert.equal(r.error.code, 'VERIFY_WINDOW_UNKNOWN');
+});
+
+test('MCP tools send old requests unchanged and new options when given', () => {
+  const tool = (name: string) => TOOLS.find((t) => t.name === name)!;
+  assert.equal(TOOLS.length, 7);
+  assert.deepEqual(tool('remote_snapshot').toRequest({ windowId: 'w1' }), engine({ op: 'snapshot', windowId: 'w1' }));
+  assert.deepEqual(tool('remote_windows').toRequest({}), engine({ op: 'windows' }));
+  assert.deepEqual(tool('remote_click').toRequest({ ref: 'r', verify: true }), engine({ op: 'click', ref: 'r', verify: true }));
+  assert.deepEqual(tool('remote_set_value').toRequest({ ref: 'r', text: '' }), engine({ op: 'setValue', ref: 'r', text: '' }));
+});
+
+test('CLI options', () => {
+  assert.deepEqual(parseCliArgs(['snapshot', 'w1']), engine({ op: 'snapshot', windowId: 'w1' }));
+  assert.deepEqual(parseCliArgs(['snapshot', 'w1', 'w2', '--interactive']), engine({ op: 'snapshot', windowIds: ['w1', 'w2'], interactive: true }));
+  assert.deepEqual(parseCliArgs(['snapshot', '--app=Mail', '--title', 'Inbox']), engine({ op: 'snapshot', app: 'Mail', title: 'Inbox' }));
+  assert.deepEqual(parseCliArgs(['windows', '--group']), engine({ op: 'windows', group: true }));
+  assert.deepEqual(parseCliArgs(['click', '@s123:e1', '--verify']), engine({ op: 'click', ref: '@s123:e1', verify: true }));
+  assert.deepEqual(
+    parseCliArgs(['set-value', '--expect', 'ok', 'r', '--verify', 'me']),
+    engine({ op: 'setValue', ref: 'r', text: '--verify me', expect: 'ok' }),
+  );
+  assert.deepEqual(parseCliArgs(['terminal', 'ls', '--all']), engine({ op: 'terminal', command: 'ls --all' }));
+  assert.throws(() => parseCliArgs(['windows', '--bogus']), /Unknown option/);
+  assert.throws(() => parseCliArgs(['snapshot', '--interactive']), /Missing/);
+});

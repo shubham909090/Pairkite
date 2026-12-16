@@ -65,13 +65,15 @@ For individual command review, turn off **For this session**.
 
 > Use WindowHarbor. Call remote_session and tell me whether I'm connected and what I'm allowed to do. Wait for my task. Never ask me to paste an invite here.
 
-The [agent guide](skills/pairkite/SKILL.md) covers all seven tools and what to do if pairing stalls. The new buttons and offline guide are in source only.
+In the source build, an agent can [find windows by app or title, compare up to five views and read a control back after a change](docs/guide.md#work-across-apps). The [agent guide](skills/pairkite/SKILL.md) covers all seven tools and what to do if pairing stalls. The new buttons and offline guide are in source only.
 
 ## Before you share
 
 - **Viewing** covers accessible content across apps, including background windows. Close private apps first. Results can reach the helper’s AI provider.
 - **Using apps** can send messages, delete data or control a terminal app without another prompt. Grant it only to someone you trust.
 - **Running commands** gives the agent your account’s shell permissions. In session mode a request runs immediately. Ending a session cannot undo a change.
+
+[If your network changes](docs/guide.md#if-wi-fi-drops-or-you-switch-networks), the agent pauses until the connection recovers. A new connection needs your approval.
 
 Both people see changes to the same window. Background actions depend on app support. For independent work, use a separate test profile and database.
 

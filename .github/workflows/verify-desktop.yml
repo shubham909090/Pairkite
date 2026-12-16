@@ -105,10 +105,12 @@ jobs:
         id: rehearsal
         run: npm ci --prefix qa/session --ignore-scripts
 
-      - name: Test local session, grants, CLI and MCP
+      - name: Test agent controls, packet loss and approved reconnection
         if: ${{ !cancelled() && steps.rehearsal.outcome == 'success' }}
         id: connection
         env:
+          PAIRKITE_QA_OUTAGE: '1'
+          TD_QA_TIMEOUT_MS: '225000'
           WH_QA_PAIRED_UI: ${{ runner.os == 'Windows' && '1' || '0' }}
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         timeout-minutes: 4

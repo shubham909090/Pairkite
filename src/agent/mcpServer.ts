@@ -59,7 +59,9 @@ export function createMcpHandler(call: Call, version: string) {
         try {
           const result = await call(tool.toRequest(args));
           const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
-          return reply({ content: [{ type: 'text', text }], isError: false });
+          // A result that reports its own failure ({ ok: false, ... }) is still an error to the client.
+          const failed = !!result && typeof result === 'object' && (result as { ok?: unknown }).ok === false;
+          return reply({ content: [{ type: 'text', text }], isError: failed });
         } catch (error) {
           return reply({ content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true });
         }
