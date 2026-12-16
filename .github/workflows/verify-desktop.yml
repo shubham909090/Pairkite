@@ -24,7 +24,7 @@ jobs:
       matrix:
         include:
           - name: macos-arm64
-            os: macos-15          # Apple silicon runner
+            os: macos-26          # Apple silicon runner
             builder: --mac --arm64
             expect: darwin-arm64
           - name: windows-x64

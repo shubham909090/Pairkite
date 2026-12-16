@@ -1,0 +1,115 @@
+// Manual integration test. Only a disposable GitHub Windows runner can be the host.
+// Never put an invite, comparison code, or private key in logs or workflow inputs.
+import { _electron } from 'playwright-core';
+import { createRequire } from 'node:module';
+import { createHmac, createPublicKey, privateDecrypt, publicEncrypt } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+
+const host = process.argv[2] === 'host';
+const dir = process.argv[3];
+const exe = createRequire(import.meta.url)('electron');
+const profile = mkdtempSync(join(tmpdir(), 'wh-test-'));
+const env = { ...process.env, HOME: profile, USERPROFILE: profile, CODEX_HOME: profile, CLAUDE_CONFIG_DIR: profile };
+for (const k of ['NODE_OPTIONS','ELECTRON_RUN_AS_NODE','DEBUG','WH_PUBLIC_KEY','GITHUB_TOKEN','GH_TOKEN']) delete env[k];
+const args = ['.', '--user-data-dir=' + profile, '--use-mock-keychain', '--disable-background-networking'];
+const digest = (invite, value) => createHmac('sha256', invite).update(value).digest('hex');
+let stage = 'initialization', app;
+function mark(name) {
+  stage = name;
+  if (host) writeFileSync(join(dir, 'stage'), name);
+  console.log(name);
+}
+function save(file, data) {
+  writeFileSync(join(dir, file + '.tmp'), data, {mode: 0o600});
+  renameSync(join(dir, file + '.tmp'), join(dir, file));
+}
+async function cli(command) {
+  const result = await promisify(execFile)(exe, [...args, '--cli', command], {env, timeout: 16000});
+  return JSON.parse(result.stdout);
+}
+async function run() {
+  if (host) {
+    assert.equal(process.platform,'win32');
+    assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+    assert.equal(process.env.GITHUB_EVENT_NAME,'workflow_dispatch');
+  } else {
+    assert.equal(process.platform,'darwin');
+    assert.equal(process.argv[2], 'helper');
+  }
+  app = await _electron.launch({ executablePath:exe, args, env, timeout:25000 });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(25000);
+  await page.locator('#host-start').waitFor();
+  if (host) {
+    const key = createPublicKey({key:Buffer.from(process.env.WH_PUBLIC_KEY,'base64'),format:'der',type:'spki'});
+    assert.equal(key.asymmetricKeyType,'rsa');
+    assert.ok(key.asymmetricKeyDetails.modulusLength >= 3072);
+    mark('waiting for public signaling');
+    await page.click('#host-start');
+    await page.locator('#host-wait-text').filter({hasText:/waiting/i}).waitFor();
+    const invite = (await page.textContent('#invite-code')).trim();
+    assert.ok(invite.startsWith('WH1-'));
+    save('invitation.bin', publicEncrypt({key,oaepHash:'sha256'},Buffer.from(invite)));
+    mark('waiting for Mac helper');
+    await page.locator('#approve-allow').waitFor({timeout:220000});
+    assert.ok(await page.textContent('#approve-name') === digest(invite, 'Mac QA').slice(0,32));
+    const code = (await page.textContent('#approve-code')).trim();
+    assert.ok(/^\d{3}\s?\d{3}$/.test(code));
+    save('comparison.txt', digest(invite,code));
+    // Only the holder of the per-run private key can produce the expected name and invite proof.
+    for (const id of ['terminal','interact']) assert.equal(await page.isChecked('#g-'+id),false);
+    assert.equal(await page.isChecked('#g-view'),true);
+    mark('allowing read-only status on the disposable Windows account');
+    await page.click('#approve-allow');
+    await page.locator('#host-activity').filter({hasText:/Checked desktop status/}).waitFor({timeout:90000});
+    mark('revoking view');
+    await page.uncheck('#a-view');
+    await page.locator('#notice-home').waitFor({timeout:50000});
+    mark('PASS Windows received status, revoked view and observed disconnect');
+    return;
+  }
+  const key = readFileSync(join(dir,'private.pem'));
+  const invite = privateDecrypt({key,oaepHash:'sha256'},readFileSync(join(dir,'invitation.bin'))).toString();
+  assert.ok(invite.startsWith('WH1-'));
+  assert.equal((await cli('session')).connected,false);
+  mark('joining from macOS over public signaling');
+  await page.click('#edit-names');
+  await page.fill('#helper-name',digest(invite,'Mac QA').slice(0,32));
+  await page.click('#edit-names');
+  await page.fill('#helper-invite',invite);
+  await page.press('#helper-invite','Enter');
+  await page.locator('#helper-end').waitFor({timeout:65000});
+  const code=(await page.textContent('#helper-code')).trim();
+  mark('checking both comparison codes');
+  let match=false;
+  for(let i=0;i<60;i++){
+    try {match=readFileSync(join(dir,'comparison.txt'),'utf8')===digest(invite,code);break;}
+    catch(e){if(e.code!=='ENOENT')throw e;await delay(1000);}
+  }
+  assert.ok(match);
+  assert.deepEqual((await cli('session')).grants,{view:true,interact:false,terminal:false});
+  mark('PASS matched codes and view-only grants');
+  const status=await cli('status');
+  assert.ok(/^win/i.test(status.platform));
+  mark('PASS real Windows native status over WebRTC');
+  await page.locator('#helper-grants').filter({hasText:/No access/}).waitFor();
+  await assert.rejects(cli('status'),e=>/permission|allowed/i.test(e.stderr||''));
+  await page.click('#helper-end');
+  assert.equal((await cli('session')).connected,false);
+  mark('PASS permission withdrawal and disconnect on Mac');
+}
+try { await run(); }
+catch {
+  console.error('FAILED at '+stage);
+  process.exitCode=1;
+} finally {
+  if (app) await app.close().catch(()=>app.process().kill());
+  rmSync(profile,{recursive:true,force:true,maxRetries:3});
+  if (host) save('result',process.exitCode?'fail':'pass');
+}

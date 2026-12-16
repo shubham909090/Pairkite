@@ -1,0 +1,65 @@
+name: Cross-machine read-only test
+on:
+  workflow_dispatch:
+    inputs:
+      public_key:
+        description: One-time Mac QA public key (RSA 3072, base64 DER SPKI)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm ci --prefix qa/session --ignore-scripts
+      - run: npm run build -- --production
+      - name: Open disposable Windows host
+        env:
+          WH_PUBLIC_KEY: ${{ inputs.public_key }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          New-Item -Type Directory qa-output | Out-Null
+          Start-Process node -ArgumentList 'qa/session/cross-machine.mjs','host','qa-output' -RedirectStandardOutput qa-output/stdout -RedirectStandardError qa-output/stderr
+          $limit = (Get-Date).AddSeconds(75)
+          while (!(Test-Path qa-output/invitation.bin)) {
+            if ((Test-Path qa-output/result) -or (Get-Date) -gt $limit) { throw 'Could not start test host' }
+            Start-Sleep 1
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-invitation
+          path: qa-output/invitation.bin
+          retention-days: 1
+      - name: Wait for authenticated Mac
+        run: |
+          $limit = (Get-Date).AddSeconds(230)
+          while (!(Test-Path qa-output/comparison.txt)) {
+            if ((Test-Path qa-output/result) -or (Get-Date) -gt $limit) { throw 'No matching helper' }
+            Start-Sleep 1
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: code-authenticator
+          path: qa-output/comparison.txt
+          retention-days: 1
+      - name: Verify session teardown
+        run: |
+          $limit = (Get-Date).AddSeconds(150)
+          while (!(Test-Path qa-output/result)) {
+            if ((Get-Date) -gt $limit) { throw 'No session result' }
+            Start-Sleep 1
+          }
+          if ((Get-Content qa-output/result) -ne 'pass') { throw 'Session failed' }
+      - name: Report last test stage
+        if: always()
+        run: if (Test-Path qa-output/stage) { Get-Content qa-output/stage }
