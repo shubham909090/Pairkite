@@ -23,7 +23,7 @@ if (process.platform === 'win32' && production) {
   const cs = readFileSync('src/engine.ts','utf8').split("Add-Type -ErrorAction Stop -TypeDefinition @'")[1].split("'@")[0];
   writeFileSync('dist/Pairkite.Job.cs',cs);
   execFileSync(join(process.env.SystemRoot, 'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
-    ['/nologo','/target:library','/optimize+','/out:dist/Pairkite.Job.dll','dist/Pairkite.Job.cs']);
+    ['/nologo','/target:library','/optimize+','/out:'+join('dist','Pairkite.Job.dll'),join('dist','Pairkite.Job.cs')], {stdio:'inherit'});
   rmSync('dist/Pairkite.Job.cs');
   jobHash = createHash('sha256').update(readFileSync('dist/Pairkite.Job.dll')).digest('hex');
 }

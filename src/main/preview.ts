@@ -68,7 +68,8 @@ export function previewUpdater(opts:{
       const releases = JSON.parse(await read(await opts.get(RELEASES_API,AbortSignal.timeout(20000)), 4_000_000));
       if (!Array.isArray(releases)) throw new Error('Invalid release feed');
       const version = newestRelease(opts.current, releases.filter(r => /^v\d+\.\d+\.\d+$/.test(r?.tag_name)));
-      if (!version || opts.busy()) return;
+      if (!version) return;
+      if (opts.busy()) return version;
       const signed = await read(await opts.get(url(version,'pairkite-update.json'),AbortSignal.timeout(20000)), 16384);
       info = manifest(signed,version,opts.target,key);
       return version;

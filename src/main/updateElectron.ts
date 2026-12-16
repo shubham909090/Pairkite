@@ -31,6 +31,7 @@ export function createAppUpdates(options: {
   const mode = decideMode({
     packaged: app.isPackaged,
     platform: process.platform,
+    arch: process.arch,
     // Only read for packaged builds, after which network.json is read anyway.
     customNetwork: app.isPackaged && options.customNetwork(),
     packageJson: app.isPackaged ? readText(path.join(app.getAppPath(), 'package.json')) : undefined,
@@ -52,7 +53,8 @@ export function createAppUpdates(options: {
           if (error) throw new Error(error);
         } else {
           const bundle = path.resolve(process.execPath,'../../..');
-          await replaceMacBundle(file,version,bundle,()=>app.relaunch({execPath:process.execPath}));
+          await replaceMacBundle(file,version,bundle,()=>app.relaunch({execPath:process.execPath}),
+            cleanup=>app.once('will-quit',cleanup));
         }
         app.quit();
       }

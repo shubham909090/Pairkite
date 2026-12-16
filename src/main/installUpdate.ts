@@ -7,13 +7,16 @@ const run = promisify(execFile);
 
 // Work on the destination volume so each rename is atomic. Keep the previous
 // copy until after the replacement has reached its final location.
-export async function replaceMacBundle(zip:string, version:string, current:string, restart:()=>void) {
+export async function replaceMacBundle(zip:string, version:string, current:string, restart:()=>void, onQuit:(cleanup:()=>void)=>void) {
   if (basename(current) !== 'Pairkite.app' || lstatSync(current).isSymbolicLink() ||
     current.startsWith('/Volumes/') || current.includes('/AppTranslocation/')) throw new Error('Move Pairkite to Applications before updating.');
   const stage = mkdtempSync(join(dirname(current),'.pairkite-stage-'));
   const next = join(stage,'Pairkite.app');
   const old = join(stage,'previous.app');
   let backedUp = false;
+  const cleanup = () => {
+    try { rmSync(stage,{recursive:true,force:true}); } catch { /* harmless staging residue */ }
+  };
   try {
     await run('/usr/bin/ditto',['-x','-k',zip,stage],{timeout:120000});
     if (!lstatSync(next).isDirectory()) throw new Error('Invalid signed application');
@@ -33,9 +36,9 @@ export async function replaceMacBundle(zip:string, version:string, current:strin
       backedUp = false;
       throw err;
     }
-    backedUp = false;
+    onQuit(cleanup);
   } finally {
     // Never destroy the sole good copy if rollback itself failed.
-    if (!backedUp) { try { rmSync(stage,{recursive:true,force:true}); } catch { /* harmless staging residue */ } }
+    if (!backedUp) cleanup();
   }
 }

@@ -15,6 +15,7 @@ export type UpdateMode = { kind: 'disabled'; reason: string } | { kind: 'signed'
 export interface ModeFacts {
   packaged: boolean;
   platform: NodeJS.Platform;
+  arch?: NodeJS.Architecture;
   /** network.json exists with any setting, or is broken. */
   customNetwork: boolean;
   /** The packaged app's package.json text, if readable. */
@@ -27,7 +28,10 @@ export function decideMode(facts: ModeFacts): UpdateMode {
   if (!facts.packaged) return { kind: 'disabled', reason: 'Updates are off in development builds.' };
   if (facts.platform !== 'darwin' && facts.platform !== 'win32') return { kind: 'disabled', reason: 'Updates are not available on this system.' };
   if (facts.customNetwork) return { kind: 'disabled', reason: 'Update checks are off while a custom network.json is in use.' };
-  return signedReleaseBuild(facts) ? { kind: 'signed' } : { kind: 'preview' };
+  if (signedReleaseBuild(facts)) return {kind:'signed'};
+  if (facts.arch && facts.arch !== (facts.platform === 'win32' ? 'x64' : 'arm64'))
+    return {kind:'disabled', reason:'Updates are unavailable on this architecture.'};
+  return {kind:'preview'};
 }
 
 function signedReleaseBuild(facts: ModeFacts): boolean {
@@ -239,7 +243,7 @@ export class UpdateController {
       }
       await this.fetchSigned(updater, version);
     } catch (error) {
-      this.signed = undefined;
+      if (this.deps.mode.kind === 'preview') this.signed = undefined;
       this.deps.log?.('Pairkite: update check failed:', error);
       this.set({ phase: 'error', version: this.state.version, message: describeError(error) });
     }
@@ -280,7 +284,7 @@ export class UpdateController {
   }
 
   private async tick(): Promise<void> {
-    if (this.stopped || this.state.phase === 'ready') return;
+    if (this.stopped || this.installing || this.state.phase === 'ready') return;
     if (this.deps.busy()) {
       this.schedule(this.deps.busyRetryMs ?? 10 * 60 * 1000);
       return;

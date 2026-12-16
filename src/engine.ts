@@ -593,7 +593,8 @@ export function createEngine(options: EngineOptions): Engine {
   // Each window has its own native refmap. Never use an untrusted window ID as a path.
   const homes = new Map<string, string>();
   const active = new Set<string>();
-  const waiting: { key: string; start: () => void; cancel: () => void }[] = [];
+  let inputBusy = false;
+  const waiting: { key: string; input: boolean; start: () => void; cancel: () => void }[] = [];
   let terminalBusy = false;
 
   const killAll = () => { for (const p of [...children]) p.abort(false); };
@@ -634,20 +635,29 @@ export function createEngine(options: EngineOptions): Engine {
   // The empty key is reserved for status and window enumeration.
   function pump(): void {
     while (!closed && active.size < LIMITS.parallelWindows) {
-      const i = waiting.findIndex(item => !active.has(item.key));
+      // Reads can overlap. Only one operation can change focus or send input.
+      // A read behind an action on the same window must not jump ahead of it.
+      const blocked = new Set(active);
+      const i = waiting.findIndex(item => {
+        if (blocked.has(item.key)) return false;
+        if (!item.input || !inputBusy) return true;
+        blocked.add(item.key);
+        return false;
+      });
       if (i < 0) return;
       const [job] = waiting.splice(i, 1);
       active.add(job.key);
+      if (job.input) inputBusy = true;
       job.start();
     }
   }
 
-  function schedule(key: string, fn: (home: string) => Promise<Result>): Promise<Result> {
+  function schedule(key: string, input: boolean, fn: (home: string) => Promise<Result>): Promise<Result> {
     if (closed) refuse("ENGINE_CLOSED", "The support session ended.");
     if (waiting.length >= LIMITS.queuedDesktop) refuse("DESKTOP_BUSY", "Desktop queue full. Nothing was sent.");
     return new Promise<Result>((resolve, reject) => {
       waiting.push({
-        key,
+        key, input,
         cancel: () => reject(new Refusal("ENGINE_CLOSED", "The support session ended.")),
         start: () => {
           Promise.resolve().then(() => {
@@ -656,6 +666,7 @@ export function createEngine(options: EngineOptions): Engine {
             return fn(homes.get(key) ?? stateRoot);
           }).finally(() => {
             active.delete(key);
+            if (input) inputBusy = false;
             if (!currentSnapshot.has(key)) releaseHome(key);
             pump();
           }).then(resolve, reject);
@@ -723,21 +734,21 @@ export function createEngine(options: EngineOptions): Engine {
   async function handle(req: EngineRequest): Promise<Result> {
     switch (req.op) {
       case "launch":
-        return schedule("", async () => {
+        return schedule("", true, async () => {
           if (!options.launchInstalled) refuse("UNAVAILABLE", "Launching applications requires the desktop host.");
           const error = await options.launchInstalled(req.app);
           if (error) refuse("LAUNCH_FAILED", error);
           return {ok:true, app:req.app, next:"Launch requested. List windows to verify startup before interacting."};
         });
       case "surface":
-        return schedule("", async () => {
+        return schedule("", true, async () => {
           if (!isWindows && req.surface !== "notification-center") refuse("UNAVAILABLE", "This surface is available on Windows.");
           const env = await desktop(["open-system-surface", "--surface", req.surface], DESKTOP_DEADLINE_MS.action);
           return actionResult(env, {surface:req.surface, next:"List windows again to find the new surface."});
         });
       case "press":
         if (!WINDOW_ID_RE.test(req.windowId)) refuse("INVALID_WINDOW_ID", "Use an id from windows.");
-        return schedule(req.windowId, async home => {
+        return schedule(req.windowId, true, async home => {
           const listed = await listWindows(home);
           if ("ok" in listed) return listed;
           const win = listed.visible.find(w => w.windowId === req.windowId);
@@ -749,13 +760,13 @@ export function createEngine(options: EngineOptions): Engine {
           return actionResult(env, {windowId:req.windowId});
         });
       case "scroll": case "rightClick":
-        return schedule(refWindow(req.ref), async home => {
+        return schedule(refWindow(req.ref), true, async home => {
           refWindow(req.ref);
           const args = req.op === "scroll" ? ["scroll", req.ref, "--direction", req.direction, "--amount", String(req.amount)] : ["right-click", req.ref];
           return actionResult(await desktop(args, DESKTOP_DEADLINE_MS.action, undefined, home), {ref:req.ref});
         });
       case "status":
-        return schedule("", async () => {
+        return schedule("", false, async () => {
           const env = await desktop(["status"], DESKTOP_DEADLINE_MS.status);
           if (env.ok !== true) return pickError(env);
           const d = (env.data ?? {}) as Record<string, unknown>;
@@ -766,7 +777,7 @@ export function createEngine(options: EngineOptions): Engine {
           return out;
         });
       case "windows":
-        return schedule("", async () => {
+        return schedule("", false, async () => {
           const listed = await listWindows();
           if ("ok" in listed) return listed;
           return { ok: true, windows: listed.visible, hiddenWindows: listed.hidden, next: "Snapshot a windowId to get its controls and refs." };
@@ -774,7 +785,7 @@ export function createEngine(options: EngineOptions): Engine {
       case "snapshot": {
         const windowId = req.windowId;
         if (!WINDOW_ID_RE.test(windowId)) refuse("INVALID_WINDOW_ID", "Use a windowId from the windows op.");
-        return schedule(windowId, async (home) => {
+        return schedule(windowId, false, async (home) => {
           // Re-list now: the window must exist and belong to an unprotected process.
           const listed = await listWindows(home);
           if ("ok" in listed) return listed;
@@ -828,7 +839,7 @@ export function createEngine(options: EngineOptions): Engine {
         });
       }
       case "click": {
-        return schedule(refWindow(req.ref), async (home) => {
+        return schedule(refWindow(req.ref), true, async (home) => {
           const ref = req.ref;
           refWindow(ref); // A queued snapshot may have replaced it.
           const env = await desktop(["click", ref, "--timeout-ms=5000"], DESKTOP_DEADLINE_MS.action, undefined, home);
@@ -837,7 +848,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       case "setValue": {
         if (Buffer.byteLength(req.text, "utf8") > LIMITS.textBytes) refuse("TEXT_TOO_LARGE", `Text is limited to ${LIMITS.textBytes} bytes.`);
-        return schedule(refWindow(req.ref), async (home) => {
+        return schedule(refWindow(req.ref), true, async (home) => {
           const ref = req.ref;
           refWindow(ref); // A queued snapshot may have replaced it.
           // Text goes through stdin: never parsed as a flag, never visible in process arguments.
