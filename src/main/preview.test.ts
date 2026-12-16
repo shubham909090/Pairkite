@@ -56,3 +56,27 @@ for (const outcome of ['verified','modified','truncated','cancelled','changed on
     assert.equal(installed,Number(outcome==='verified'));
   });
 }
+
+
+test('Mac removes its preview ZIP on normal quit and after installation',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'pairkite-mac-staging-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const app='Pairkite-0.4.0-arm64-mac.zip';
+  const data=payload.replace(file,app);
+  const metadata=JSON.stringify({payload:data,signature:sign(null,Buffer.from(data),privateKey).toString('base64')});
+  const u=previewUpdater({current:'0.3.1',target:'darwin-arm64',root,busy:()=>false,
+    async get(url){
+      if(url===RELEASES_API) return Response.json([{tag_name:'v0.4.0'}]);
+      return new Response(url.endsWith('.json')?metadata:bytes);
+    },
+    async install(path){assert.equal(readFileSync(path).length,bytes.length);}
+  },pem);
+  for(const quit of [true,false]) {
+    await u.check();
+    await u.download(()=>{}).done;
+    assert.equal(readdirSync(root).length,1);
+    if(quit) u.discard?.();
+    else await u.install();
+    assert.deepEqual(readdirSync(root),[]);
+  }
+});

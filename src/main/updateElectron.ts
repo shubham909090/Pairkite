@@ -53,7 +53,9 @@ export function createAppUpdates(options: {
           if (error) throw new Error(error);
         } else {
           const bundle = path.resolve(process.execPath,'../../..');
-          await replaceMacBundle(file,version,bundle,()=>app.relaunch({execPath:process.execPath}),
+          const args = app.commandLine.hasSwitch('user-data-dir')
+            ? ['--user-data-dir=' + path.resolve(app.getPath('userData'))] : [];
+          await replaceMacBundle(file,version,bundle,()=>app.relaunch({execPath:process.execPath,args}),
             cleanup=>app.once('will-quit',cleanup));
         }
         app.quit();

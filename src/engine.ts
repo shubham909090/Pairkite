@@ -588,6 +588,9 @@ export function createEngine(options: EngineOptions): Engine {
   const children = new Set<Proc>();
   // windowId -> its current snapshot; snapshotId -> refs it returned.
   const currentSnapshot = new Map<string, string>();
+  // Remember only which reader worked, never content. Chromium may spend
+  // the full eight seconds waiting on every read of a small, complete UI.
+  const thinOwners = new Map<string, Json>();
   const snapshotRefs = new Map<string, { windowId: string; refs: Set<string> }>();
   let closed = false;
   // Each window has its own native refmap. Never use an untrusted window ID as a path.
@@ -625,6 +628,7 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   function releaseHome(key: string): void {
+    thinOwners.delete(key);
     const home = homes.get(key);
     if (!home) return;
     homes.delete(key);
@@ -792,15 +796,20 @@ export function createEngine(options: EngineOptions): Engine {
           const win = listed.visible.find((w) => w.windowId === windowId);
           if (!win) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
           const snapshotArgs = ["snapshot", `--window-id=${windowId}`, `--max-depth=${LIMITS.snapshotDepth}`, "--timeout-ms=8000"];
-          // The normal snapshot runs first so apps that need renderer activation still get it.
-          let env = await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
-          if (env.ok !== true && isStillThinAfterSettle(env)) {
-            // agent-desktop's Windows heuristic can call an already-accessible Chromium/Electron
-            // tree thin. One bounded re-read with its documented --force-electron-a11y (skips only
-            // that heuristic: no focus, input or permission change) is accepted only if it shows
-            // real rendered content; a truly empty shell keeps the original error.
+          const readPublished = async () => {
             const forced = await desktop([...snapshotArgs, "--force-electron-a11y"], DESKTOP_DEADLINE_MS.snapshot, undefined, home);
-            if (forced.ok === true && hasRenderedContent((forced.data as Record<string, unknown> | undefined)?.tree)) env = forced;
+            return forced.ok === true && hasRenderedContent((forced.data as Record<string, unknown> | undefined)?.tree) ? forced : undefined;
+          };
+          // On the first observation allow the native activation pass. After
+          // a proven false positive, try a fresh published tree first. A
+          // recycled window or a reload must still get normal activation.
+          const known = thinOwners.has(windowId) && thinOwners.get(windowId) === win.pid;
+          thinOwners.delete(windowId);
+          let published = known ? await readPublished() : undefined;
+          let env = published ?? await desktop(snapshotArgs, DESKTOP_DEADLINE_MS.snapshot, undefined, home);
+          if (env.ok !== true && isStillThinAfterSettle(env)) {
+            published = await readPublished();
+            if (published) env = published;
           }
           if (env.ok !== true) return pickError(env);
           const d = (env.data ?? {}) as Record<string, unknown>;
@@ -815,6 +824,7 @@ export function createEngine(options: EngineOptions): Engine {
           if (previous) snapshotRefs.delete(previous);
           currentSnapshot.delete(windowId);
           currentSnapshot.set(windowId, snapshotId);
+          if (published) thinOwners.set(windowId, win.pid);
           snapshotRefs.set(snapshotId, { windowId, refs });
           while (currentSnapshot.size > LIMITS.trackedWindows) {
             // Never remove a refmap from underneath a running action.

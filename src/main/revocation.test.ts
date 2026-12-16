@@ -266,6 +266,17 @@ describe('agent IPC hardening', () => {
     }
   });
 
+  it('reports a stalled local session lookup without claiming a disconnect or replaying a command', async () => {
+    const server = new AgentIpcServer(dir, async () => new Promise<never>(() => {}));
+    const endpoint = await server.start();
+    try {
+      await assert.rejects(callAgentIpc(endpoint, { kind: 'session' }, 40), /system prompt.*status is unknown/);
+      await assert.rejects(callAgentIpc(endpoint, { kind: 'engine' }, 40), /Timed out waiting for Pairkite/);
+    } finally {
+      server.stop();
+    }
+  });
+
   it('a missing endpoint is an IpcUnavailableError, catchable by an async caller', async () => {
     const empty = mkdtempSync(path.join(dir, 'none-'));
     assert.throws(() => readEndpoint(empty), IpcUnavailableError);

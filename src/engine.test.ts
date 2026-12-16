@@ -51,7 +51,7 @@ switch (argv[0]) {
       process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: "snapshot", error: { code: "ACTION_FAILED", message: "The Chromium tree is still thin after its accessibility build settled", suggestion: "Pass --force-electron-a11y to read the tree as the application publishes it, or raise --timeout-ms if the application is still building it" } }));
       break;
     }
-    if (mode === "thin-empty-shell") {
+    if (mode === "thin-empty-shell" || (mode === "thin-reload" && n >= 3)) {
       out({ app: "Shell", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Shell" },
         tree: { role: "window", name: "Shell", children: [
           { ref_id: "@" + id + ":e1", role: "button", name: "Close" },
@@ -59,7 +59,7 @@ switch (argv[0]) {
         ] } });
       break;
     }
-    if (mode === "thin-accessible") {
+    if (mode === "thin-accessible" || mode === "thin-reload") {
       out({ app: "Fixture", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Fixture" },
         tree: { role: "window", name: "Fixture", children: [{ role: "group", children: [{ role: "document", name: "Fixture", children: [
           { ref_id: "@" + id + ":e1", role: "button", name: "Pay" },
@@ -177,6 +177,20 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     assert.deepEqual(snapshotCalls(), [normal, [...normal, "--force-electron-a11y"]]);
     const pay = snap.controls.find((c) => c.name === "Pay")!.ref!;
     assert.equal(((await ok.run({ op: "click", ref: pay })) as { ok: boolean }).ok, true);
+
+    const fresh = await ok.run({op:"snapshot",windowId:"w-pos"}) as {snapshotId:string};
+    assert.equal(fresh.snapshotId,"snap3");
+    assert.deepEqual(snapshotCalls().slice(2), [[...normal, "--force-electron-a11y"]]);
+    assert.equal(((await ok.run({op:"click",ref:pay})) as {error:{code:string}}).error.code, "STALE_REF");
+
+    rmSync(log, {force:true});
+    process.env.FAKE_AD_MODE = "thin-reload";
+    const reload = engine();
+    delete process.env.FAKE_AD_MODE;
+    await reload.run({op:"snapshot",windowId:"w-pos"});
+    const empty = await reload.run({op:"snapshot",windowId:"w-pos"}) as {ok:boolean};
+    assert.equal(empty.ok,false);
+    assert.deepEqual(snapshotCalls().slice(2), [[...normal, "--force-electron-a11y"], normal, [...normal, "--force-electron-a11y"]]);
 
     rmSync(log, { force: true });
     process.env.FAKE_AD_MODE = "thin-empty-shell";

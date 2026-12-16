@@ -1,6 +1,6 @@
 import {createHash, verify} from 'node:crypto';
 import {createWriteStream, mkdtempSync, rmSync, createReadStream} from 'node:fs';
-import {join} from 'node:path';
+import {join, dirname} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {CancelledError, newestRelease, RELEASES_API, RELEASES_URL, type SignedUpdater} from './updates';
 import publicKey from './updatePublicKey.json';
@@ -61,9 +61,18 @@ export function previewUpdater(opts:{
 }, key=publicKey.pem): SignedUpdater {
   let info:PackageInfo|undefined;
   let staged:string|undefined;
+  // Only remove a staging directory created by this updater. Windows needs
+  // its installer after Pairkite exits, so ownership passes to the shell.
+  const discard = () => {
+    if (!staged) return;
+    try { rmSync(dirname(staged), { recursive:true, force:true }); } catch { /* best effort */ }
+    staged = undefined;
+  };
   const url = (version:string,file:string) => RELEASES_URL+'/download/v'+version+'/'+file;
   return {
+    discard,
     async check() {
+      discard();
       info = undefined;
       const releases = JSON.parse(await read(await opts.get(RELEASES_API,AbortSignal.timeout(20000)), 4_000_000));
       if (!Array.isArray(releases)) throw new Error('Invalid release feed');
@@ -106,9 +115,19 @@ export function previewUpdater(opts:{
     },
     async install() {
       if (!info || !staged) throw new Error('Download missing');
-      await checkFile(staged,info);
-      if (opts.busy()) throw new CancelledError();
-      await opts.install(staged,info.version);
+      const file = staged;
+      await checkFile(file,info);
+      if (staged !== file || opts.busy()) throw new CancelledError();
+      const handoff = opts.target === 'win32-x64';
+      if (handoff) staged = undefined;
+      try {
+        await opts.install(file,info.version);
+      } catch (error) {
+        if (handoff) staged = file;
+        throw error;
+      } finally {
+        discard();
+      }
     }
   };
 }

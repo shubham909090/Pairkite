@@ -221,6 +221,7 @@ async function main(): Promise<number> {
     log(`PASS windows: fixture window id ${windowId}`);
 
     // 2. Snapshot the fixture window and pick its refs.
+    const firstStart = performance.now();
     const snap = await run({ op: 'snapshot', windowId }).catch((failure) => {
       // Only on the disposable runner, inspect the fixture's UIA roles when activation fails.
       // No titles, values, window contents or stable refs are logged.
@@ -237,6 +238,7 @@ async function main(): Promise<number> {
       throw failure;
     });
     if (snap?.windowId !== undefined && snap.windowId !== windowId) throw new Error('snapshot returned a different window');
+    const firstMs = Math.round(performance.now() - firstStart);
     const nodes: Node[] = Array.isArray(snap?.controls) ? snap.controls : [];
     if (!nodes.length && snap?.tree) findNode(snap.tree, (n) => (nodes.push(n), false));
     verifyFixtureTitle(target, ready.supportTitle, nodes);
@@ -264,7 +266,13 @@ async function main(): Promise<number> {
     log(`PASS click: button handler ran once, decoy kept focus (delivery ${clickRes?.delivery ?? 'n/a'})`);
 
     // 5. A stale ref from before a new snapshot must be refused, and nothing must reach the DOM.
-    await run({ op: 'snapshot', windowId });
+    const nextStart = performance.now();
+    const fresh = await run({ op: 'snapshot', windowId });
+    const nextMs = Math.round(performance.now() - nextStart);
+    if (!fresh.controls?.some((c: Node) => c.name?.includes('QA Apply') && refOf(c) && refOf(c) !== buttonRef)) {
+      throw new Error('New snapshot did not return a fresh QA Apply control');
+    }
+    log('Verified window read times in ms, initial ' + firstMs + ', repeat ' + nextMs);
     const stale = await withTimeout(Promise.resolve(engine.run({ op: 'click', ref: buttonRef })), 'stale click');
     if ((stale as any)?.ok !== false) throw new Error(`stale ref was accepted: ${JSON.stringify(stale)}`);
     s = await fixture.state();

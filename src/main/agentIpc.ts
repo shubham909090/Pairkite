@@ -249,13 +249,21 @@ export function readEndpoint(userDataDir: string): Endpoint {
 }
 
 /** One request per connection keeps the client trivial and failure modes obvious. */
-export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs = 15 * 60 * 1000): Promise<unknown> {
+export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs?: number): Promise<unknown> {
+  // Session is a local status lookup. Never wait through a blocked OS dialog
+  // as if this were a terminal command awaiting a person's decision.
+  const session = (request as { kind?: unknown } | null)?.kind === 'session';
+  const deadline = timeoutMs ?? (session ? 5000 : 15 * 60 * 1000);
   return new Promise((resolve, reject) => {
     const socket = net.connect(endpoint.path);
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new Error('Timed out waiting for Pairkite.'));
-    }, timeoutMs);
+      reject(new Error(session
+        ? 'Pairkite is not responding. Check this computer for a system prompt' +
+          (process.platform === 'darwin' ? ' such as Pairkite Safe Storage in Keychain' : '') +
+          ', then check the session again. Connection status is unknown.'
+        : 'Timed out waiting for Pairkite.'));
+    }, deadline);
     const finish = (fn: () => void) => {
       clearTimeout(timer);
       socket.destroy();

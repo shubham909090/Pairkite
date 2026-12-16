@@ -124,6 +124,7 @@ export interface SignedUpdater {
   download(onProgress: (percent: number) => void): { done: Promise<void>; cancel(): void };
   /** Quits and installs the downloaded update, then relaunches. */
   install(): void | Promise<void>;
+  discard?(): void;
 }
 
 export class CancelledError extends Error {}
@@ -174,6 +175,7 @@ export class UpdateController {
 
   stop(): void {
     this.stopped = true;
+    void this.signed?.then(updater => updater.discard?.()).catch(() => {});
     this.clear();
     this.download?.cancel();
   }
