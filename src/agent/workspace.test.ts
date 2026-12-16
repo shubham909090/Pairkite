@@ -331,3 +331,16 @@ test('CLI options', () => {
   assert.throws(() => parseCliArgs(['windows', '--bogus']), /Unknown option/);
   assert.throws(() => parseCliArgs(['snapshot', '--interactive']), /Missing/);
 });
+
+test('CLI and MCP launch reach the host, preserving name validation and refusing filters', async () => {
+  const { send, sent } = fakeHost();
+  const ws = new AgentWorkspace();
+  const launch = TOOLS.find(t => t.name === 'remote_launch')!;
+  const args = parseCliArgs(['launch', 'Gaurav', 'POS', 'Hub']);
+  assert.ok(args.kind === 'engine');
+  await ws.run(args, send);
+  await ws.run(launch.toRequest({app:'Calculator'}), send);
+  await assert.rejects(ws.run(engine({ op:'launch', app:'Calculator', query:'x' }),send), /no extra/);
+  await assert.rejects(ws.run(engine({ op:'launch', app:'../Calculator' }),send), /installed application/);
+  assert.deepEqual(sent, [{op:'launch',app:'Gaurav POS Hub'}, {op:'launch',app:'Calculator'}]);
+});

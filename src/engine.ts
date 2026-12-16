@@ -8,7 +8,8 @@ import { navigation, type Navigation } from './shared/navigation';
 //     (window IDs and refs from this engine's own current snapshots only), and
 //   - one-shot shell commands, each approved locally (exact text) before it runs.
 //
-// This file itself opens no network connection, never adds `--headed`, never asks
+// Only an explicit, allowlisted system panel request can use foreground mode.
+// This file itself opens no network connection and never asks
 // the OS for permissions and never elevates. An approved shell command runs with
 // the signed-in user's rights and can do anything that user can, network included.
 // Grant checks and session prompts live outside this file.
@@ -747,7 +748,7 @@ export function createEngine(options: EngineOptions): Engine {
       case "surface":
         return schedule("", true, async () => {
           if (!isWindows && req.surface !== "notification-center") refuse("UNAVAILABLE", "This surface is available on Windows.");
-          const env = await desktop(["open-system-surface", "--surface", req.surface], DESKTOP_DEADLINE_MS.action);
+          const env = await desktop(["open-system-surface", "--surface", req.surface, "--headed"], DESKTOP_DEADLINE_MS.action);
           return actionResult(env, {surface:req.surface, next:"List windows again to find the new surface."});
         });
       case "press":

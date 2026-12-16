@@ -74,7 +74,7 @@ switch (argv[0]) {
       ] } });
     break;
   }
-  case "press": case "right-click": case "scroll": case "click":
+  case "open-system-surface": case "press": case "right-click": case "scroll": case "click":
   case "set-value": out({ action: argv[0], disposition: { delivery: "delivered_verified", retry: "unsafe" } }); break;
   default: process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: argv[0], error: { code: "INVALID_ARGS", message: "unexpected", disposition: { delivery: "not_delivered", retry: "safe" } } }));
 }
@@ -203,6 +203,17 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     assert.equal(snapshotCalls().length, 2, "bounded: one forced re-read only");
     assert.equal(((await shell.run({ op: "click", ref: "@snap2:e1" })) as { error: { code: string } }).error.code, "STALE_REF");
     assert.ok(calls().every((c) => !c.argv.includes("--headed")));
+  });
+
+  test("only an explicit system panel requests foreground mode", async () => {
+    rmSync(log, {force:true});
+    const e = engine();
+    assert.equal((await e.run({op:"surface", surface:"notification-center"}) as {ok:boolean}).ok, true);
+    await e.run({op:"surface",surface:"notification-center --force"});
+    await e.run({op:"snapshot",windowId:"w-pos"});
+    assert.deepEqual(calls().filter(c => c.argv.includes("--headed")).map(c => c.argv), [
+      ["open-system-surface","--surface","notification-center","--headed"]
+    ]);
   });
 
   test("agent-desktop state is private, unshared and removed on close", async () => {

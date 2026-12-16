@@ -41,7 +41,7 @@ Drag the floating bar by its grip. Collapse it to a small live indicator that ke
 
 The [native test](../qa/native/README.md) passed on Windows x64 and Apple silicon. It keeps one window in front while the agent fills a field and presses a button in another. The [paired test](../qa/session/README.md) repeats that through MCP and checks that revoking access blocks another click.
 
-The engine targets a window and controls exposed by macOS Accessibility or Windows UI Automation. It requests background actions without injecting global mouse or keyboard input. Some apps lack accessible controls, change focus, display dialogs, or reject background actions. The agent gets an error when an action is unsupported. There is no video feed or coordinate-click fallback.
+The engine targets a window and controls exposed by macOS Accessibility or Windows UI Automation. Ordinary control actions use background mode. Opening an app or system panel may take focus. Only an explicit system panel request enables foreground mode for that operation. Some apps lack accessible controls, change focus, display dialogs, or reject background actions. The agent gets an error when an action is unsupported. There is no video feed or coordinate-click fallback.
 
 Both people see changes to the **same window and data**. For independent work, use a separate test window or profile with a separate test database. A second window attached to live data can still change live records. A locked desktop, Windows UAC consent screen and elevated windows are outside the supported workflow. The person at the computer handles OS permissions locally.
 

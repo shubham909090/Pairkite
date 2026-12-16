@@ -136,7 +136,9 @@ export class AgentWorkspace {
   async run(local: LocalRequest, send: Send): Promise<unknown> {
     if (local.kind !== 'engine') throw new Error('Unknown request');
     const raw = local.request;
-    const extended = isObj(raw) && EXTRA_FIELDS.some((k) => raw[k] !== undefined);
+    // "app" names the launch target. Only windows/snapshot use it as a filter.
+    const extended = isObj(raw) && EXTRA_FIELDS.some(k =>
+      raw[k] !== undefined && !(raw.op === 'launch' && k === 'app'));
     const generation = this.generation;
     const step = async (request: Obj): Promise<unknown> => {
       if (generation !== this.generation) throw new SessionChanged();
