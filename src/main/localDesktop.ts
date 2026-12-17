@@ -41,7 +41,8 @@ export class LocalDesktop {
     }
     if(req?.kind!=='engine'||!req.request)throw Error('Use a local desktop command.');
     if(this.active>=16)throw Error('Local queue full. Nothing was sent.');
-    if(!host.isActive||host.ownerControl)throw Error('Access paused or ended. Nothing was sent.');
+    if(!host.isActive)throw Error('Local access ended. Nothing was sent. Check the local session.');
+    if(host.ownerControl)throw Error('The owner has control. Nothing was sent. Wait for handback with local wait, then take fresh snapshots.');
     const agent=worker(req.request.agent);
     const token=this.generation;
     const send=async (step:EngineRequest)=>{
