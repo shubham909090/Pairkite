@@ -12,18 +12,18 @@
   },
   "rust": {
     "dmg": {
-      "bytes": 11166560,
-      "sha256": "f408457917677c38f7afb6de07c758b28c12e9d26233371004f52b7075efecfd"
+      "bytes": 11252680,
+      "sha256": "91cfadfef5e9122ea25e169d3ffa811546083da58128fa99a89563c06202d7d5"
     },
     "nsis": {
-      "bytes": 6421284,
-      "sha256": "60aabd77d03d9aa6c6be6c27037b8e1b46835ab6eca503a7766a5c6fb77da631"
+      "bytes": 6467236,
+      "sha256": "6fc2f72640b1d7d64125f8780906d8395be37dcb54cc6b9e1e06ff598f0ef23c"
     },
-    "windowsArchiveFilesBytes": 21624519,
+    "windowsArchiveFilesBytes": 21789287,
     "windowsFiles": {
       "zoop.exe": {
-        "bytes": 16909312,
-        "sha256": "b01edfd455d7ecc3fb8aaf94867715589b4a968892a0dbb1633d52525dc600df"
+        "bytes": 17072128,
+        "sha256": "3c95c85267003b4d19ea346b427649d4f1ee1354ccd832623845d7d9a2e57a58"
       },
       "PairkitePoint.exe": {
         "bytes": 7680,
@@ -46,8 +46,8 @@
         "sha256": "50d64d7eb1bc84e622079ebe5250c7d4910e8e9ea372c399ff5b67f0a05c0682"
       },
       "SKILL.md": {
-        "bytes": 13051,
-        "sha256": "f91373298628b81806ba705a0bf9dca166825c3c4124d7e069625d01833e7b11"
+        "bytes": 15003,
+        "sha256": "d66fb1d37a6f5a98c4eee02753f5078d6625b7a742eb57075fab7cae5758e341"
       }
     }
   },

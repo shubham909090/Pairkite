@@ -56,6 +56,11 @@ try {
     } until ($state.uiReady -and $state.barReady)
     Invoke-ZoopCheck "local windows" $false
     Invoke-ZoopCheck "history" $false
+    Invoke-ZoopCheck "snapshot w-1 --visual-fallback" $false
+    Invoke-ZoopCheck "local snapshot w-1 --visual-fallback" $false
+    Invoke-ZoopCheck "batch focus w-1 press w-1 ctrl+l find w-1 Address" $false
+    Invoke-ZoopCheck "record start" $false
+    Invoke-ZoopCheck "local record start" $false
     Invoke-ZoopCheck "windows" $false
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw "Quit failed" }
     if (Test-Path -LiteralPath $endpoint) { throw "Stale endpoint" }

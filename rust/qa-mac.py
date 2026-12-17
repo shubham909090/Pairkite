@@ -79,9 +79,19 @@ def measure(exe,client,rust):
             assert run(exe,"--cli","guide")==Path("skills/pairkite/SKILL.md").read_bytes()
             msgs=[{"id":i+1,"method":m} for i,m in enumerate(["initialize","tools/list","resources/list"])]
             msgs.append({"id":4,"method":"resources/read","params":{"uri":"windowharbor://guide"}})
+            for i,(name,arguments) in enumerate([
+                ("remote_snapshot",{"windowId":"w-1","visualFallback":True}),
+                ("remote_batch",{"steps":[{"op":"window","action":"focus","windowId":"w-1"}]}),
+                ("remote_visual",{"action":"record-start"}),("local_history",{})]):
+                msgs.append({"id":i+5,"method":"tools/call","params":{"name":name,"arguments":arguments}})
             replies=subprocess.check_output([exe,flag,"--mcp"],input=b''.join(json.dumps(m).encode()+b'\n' for m in msgs),env=env,timeout=5)
             values=[json.loads(v)["result"] for v in replies.splitlines()]
             assert len(values[1]["tools"])>=16 and values[3]["contents"][0]["text"].startswith("---")
+            specs={tool["name"]: tool["inputSchema"] for tool in values[1]["tools"]}
+            assert "visualFallback" in specs["remote_snapshot"]["properties"]
+            assert len(values)==8 and all(r["isError"] for r in values[4:])
+            for args in [["snapshot","w-1","--visual-fallback"],["batch","focus","w-1","press","w-1","ctrl+l","find","w-1","Address"]]:
+                run(exe,"--cli",*args,ok=False)
         if rust:
             status=request(ep,ep["token"],{"kind":"session"})["result"]
             assert status["barReady"] and status["uiReady"],status

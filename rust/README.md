@@ -31,6 +31,8 @@ ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=960x540:rate=12 \
   cargo clippy --locked --release --all-targets -- -D warnings
   ZOOP_TEST_WEBM="$work/test.webm" cargo test --locked --release
 )
+bash rust/qa-views.sh
+bash rust/qa-movie.sh
 bash rust/package-mac.sh
 ```
 
@@ -74,19 +76,21 @@ On a clean disposable x64 Windows VM, disconnect the network and run the followi
 
 ## Local observations
 
+See the [Windows demonstration follow-up](DEMO.md) for the new consent, capture, focus, and batch contracts, timing evidence and outstanding native checks.
+
 [Raw measurements](evidence/measurements.json), [package evidence](evidence/artifacts.json), [checksums](evidence/SHA256SUMS) and [test record](evidence/checks.txt) cover the builds from 17 December 2026. Sizes are regular file bytes. Mac totals exclude symlinks. Windows payload totals exclude generated uninstallers and independently provided OS components.
 
 | Observed quantity | Electron 0.6.2 | Rust Lab |
 |---|---:|---:|
-| Mac DMG bytes | 115,169,236 | 11,166,560 |
-| Mac ZIP bytes | 121,229,382 | 10,063,491 |
-| Mac extracted app bytes | 278,903,193 | 29,514,987 |
-| Windows setup bytes | 108,830,527 | 6,421,284 |
-| Windows archive payload bytes | 348,201,270 | 21,624,519 |
-| Mac median launch to first authenticated status, 3 runs | 197.17 ms | 182.48 ms |
-| Mac median fresh CLI session query, 15 runs | 145.63 ms | 7.66 ms |
+| Mac DMG bytes | 115,169,236 | 11,252,680 |
+| Mac ZIP bytes | 121,229,382 | 10,145,899 |
+| Mac extracted app bytes | 278,903,193 | 29,658,475 |
+| Windows setup bytes | 108,830,527 | 6,467,236 |
+| Windows archive payload bytes | 348,201,270 | 21,789,287 |
+| Mac median launch to first authenticated status, 3 runs | 193.73 ms | 179.02 ms |
+| Mac median fresh CLI session query, 15 runs | 140.30 ms | 5.75 ms |
 
-The Mac trials alternated order on the same machine. They used fresh profiles and normal filesystem caches. First status can precede a responsive UI. Process-tree samples at three seconds omit system-managed WebKit services and include a different number of processes. They cannot establish comparable total memory or CPU. No physical cold-start, desktop workload latency, recording overhead, Windows installed footprint or Windows runtime measurements are available.
+The Mac trials alternated order on the same machine. They used fresh profiles and normal filesystem caches. First status can precede a responsive UI. Process-tree samples at three seconds omit system-managed WebKit services and include a different number of processes. They cannot establish comparable total memory or CPU. No physical cold-start, production desktop workload latency, recording overhead, Windows installed footprint or Windows runtime measurements are available.
 
 ## RC decision checklist
 

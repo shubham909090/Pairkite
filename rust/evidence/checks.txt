@@ -1,14 +1,14 @@
-Zoop Lab 0.7.0-dev.1 • macOS arm64 • 2026-12-17
-npm run check (tsc --noEmit and src tests)
-1..268
-# tests 295
+Zoop Lab 0.7.0-dev.1, 17 December 2026, local macOS arm64
+npm run check
+1..277
+# tests 304
 # suites 8
-# pass 295
+# pass 304
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 5853.037125
+# duration_ms 5534.93525
 node --test scripts/relay/*.test.mjs qa/packaged/native-resources.test.cjs
 1..22
 # tests 22
@@ -18,114 +18,74 @@ node --test scripts/relay/*.test.mjs qa/packaged/native-resources.test.cjs
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 168.924708
-Rust release tests with ZOOP_TEST_WEBM set to a 455298-byte synthetic VP8 fixture
-running 20 tests
+# duration_ms 153.452583
+TypeScript proof vectors matched rust/contract.json
+cargo fmt --all -- --check passed
+cargo clippy --locked --release --all-targets -- -D warnings
+    Finished `release` profile [optimized] target(s) in 1.47s
+cargo clippy --locked --release --all-targets --target x86_64-pc-windows-gnullvm -- -D warnings
+    Finished `release` profile [optimized] target(s) in 1.56s
+cargo test --release --locked with ZOOP_TEST_WEBM
+running 27 tests
+test engine::fixture::views ... ignored, run through qa-views.sh on Mac
 test capture::permissions ... ok
 test cli::verbatim ... ok
-test engine::tests::query_in_long_text ... ok
-test auth::tests::vectors ... ok
-test devices::sealed ... ok
+test cli::scoped_visual_option ... ok
+test capture::fallback_target ... ok
 test auth::tests::electron_contract ... ok
 test engine::tests::privacy ... ok
+test auth::tests::vectors ... ok
+test engine::tests::query_in_long_text ... ok
+test movie::tests::native_fixture ... ignored, run with rust/qa-movie.sh
+test devices::sealed ... ok
 test engine::tests::boundaries ... ok
+test cli::shorthand ... ok
+test recording::actual_container_and_hold_clock ... ok
+test movie::tests::reject_invalid ... ok
 test tests::origins ... ok
 test tests::peer_names ... ok
 test ipc::reject_link_and_loose_file ... ok
 test tests::scopes ... ok
-test setup::config_guard ... ok
 test migration::backup ... ok
-test relay::pinned_loopback_disconnect ... ok
+test setup::config_guard ... ok
 test tests::history_lifetime ... ok
-test engine::tests::stop_running ... ok
+test relay::pinned_loopback_disconnect ... ok
 test recording::ordered_transfer ... ok
+test engine::tests::stop_running ... ok
 test engine::shell_backpressure ... ok
 test engine::snapshot_scoping_and_single_delivery ... ok
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
-cargo fmt --all -- --check passed
-cargo clippy --locked --release --all-targets -- -D warnings passed on arm64 Mac
-cargo clippy --locked --release --all-targets --target x86_64-pc-windows-gnullvm -- -D warnings passed (cross-check only)
-node_modules/.bin/tsx rust/compat.ts passed
-qa-mac.py passed including offline Node client and SDK. Raw process samples are in measurements.json.
-qa-artifacts.py passed. Size and checksum results are in artifacts.json.
-Windows x64 cross-build archive test and contents
-Testing archive: Zoop-Lab-Setup-x64.exe
---
-Path = Zoop-Lab-Setup-x64.exe
-Type = Nsis
-Physical Size = 6421284
-Method = LZMA:23
-Solid = +
-Headers Size = 19670
-Embedded Stub Size = 51200
-SubType = NSIS-3 Unicode
 
+test result: ok. 25 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+bash rust/qa-views.sh
+test engine::fixture::views ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 1.15s
+bash rust/qa-movie.sh
+Transferred 44 fragments, duration 3406 ms
+test movie::tests::native_fixture ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.01s
+AVFoundation decoded three random seeks including the last 50 ms
+Transferred 27 fragments, duration 2000 ms
+test movie::tests::native_fixture ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.01s
+{"draws": 13, "duration": 3431, "wall": 4780, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "seconds": 3.406, "decoded": 10, "privateFrames": 0, "seek": true}
+bash rust/package-mac.sh
+Generated DMG is VALID
+bash rust/package-windows.sh
 Everything is Ok
-
 Files: 8
-Size:       21624519
-Compressed: 6421284
-
-7-Zip (z) 24.09 (arm64) : Copyright (c) 1999-2024 Igor Pavlov : 2024-11-28
- 64-bit arm_v:8.5-A locale=C.UTF-8 Threads:10 OPEN_MAX:1048575, ASM
-
-Scanning the drive for archives:
-1 file, 6421284 bytes (6271 KiB)
-
-Listing archive: Zoop-Lab-Setup-x64.exe
-
---
-Path = Zoop-Lab-Setup-x64.exe
-Type = Nsis
-Physical Size = 6421284
-Method = LZMA:23
-Solid = +
-Headers Size = 19670
-Embedded Stub Size = 51200
-SubType = NSIS-3 Unicode
-
-   Date      Time    Attr         Size   Compressed  Name
-------------------- ----- ------------ ------------  ------------------------
-2026-12-17 15:25:18 .....     16909312      6370080  zoop.exe
-2006-07-24 06:51:28 .....       160880               WebView2Loader.dll
-2026-12-17 15:25:04 .....      4483584               agent-desktop-win32-x64.exe
-2026-12-17 15:25:06 .....         7680               PairkitePoint.exe
-2026-12-17 14:44:30 .....        13051               SKILL.md
-2026-12-17 14:44:30 .....         1070               LICENSE
-2026-12-17 14:44:30 .....        48942               THIRD_PARTY_NOTICES.md
-                    .....                            Uninstall.exe
-------------------- ----- ------------ ------------  ------------------------
-2026-12-17 15:25:18           21624519      6370080  8 files
-PE imports for zoop.exe
-    DLL Name: USER32.dll
-    DLL Name: KERNEL32.dll
-    DLL Name: ole32.dll
-    DLL Name: shlwapi.dll
-    DLL Name: comctl32.dll
-    DLL Name: bcryptprimitives.dll
-    DLL Name: gdi32.dll
-    DLL Name: dwmapi.dll
-    DLL Name: ws2_32.dll
-    DLL Name: api-ms-win-core-synch-l1-2-0.dll
-    DLL Name: WebView2Loader.dll
-    DLL Name: api-ms-win-crt-stdio-l1-1-0.dll
-    DLL Name: api-ms-win-crt-locale-l1-1-0.dll
-    DLL Name: api-ms-win-crt-runtime-l1-1-0.dll
-    DLL Name: api-ms-win-crt-math-l1-1-0.dll
-    DLL Name: api-ms-win-crt-heap-l1-1-0.dll
-    DLL Name: api-ms-win-crt-private-l1-1-0.dll
-    DLL Name: api-ms-win-crt-string-l1-1-0.dll
-    DLL Name: shell32.dll
-    DLL Name: ADVAPI32.dll
-    DLL Name: iphlpapi.dll
-    DLL Name: oleaut32.dll
-    DLL Name: combase.dll
-    DLL Name: imm32.dll
-    DLL Name: ntdll.dll
-    DLL Name: msimg32.dll
-    DLL Name: api-ms-win-core-winrt-error-l1-1-0.dll
-    DLL Name: api-ms-win-crt-environment-l1-1-0.dll
-    DLL Name: crypt32.dll
-    DLL Name: bcrypt.dll
-    DLL Name: api-ms-win-crt-filesystem-l1-1-0.dll
-    DLL Name: api-ms-win-crt-convert-l1-1-0.dll
+Size:       21789287
+Compressed: 6467236
+python3 rust/qa-artifacts.py
+Mac image copy, signature, import, Windows package contents passed
+python3 rust/qa-mac.py
+0 {'firstStatusMs': 184.69, 'cliSessionMs': [6.33, 4.85, 4.85, 4.96, 4.99], 'processes': 1, 'rssKiB': 116256, 'cpuPercent': 0.0}
+1 {'firstStatusMs': 201.08, 'cliSessionMs': [150.8, 138.49, 140.12, 141.44, 139.22], 'processes': 4, 'rssKiB': 456272, 'cpuPercent': 0.0}
+1 {'firstStatusMs': 193.73, 'cliSessionMs': [153.86, 144.64, 140.3, 138.93, 140.34], 'processes': 4, 'rssKiB': 455120, 'cpuPercent': 0.0}
+0 {'firstStatusMs': 172.69, 'cliSessionMs': [10.73, 7.64, 6.07, 5.75, 5.38], 'processes': 1, 'rssKiB': 117376, 'cpuPercent': 0.0}
+0 {'firstStatusMs': 179.02, 'cliSessionMs': [11.47, 8.63, 6.62, 5.73, 5.29], 'processes': 1, 'rssKiB': 116976, 'cpuPercent': 0.0}
+1 {'firstStatusMs': 191.22, 'cliSessionMs': [154.24, 139.08, 138.87, 142.69, 138.53], 'processes': 4, 'rssKiB': 457088, 'cpuPercent': 0.0}
+Zoop-Lab-arm64.dmg: OK
+Zoop-Lab-arm64.zip: OK
+Zoop-Lab-Setup-x64.exe: OK
+No native Windows run. Mac signing was ad hoc. Windows EXE is unsigned.
