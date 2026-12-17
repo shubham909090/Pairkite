@@ -71,6 +71,7 @@ button.live {
   background: var(--red-soft); color: var(--live-ink);
   font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
 }
+#mic-grant:not([hidden]) { display:inline-flex; align-items:center; }
 button.live:disabled { opacity: 1; cursor: default; }
 .live .stop { display: none; flex: none; }
 button.live:enabled { cursor: pointer; padding-right: 7px; }

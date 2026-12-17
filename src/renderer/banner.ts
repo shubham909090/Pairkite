@@ -84,7 +84,7 @@ export function bannerSentence(helper: string, grants: Partial<Grants> | undefin
 
 let owner=false;
 let sharing=false;
-function render(state: { watching?:boolean; local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; resumeScreen?: string; running?: boolean; activity?: string }): void {
+function render(state: { mic?:boolean; watching?:boolean; local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; resumeScreen?: string; running?: boolean; activity?: string }): void {
   const helper = oneLineName(state.helperName);
   const allowed = grantChips(state.grants);
   const reconnecting = state.reconnecting === true;
@@ -106,7 +106,9 @@ function render(state: { watching?:boolean; local?: boolean; helperName: string;
   $('live-text').textContent = owner ? 'You' : reconnecting ? status.live : sharing ? stopping : compact?'Share':'Share screens';
   live.classList.toggle('sharing',sharing);
   live.toggleAttribute('disabled',owner||reconnecting);
-  live.title=sharing?'Stop screen sharing':'Open screen sharing and recording permissions';
+  const mic=sharing && !owner && !reconnecting && state.mic===true;
+  $('mic-grant').hidden=!mic;
+  live.title=mic?'Microphone enabled · Stop sharing':sharing?'Stop screen sharing':'Open screen sharing and recording permissions';
   live.setAttribute('aria-label',owner||reconnecting ? status.live : live.title);
   // "<name> can [See] [Use apps]": the live dot already says someone is connected.
   // Paused: "<name> is reconnecting…" with no chips, so nothing claims access is live.

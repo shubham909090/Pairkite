@@ -274,7 +274,7 @@ impl Core {
         self.overlay(app, false);
         let running = s.running.values().next_back().copied().unwrap_or("");
         emit(app, "host:running", json!(running));
-        b.emit_to("banner","zoop",json!({"channel":"banner:state","data":{"watching":self.capture.watching(),"activity":running,"helperName":s.name,"grants":s.grants,"collapsed":s.collapsed,"local":s.owner,"reconnecting":s.paused,"capture":if self.capture.recording{"Capturing"}else if self.capture.ready{"Sharing"}else{""},"resumeScreen":self.capture.state()}}))?;
+        b.emit_to("banner","zoop",json!({"channel":"banner:state","data":{"mic":self.capture.audio.sources[1],"watching":self.capture.watching(),"activity":running,"helperName":s.name,"grants":s.grants,"collapsed":s.collapsed,"local":s.owner,"reconnecting":s.paused,"capture":if self.capture.recording{"Capturing"}else if self.capture.ready{"Sharing"}else{""},"resumeScreen":self.capture.state()}}))?;
         Ok(())
     }
     fn ask(
@@ -697,6 +697,20 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                 .map_or_else(|| "/".into(), |n| n.to_string_lossy())
         })));
     }
+    if ch == "visual:micPermission" {
+        {
+            let state = app.state::<State>();
+            let c = state.lock().unwrap();
+            c.s.authorize(c.s.role, "visual")?;
+            ensure!(c.capture.ready && matches!(c.s.role, Role::Host | Role::Local));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" { fn zoop_request_microphone() -> i32; }
+            ensure!(tokio::task::spawn_blocking(|| unsafe { zoop_request_microphone() }).await? == 1, "Microphone permission required");
+        }
+        return Ok(V::Null);
+    }
     if ch == "visual:watch" {
         ensure!(a.as_array().is_some_and(|args| args.len() == 1));
         return capture::watch(app, u32::try_from(a[0].as_u64().context("Invalid width")?)?).await;
@@ -736,27 +750,33 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             c.capture.ready = true;
             c.sync_screen(app)?
         }
+        "visual:sources" => {
+            c.s.authorize(role, "visual")?;
+            ensure!(matches!(role, Role::Host | Role::Local) && c.capture.ready);
+            ensure!(!c.capture.recording && !c.capture.clip);
+            c.capture.audio.stop();
+            c.capture.audio.sources = [a[0] == true, a[1] == true];
+            c.banner(app)?;
+        }
         "visual:audio" => {
             c.s.authorize(role, "visual")?;
-            ensure!(
-                matches!(role, Role::Host | Role::Local)
-                    && c.capture.ready
-                    && c.capture.audio_enabled
-                    && (c.capture.recording || (c.capture.clip && c.capture.allowed)),
-                "Computer audio not approved"
-            );
-            return c.capture.audio.get_or_insert_with(audio::Tap::start).read();
+            ensure!(matches!(role, Role::Host | Role::Local) && c.capture.ready);
+            let live = a[0] == true;
+            if live {
+                ensure!(role == Role::Host && c.banner_ready && c.capture.watching());
+            } else {
+                ensure!(c.capture.recording || (c.capture.clip && c.capture.allowed));
+            }
+            return c.capture.audio.read(live);
         }
         "visual:allowVideo" => {
             if a[0] == true {
                 c.s.authorize(role, "visual")?;
                 ensure!(c.capture.ready && !c.capture.recording);
-                c.capture.audio_enabled = a[1] == true;
                 c.capture.allowed = true
             } else {
                 c.recorder.finish(app, true);
-                c.capture.audio = None;
-                c.capture.audio_enabled = false;
+                c.capture.audio.release(false);
                 c.capture.clip = false;
                 c.capture.allowed = false;
                 c.capture.recording = false;

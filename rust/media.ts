@@ -28,6 +28,7 @@ export class Media {
     this.stream.reset();
   }
   private audio=false;
+  sources(on:boolean){ this.audio=on; }
   allow(on: boolean, audio=false) {
     this.audio=on && audio;
     this.stream.allow(on);

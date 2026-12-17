@@ -113,6 +113,8 @@ const api = {
     onWarning:(fn:()=>void)=>on('history:warning',fn),
   },
   visual: {
+    micPermission:()=>invoke('visual:micPermission'),
+    sources:(computer:boolean,mic:boolean)=>invoke('visual:sources',computer,mic),
     allowVideo:(on:boolean,audio=false)=>invoke('visual:allowVideo',on,audio),
     videoData:(id:string,data:unknown)=>invoke('visual:videoData',id,data) as Promise<boolean>,
     onVideo:(fn:(event:{id:string;format?:'avc1'|'mp4';action:'start'|'stop'|'reset'|'finished'})=>void)=>on('visual:video',fn),

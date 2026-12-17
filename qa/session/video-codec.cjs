@@ -95,7 +95,7 @@ async function main(){
 {
   const dir=mkdtempSync(join(tmpdir(),'zoop-codec-'));
   try{
-    const ids=['a-share','a-video','a-view','video-label','video-control','video-result','owner-note','pick-status'];
+    const ids=['a-share','a-audio','a-audio-row','a-mic','a-mic-row','a-video','a-view','video-label','video-control','video-result','owner-note','pick-status'];
     writeFileSync(join(dir,'fixture.html'),ids.map(id=>'<input hidden type="checkbox" id="'+id+'">').join('')+'<script src="visual.js"></script>');
     buildSync({entryPoints:['src/renderer/visual.ts'],bundle:true,globalName:'Zoop',outfile:join(dir,'visual.js')});
     const script=join(dir,'probe.cjs');

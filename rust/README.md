@@ -1,12 +1,12 @@
 # Zoop Lab for macOS arm64 and Windows x64
 
-**Zoop Lab 0.7.0-dev.1 is a separate test prerelease.** It uses its own profile and requires new pairing. The Mac build is ad hoc signed for Apple silicon. The Windows x64 installer is unsigned and requires WebView2. It has no production publisher signatures, verified production upgrade or complete native workflow validation. Use only disposable accounts with synthetic data. See the [compatibility and validation matrix](MATRIX.md) and [full source inventory](inventory.tsv).
+**Zoop Lab 0.7.0-dev.2 is a separate test prerelease.** It uses its own profile and requires new pairing. The Mac build is ad hoc signed for Apple silicon. The Windows x64 installer is unsigned and requires WebView2. It has no production publisher signatures, verified production upgrade or complete native workflow validation. Use only disposable accounts with synthetic data. See the [compatibility and validation matrix](MATRIX.md) and [full source inventory](inventory.tsv).
 
-See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. The [older Lab checksums](evidence/watch/SHA256SUMS) describe earlier fixtures. Use the checksums attached to the [test release](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.1) for these builds.
+See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. The [older Lab checksums](evidence/watch/SHA256SUMS) describe earlier fixtures. Use the checksums attached to the [test release](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.2) for these builds.
 
 ## Recordings
 
-Choose **Allow recording** and optionally **Include computer sound** before recording. Playback audio can include other apps and notifications. The microphone is never selected. Watch live remains silent. If the output device also exposes an input, sound capture may be unavailable. In **Recordings**, choose **Delete recording** to keep the rest of a visit. **Clear history** removes the entire visit.
+Under **Share screens**, optionally enable **Computer sound** (all apps and notifications) and **Microphone** (voice and surroundings). Both start off. The helper can select **Listen** in Watch live or the CLI viewer. Enable **Allow recording** separately to include the selected audio in videos. If the output device also exposes an input, sound capture may be unavailable. In **Recordings**, choose **Delete recording** to keep the rest of a visit. **Clear history** removes the entire visit.
 
 ## Clients
 

@@ -100,7 +100,7 @@ if (document.querySelector('.bar')) {
 export const contextBridge = {
   exposeInMainWorld: (name: string, api: unknown) => {
     (api as any).visual.nativeWatch = (width:number) => call('visual:watch',width);
-    (api as any).visual.nativeAudio = () => call('visual:audio');
+    (api as any).visual.nativeAudio = (live=false) => call('visual:audio',live);
     (api as any).visual.nativeFrame = () => call('visual:pixels');
     Object.defineProperty(window, name, { value: api });
   },
@@ -129,6 +129,11 @@ export const ipcRenderer = {
     }
     if (channel === 'visual:deliver') return media.deliver(args[0], args[1]);
     if (channel === 'visual:videoData') return media.push(args[0], args[1]);
+    if (channel === 'visual:sources') {
+      await call(channel,...args);
+      media.sources(args[0]===true || args[1]===true);
+      return;
+    }
     if (channel === 'visual:allowVideo') {
       await call(channel, ...args);
       return media.allow(args[0],args[1]===true);

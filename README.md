@@ -4,7 +4,7 @@ Your AI agent runs on your computer and connects peer-to-peer to another Mac or 
 
 Debug a failed build on a teammate’s laptop, reproduce a bug on a customer’s PC or help a friend fix an app. They don’t need their own AI subscription.
 
-**Review branch · 0.7.0-dev.1.** [Build and verify the native app](rust/README.md) · [Native clients](rust/CLIENTS.md) · [Validation matrix](rust/MATRIX.md) · [Electron main](https://github.com/shubham909090/Zoop). The downloads below are the Electron preview. This branch has no public Rust build.
+**Review branch · 0.7.0-dev.2.** [Build and verify the native app](rust/README.md) · [Native clients](rust/CLIENTS.md) · [Validation matrix](rust/MATRIX.md) · [Electron main](https://github.com/shubham909090/Zoop). The downloads below are the Electron preview. [Get the Rust test build and clients](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.2).
 
 [Download the desktop preview](#downloads) · [Start from a terminal](#for-developers) · [Agent guide](skills/pairkite/SKILL.md) · [How it works](docs/guide.md)
 

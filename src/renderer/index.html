@@ -271,8 +271,12 @@
             <input type="checkbox" class="switch" id="g-video" />
           </label>
           <label class="grant sub" id="g-audio-row" hidden>
-            <span class="grant-text"><strong>Include computer sound</strong><small>Clips and recordings · All apps, no microphone</small></span>
+            <span class="grant-text"><strong>Computer sound</strong><small>All apps · Live and approved recordings</small></span>
             <input type="checkbox" class="switch" id="g-audio" />
+          </label>
+          <label class="grant sub" id="g-mic-row" hidden>
+            <span class="grant-text"><strong>Microphone</strong><small>Your voice and surroundings · Live and approved recordings</small></span>
+            <input type="checkbox" class="switch" id="g-mic" />
           </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="g-terminal-note">Runs as you</small></span>
@@ -336,8 +340,12 @@
             <input type="checkbox" class="switch" id="a-video" />
           </label>
           <label class="grant sub" id="a-audio-row" hidden>
-            <span class="grant-text"><strong>Include computer sound</strong><small>Clips and recordings · All apps, no microphone</small></span>
+            <span class="grant-text"><strong>Computer sound</strong><small>All apps · Live and approved recordings</small></span>
             <input type="checkbox" class="switch" id="a-audio" />
+          </label>
+          <label class="grant sub" id="a-mic-row" hidden>
+            <span class="grant-text"><strong>Microphone</strong><small>Your voice and surroundings · Live and approved recordings</small></span>
+            <input type="checkbox" class="switch" id="a-mic" />
           </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="a-terminal-note">Runs as you</small></span>
@@ -402,7 +410,7 @@
         </div>
         <p class="quiet-line" id="watch-error" role="status" hidden></p>
         <dialog id="watch-viewer" aria-label="Live screen">
-          <div><strong>Live · View only</strong><button class="link" id="watch-close" autofocus>Close</button></div>
+          <div><strong>Live · View only</strong><button class="link" id="watch-sound" hidden>Listen</button><button class="link" id="watch-close" autofocus>Close</button></div>
           <p id="watch-note" role="status">Connecting…</p>
           <canvas id="watch-frame" hidden></canvas>
         </dialog>

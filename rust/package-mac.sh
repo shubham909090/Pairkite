@@ -38,10 +38,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundleShortVersionString</key><string>0.7.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAccessibilityUsageDescription</key><string>Read and interact with windows during an approved session.</string>
+<key>NSMicrophoneUsageDescription</key><string>Share your microphone only when you enable it for live viewing and approved recordings.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Include computer sound only in recordings you allow.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Share displays only after you approve screen sharing.</string>
 </dict></plist>

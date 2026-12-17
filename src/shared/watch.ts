@@ -1,8 +1,10 @@
 // Watch v1 runs on the authenticated session only. Each request authorizes
 // exactly one ephemeral JPEG. There is no background push queue to drain.
+import {validPCM} from './listen';
+type AudioReply={sound?:true;pcm?:string};
 export type WatchMessage =
-  | {t:'watch'; id:number; width:number}
-  | {t:'watched'; id:number; jpeg:string}
+  | {t:'watch'; id:number; width:number; listen?:true}
+  | {t:'watched'; id:number; jpeg:string; sound?:true; pcm?:string}
   | {t:'watched'; id:number; error:'busy'|'off'|'unavailable'};
 
 export const MAX_JPEG = 131072;
@@ -11,7 +13,7 @@ export const widths = [640, 960, 1280];
 export function watchRequest(m:Record<string,unknown>):m is Extract<WatchMessage,{t:'watch'}> {
   return m.t==='watch' && typeof m.id==='number' && Number.isInteger(m.id) &&
     m.id>0 && m.id<=2147483647 && typeof m.width==='number' && widths.includes(m.width) &&
-    Object.keys(m).length===3;
+    (m.listen===true ? Object.keys(m).length===4 : !('listen' in m) && Object.keys(m).length===3);
 }
 
 // Bound dimensions before invoking the platform decoder. Only baseline or
@@ -47,7 +49,7 @@ export class WatchHost {
   private pending=false;
   private lastId=0;
   private nextAt=0;
-  constructor(private capture:(width:number)=>Promise<string|undefined>,private congested=()=>false) {}
+  constructor(private capture:(width:number)=>Promise<string|undefined>,private congested=()=>false,private audio?:(listen:boolean)=>Promise<AudioReply>) {}
   cancel(){this.generation++;}
   async answer(message:Record<string,unknown>):Promise<WatchMessage|undefined>{
     if(!watchRequest(message) || message.id<=this.lastId)return;
@@ -61,7 +63,17 @@ export class WatchHost {
       const jpeg=await this.capture(width);
       if(token!==this.generation || !jpeg)return {t:'watched',id,error:'off'};
       if(this.congested())return {t:'watched',id,error:'busy'};
-      if(jpeg.length<=MAX_JPEG)return {t:'watched',id,jpeg};
+      if(jpeg.length<=MAX_JPEG){
+        const extra=await this.audio?.(message.listen===true).catch(()=>undefined);
+        if(token!==this.generation)return {t:'watched',id,error:'off'};
+        if(this.audio && this.congested())return {t:'watched',id,error:'busy'};
+        const reply:WatchMessage={t:'watched',id,jpeg};
+        if(extra?.sound===true){
+          reply.sound=true;
+          if(message.listen===true && validPCM(extra.pcm))reply.pcm=extra.pcm;
+        }
+        return reply;
+      }
     }catch{/* Never forward a local error, path or data. */}
     finally{this.pending=false;}
     return {t:'watched',id,error:'unavailable'};

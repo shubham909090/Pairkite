@@ -109,3 +109,17 @@ int zoop_project(char *buffer, size_t capacity) {
     if ([panel runModal] != NSModalResponseOK) return 0;
     return [panel.URL getFileSystemRepresentation:buffer maxLength:capacity] ? 1 : -1;
 }
+
+#import <AVFoundation/AVFoundation.h>
+// Called from a worker, never with the session lock held.
+int zoop_request_microphone(void) {
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    if (status != AVAuthorizationStatusNotDetermined) return status == AVAuthorizationStatusAuthorized;
+    dispatch_semaphore_t reply = dispatch_semaphore_create(0);
+    __block BOOL approved = NO;
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted){
+        approved = granted;
+        dispatch_semaphore_signal(reply);
+    }];
+    return dispatch_semaphore_wait(reply, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)) == 0 && approved;
+}

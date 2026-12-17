@@ -8,8 +8,7 @@ pub struct Capture {
     pub layout: V,
     pub ready: bool,
     pub recording: bool,
-    pub audio_enabled: bool,
-    pub audio: Option<audio::Tap>,
+    pub audio: audio::Audio,
     pub clip: bool,
     pub allowed: bool,
     stopping: bool,
@@ -29,6 +28,7 @@ impl Capture {
             && self.watch_busy.is_none()
         {
             self.watch_at = None;
+            self.audio.release(true);
             return true;
         }
         false
@@ -57,7 +57,7 @@ impl Capture {
     }
     pub fn handoff(&mut self, app: &App, held: bool) {
         self.watch_at = None;
-        self.audio = None;
+        self.audio.stop();
         self.clip = false;
         self.generation += 1;
         self.frame = None;
@@ -68,8 +68,7 @@ impl Capture {
         }
     }
     fn complete(&mut self, clean: bool) {
-        self.audio = None;
-        self.audio_enabled &= clean;
+        self.audio.release(false);
         self.allowed = clean && self.stopping && self.ready && self.recording;
         self.stopping = false;
         self.recording = false;
@@ -363,7 +362,7 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
         );
         if action == "clip" {
             c.capture.clip = false;
-            c.capture.audio = None;
+            c.capture.audio.release(false);
         }
         if matches!(action, "beginVideo" | "readVideo" | "endVideo") {
             let finished = reply.is_err() || reply.as_ref().is_ok_and(|v| v["done"] == true);
