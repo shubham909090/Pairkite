@@ -476,7 +476,6 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
     let transcript = '';
     let approved = false;
     let lastRequestId = -1;
-    let runningCommands=0;
     let helperName = '';
     /** The other side said bye: an explicit end, never followed by a reconnect offer. */
     let byeSeen = false;
@@ -629,7 +628,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           };
           if (typeof granted.pairSecret === 'string' && granted.pairSecret) welcome.pairSecret = granted.pairSecret;
           if(message.liveView===1){
-            watchHost=new WatchHost(beginSharing.watch,()=>runningCommands>0 || current.congested);
+            watchHost=new WatchHost(beginSharing.watch,()=>current.deferWatch);
             welcome.liveView=1;
           }
           current.send(welcome);
@@ -677,12 +676,9 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         // Advance before awaiting so two overlapping frames cannot both act.
         if (!Number.isSafeInteger(message.id) || message.id <= lastRequestId) return;
         lastRequestId = message.id;
-        const priority=(message.request as {op?:unknown}|undefined)?.op!=='visual';
-        if(priority)runningCommands++;
-        try {
-          const response = await api.host.request(message.request, typeof message.turn==='string'?message.turn:undefined);
-          current.send({ t: 'res', id: message.id, response: response as never });
-        } finally {if(priority)runningCommands--;}
+        if ((message.request as {op?:unknown}|undefined)?.op !== 'visual') current.prioritizeCommand();
+        const response = await api.host.request(message.request, typeof message.turn==='string'?message.turn:undefined);
+        current.send({ t: 'res', id: message.id, response: response as never });
         return;
       }
       if (message.t === 'bye') {

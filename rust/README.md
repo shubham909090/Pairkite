@@ -2,7 +2,7 @@
 
 **Hold release. Keep Electron 0.6.3 installed.** This branch builds 0.7.0-dev.1 for internal evaluation only. It has no production publisher signatures, verified production upgrade or complete native workflow validation. Use only disposable accounts with synthetic data. See the [compatibility and validation matrix](MATRIX.md) and [full source inventory](inventory.tsv).
 
-See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. [Current package checksums](evidence/watch/SHA256SUMS) supersede the earlier Lab package list.
+See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. **The [existing Lab packages](evidence/watch/SHA256SUMS) predate the Watch live fix for busy commands.** This follow-up changed source only.
 
 ## Architecture
 

@@ -178,22 +178,28 @@ fn encode_watch(img: &RgbImage, width: u32) -> Result<Vec<u8>> {
 fn watch_allowed(session: &Session, capture: &Capture, visible: bool) -> bool {
     session.authorize(Role::Host, "windows").is_ok() && capture.ready && visible
 }
+// Command priority is bounded by the link. A pending review or running
+// terminal does not suspend an otherwise authorized share.
+fn watch_ready(session: &Session, capture: &Capture, visible: bool) -> Result<bool> {
+    if !watch_allowed(session, capture, visible) {
+        return Ok(false);
+    }
+    ensure!(
+        capture.watch_busy.is_none()
+            && !capture
+                .watch_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
+    );
+    Ok(true)
+}
 pub async fn watch(app: &App, width: u32) -> Result<V> {
     ensure!(matches!(width, 640 | 960 | 1280));
     let state = app.state::<State>();
     let key = {
         let mut c = state.lock().unwrap();
-        if !watch_allowed(&c.s, &c.capture, c.banner_ready) {
+        if !watch_ready(&c.s, &c.capture, c.banner_ready)? {
             return Ok(V::Null);
         }
-        ensure!(
-            c.s.running.is_empty()
-                && c.capture.watch_busy.is_none()
-                && !c
-                    .capture
-                    .watch_at
-                    .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
-        );
         if !app
             .get_webview_window("banner")
             .is_some_and(|b| b.is_visible().unwrap_or(false))
@@ -435,12 +441,17 @@ fn live_view_needs_host_consent_and_status() {
     assert!(!watch_allowed(&session, &cap, true));
     cap.ready = true;
     assert!(watch_allowed(&session, &cap, true));
+    session.running.insert(1, "Terminal");
+    assert!(watch_ready(&session, &cap, true).unwrap());
+    cap.watch_busy = Some((1, 1));
+    assert!(watch_ready(&session, &cap, true).is_err());
+    cap.watch_busy = None;
     assert!(!watch_allowed(&session, &cap, false));
     cap.recording = true;
     cap.watch_at = Some(std::time::Instant::now() - Duration::from_secs(2));
     assert!(cap.expire_watch() && !cap.watching() && cap.recording);
     session.owner = true;
-    assert!(!watch_allowed(&session, &cap, true));
+    assert!(!watch_ready(&session, &cap, true).unwrap());
     session.owner = false;
     session.paused = true;
     assert!(!watch_allowed(&session, &cap, true));

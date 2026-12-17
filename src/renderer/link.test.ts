@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mock, test } from 'node:test';
 import type { DataConnection } from 'peerjs';
 import { frameMessage } from '../shared/protocol';
+import { WatchHost } from '../shared/watch';
 import { HEARTBEAT_INTERVAL_MS, Link, type LinkState, RECOVERY_WAIT_MS, STALL_MISSES } from './link';
 
 class FakeConn extends EventEmitter {
@@ -33,6 +34,37 @@ function setup(open = true) {
   link.onState((s) => states.push(s));
   return { conn, link, messages, states, closed: () => closed };
 }
+
+test('Watch gives commands bounded priority while review and execution remain pending', async (t) => {
+  t.after(() => mock.timers.reset());
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const { conn, link } = setup();
+  const channel = { bufferedAmount: 0 };
+  Object.assign(conn, { dataChannel: channel });
+  let captures = 0;
+  const host = new WatchHost(async () => String(++captures), () => link.deferWatch);
+  const pull = (id: number) => host.answer({ t: 'watch', id, width: 640 });
+  link.prioritizeCommand();
+  assert.deepEqual(await pull(1), { t: 'watched', id: 1, error: 'busy' });
+  assert.equal(captures, 0);
+  now = 75;
+  link.prioritizeCommand(); // More requests cannot extend the first 80 ms.
+  now = 80;
+  assert.deepEqual(await pull(2), { t: 'watched', id: 2, jpeg: '1' });
+  now = 15_000; // No completion notification is needed during review.
+  assert.deepEqual(await pull(3), { t: 'watched', id: 3, jpeg: '2' });
+  now = 30_000;
+  const pending = pull(4);
+  link.prioritizeCommand();
+  assert.deepEqual(await pending, { t: 'watched', id: 4, error: 'busy' });
+  now += 250;
+  channel.bufferedAmount = 65537;
+  assert.deepEqual(await pull(5), { t: 'watched', id: 5, error: 'busy' });
+  channel.bufferedAmount = 0;
+  assert.deepEqual(await pull(6), { t: 'watched', id: 6, jpeg: '4' });
+  link.close();
+});
 
 test('a silent peer turns the link reconnecting, then closes it once after the recovery wait', (t) => {
   t.after(() => mock.timers.reset());

@@ -31,9 +31,24 @@ export function watchViewer(){
   function receive(message:Record<string,unknown>){
     if(!waiting || message.t!=='watched' || message.id!==waiting || !dialog.open)return;
     waiting=0;
-    if((message.error==='busy' || (message.error==='unavailable' && level>0)) && ++busy<=8){
+    // Busy is a live reply. Back off while a command needs the link, without
+    // retaining a misleading frozen desktop or closing the owner's share.
+    if(message.error==='busy'){
+      window.clearTimeout(timer);
       level=0;
-      clearTimeout(timer);
+      busy=Math.min(5,busy+1);
+      if(busy===3){
+        canvas.width=canvas.height=0;
+        canvas.hidden=true;
+        note.textContent='Waiting for the next frame…';
+        note.hidden=false;
+      }
+      timer=window.setTimeout(pull,busy<3?250:busy<5?500:1000);
+      return;
+    }
+    if(message.error==='unavailable' && level>0){
+      level=0;
+      window.clearTimeout(timer);
       timer=window.setTimeout(pull,250);
       return;
     }
@@ -56,7 +71,7 @@ export function watchViewer(){
       const elapsed=performance.now()-started;
       if(elapsed>260 || img.src.length>108000)level=Math.max(0,level-1);
       else if(elapsed<125 && img.src.length<65000)level=Math.min(widths.length-1,level+1);
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       timer=window.setTimeout(pull,Math.max(20,125-elapsed));
     };
     img.src='data:image/jpeg;base64,'+message.jpeg;
@@ -66,6 +81,7 @@ export function watchViewer(){
     error.hidden=true;
     level=1;
     busy=0;
+    note.textContent='Connecting…';
     note.hidden=false;
     dialog.showModal();
     pull();

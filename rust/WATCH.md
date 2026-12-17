@@ -1,6 +1,14 @@
 # Watch live and Mac host verification
 
-**Release hold, 17 December 2026.** Keep the installed Electron 0.6.3 app and profile. Only use Lab packages in isolated profiles. See [current checks and raw artifacts](evidence/watch/checks.txt), [package digests](evidence/watch/SHA256SUMS) and [remaining release gates](MATRIX.md).
+**Release hold, 17 December 2026.** Keep the installed Electron 0.6.3 app and profile. Only use Lab packages in isolated profiles. See [prior build checks and raw artifacts](evidence/watch/checks.txt), [package digests](evidence/watch/SHA256SUMS) and [remaining release gates](MATRIX.md).
+
+## Source follow-up for busy commands
+
+**All existing Lab binaries and the unsigned layouts predate this fix.** The checksums and package measurements below describe the earlier build from `c16cb00`. No packages were rebuilt for this follow-up.
+
+Previously the viewer closed after nine busy replies. The host deferred frames for the entire command review and execution. The updated link gives non-visual commands an 80 ms head start at most once per 500 ms. More than 64 KiB queued still defers a frame before capture or delivery. Rust keeps one capture in flight and checks sharing, ownership, visibility, rate and generation independently of command duration. On the third consecutive busy reply the viewer clears stale pixels. From the fifth reply it waits one second between pulls. An unanswered pull still times out after five seconds.
+
+Focused checks on 17 December 2026 passed TypeScript checking and 17 tests using `tsx --test src/renderer/link.test.ts src/renderer/dial.test.ts src/shared/watch.test.ts`. In an offscreen WKWebView, the viewer stayed open through 11 busy replies, cleared on the third, recovered when the queue drained, discarded a late frame on revocation and timed out on silence. A second offscreen check used the Tauri web bridge and real review dialog with simulated IPC and JPEGs. It returned 12 frames during review and 12 during a pending terminal request. Take control blocked the next pull. No real command or desktop capture ran. The local Rust toolchain was unavailable. Run the extended `live_view_needs_host_consent_and_status` test and verify an attended session before claiming native validation.
 
 ## Consent and compatibility
 
@@ -12,7 +20,7 @@ Take control **before** private input. The credentials filter removes recognized
 
 On Mac, approval and live controls distinguish Accessibility, Screen Recording and folder access. Choose folder passes one session path to **new** commands and interactive shells via ZOOP_PROJECT. Take control before editing a live selection. The picker blocks Give back until dismissed. Clearing the terminal grant clears the path. The path does not sandbox commands. Use the exact requested directory and avoid scanning protected folders. Handle OS prompts locally. See [client usage](CLIENTS.md) for normal quit, pending save prompts, stale refs and shell recovery.
 
-## Measurements for the Watch build
+## Measurements for the Lab build before the busy-command fix
 
 All seven [package hashes](evidence/watch/SHA256SUMS) were checked locally. The Windows numbers come from archive inspection. The Mac runs alternated disconnected, freshly extracted apps on the same machine using disposable profiles. The OS disk cache was warm. The startup measurement ends at the first authenticated status response and can precede UI readiness.
 
