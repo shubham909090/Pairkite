@@ -10,6 +10,8 @@ The [local CLI](docs/fast-workflows.md#local-testing) uses a separate, explicitl
 
 On the [Windows x64 runner](https://github.com/shubham909090/Pairkite/actions/runs/49941432283/job/153930372443), three disposable native windows were read together in 440 ms. Three separate CLI processes clicked their own controls and verified all changes in 1,529 ms total. Each app reported exactly one click. Local approval was simulated. The controls, IPC, input and receipts were real. A separate two-instance WebRTC check read Chrome, Explorer and Notepad in 1,725 ms with a loopback relay. These individual measurements exclude internet latency and model reasoning.
 
+The [published Windows upgrade](https://github.com/shubham909090/Pairkite/actions/runs/49942848581) took an installed 0.4.0 client through its own update UI and verified 0.6.0, a new window and a responding CLI. The multi-app rehearsal also passed. On Mac the updater replaced a temporary 0.5.1 copy and the public feed delivered the verified 0.6.0 archive. The Mac relaunch was simulated.
+
 Existing installations and updates keep the Pairkite name. The project signs the in-app update manifest. The OS publishers remain unverified and the Mac app is not notarized. Community relays have no uptime commitment. Physical input takeover on the owner's laptop remains an attended check.
 
 ## Pairkite 0.5.1 preview
