@@ -7,7 +7,7 @@ const idPattern=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const mediaPattern=/^Pairkite-[0-9a-f-]{36}\.(jpg|webm)$/;
 
 export type Summary={id:string; device:string; name:string; started:number; ended?:number; interrupted?:boolean};
-type Entry={at:number; text:string};
+type Entry={at:number; text:string; elapsedMs?:number; video?:string};
 type Media={name:string; at:number; path:string};
 export type HistoryPage={session:Summary; entries:Entry[]; media:Media[]; next:number|null; sharedUntil:number};
 
@@ -79,9 +79,13 @@ export class History {
     if(!id||id!==this.current)throw Error('Session closed. No capture saved.');
     return this.dir(id);
   }
-  record(id:string|undefined,request:EngineRequest,ok:boolean,result?:unknown){
-    if(!id||id!==this.current||(request.op==='visual'&&request.action==='part'))return;
-    const row:Entry={at:Date.now(),text:(ok?'':'Failed · ')+describe(request,result)};
+  video(id:string,video:string,started:number,elapsedMs:number,interrupted:boolean){
+    const row:Entry={at:started,text:interrupted?'Recording interrupted':'Recording',elapsedMs,video};
+    appendFileSync(join(this.mediaDir(id),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
+  }
+  record(id:string|undefined,request:EngineRequest,ok:boolean,result?:unknown,elapsedMs?:number){
+    if(!id||id!==this.current||(request.op==='visual'&&!['point','clip','photo'].includes(request.action)))return;
+    const row:Entry={at:Date.now(),elapsedMs,text:(ok?'':'Failed · ')+describe(request,result)};
     appendFileSync(join(this.dir(id),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
   }
   end(){
@@ -118,6 +122,7 @@ export class History {
     for(const file of readdirSync(dir)){
       if(mediaPattern.test(file))media.push(this.file(id,file));
     }
+    entries.sort((a,b)=>a.at-b.at);
     media.sort((a,b)=>a.at-b.at);
     const end=offset+100;
     return {session,entries:entries.slice(offset,end),media:media.slice(offset,end),next:Math.max(entries.length,media.length)>end?end:null,

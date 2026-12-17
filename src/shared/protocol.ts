@@ -146,7 +146,7 @@ function commandSummary(kind:string,text:string):string{
 
 export function describeRequest(r: EngineRequest): string {
   switch (r.op) {
-    case 'visual': return ({photo:'Screenshot',clip:'Screen recording',point:r.text?'Visual click and type':'Visual click',part:'Video transfer'})[r.action];
+    case 'visual': return ({photo:'Screenshot',clip:'Screen recording',point:r.text?'Visual click and type':'Visual click',part:'Video transfer',beginVideo:'Start recording',endVideo:'Stop recording',readVideo:'Recording transfer'})[r.action];
     case 'shell': return r.action==='line' ? commandSummary('Interactive',r.line??'') : 'Interactive terminal · ' + r.action;
     case 'launch': return 'Open ' + r.app;
     case 'batch': return 'Sequence · ' + r.steps.map(step => step.op).join(' → ');

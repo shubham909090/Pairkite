@@ -3,6 +3,44 @@ import type { HarborApi } from '../preload/preload';
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 export function initVisual(api:HarborApi) {
   const toggle=el<HTMLInputElement>('a-share');
+  const allow=el<HTMLInputElement>('a-video');
+  const permission=el('video-permission');
+  const label=el('video-label');
+  const control=el<HTMLButtonElement>('video-control');
+  const note=el('video-result');
+  let active=false;
+  let clock:number|undefined;
+  function showResult(text:string){
+    note.textContent=text;
+    note.hidden=!text;
+  }
+  function display(state:{recording:boolean;elapsedMs:number;path?:string;interrupted?:boolean}){
+    clearInterval(clock);
+    active=state.recording;
+    control.classList.toggle('recording',active);
+    const start=Date.now()-state.elapsedMs;
+    const tick=()=>{
+      const seconds=Math.floor((Date.now()-start)/1000);
+      control.textContent=active?'■  Stop recording · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'Record session';
+    };
+    tick();
+    if(active)clock=window.setInterval(tick,1000);
+    showResult(active?'':state.path?(state.interrupted?'Interrupted · Partial video in History':'Video saved in History'):state.interrupted?'No video saved.':'');
+  }
+  api.visual.onStatus(display);
+  control.onclick=async event=>{
+    if(!event.isTrusted)return;
+    control.disabled=true;
+    try{display(await api.visual.command(active?'stop':'start'));}
+    catch{showResult('Ask them to enable Share screens and Allow recording. Both apps need recording support.');}
+    finally{control.disabled=false}
+  };
+  allow.onchange=async event=>{
+    if(!event.isTrusted)return;
+    try{await api.visual.allowVideo(allow.checked);}
+    catch{allow.checked=false;message('Turn on Share screens first.');}
+  };
+  let movie:{id:string;stop:()=>void;dispose:()=>void}|undefined;
   let layout:import('../shared/screens').ScreenLayout|undefined;
   const videos:HTMLVideoElement[]=[];
   let renderTimer:number|undefined;
@@ -15,6 +53,11 @@ export function initVisual(api:HarborApi) {
   }
   function reset(){
     epoch++;
+    movie?.dispose();
+    movie=undefined;
+    allow.checked=false;
+    permission.hidden=true;
+    label.textContent='Allow recording';
     last=undefined;
     if(recorder?.state==='recording')recorder.stop();
     recorder=undefined;
@@ -62,7 +105,7 @@ export function initVisual(api:HarborApi) {
       await Promise.all(videos.map(v=>v.play()));
       if(current!==epoch)return;
       await api.visual.started();
-      if(current===epoch)message('Sharing all screens');
+      if(current===epoch){permission.hidden=false;message('Sharing all screens');}
     }catch{
       if(current!==epoch)return;
       reset();
@@ -93,6 +136,68 @@ export function initVisual(api:HarborApi) {
       if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>36)changed++;
     return changed<34;
   }
+  // A single encoder writes one WebM stream. Photo/point use separate canvases,
+  // so video never consumes or replaces the last clickable frame.
+  api.visual.onVideo(({action,id})=>{
+    if(action!=='start'){
+      if(movie?.id!==id)return;
+      if(action==='stop')movie.stop();
+      else {
+        movie.dispose();movie=undefined;
+        allow.checked=false;
+        label.textContent='Allow recording';
+      }
+      return;
+    }
+    if(!allow.checked||!layout||movie){void api.visual.videoData(id,'failed');return;}
+    let stream:MediaStream|undefined;
+    try{
+      const canvas=frame();
+      stream=canvas.captureStream(12);
+      const encoder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:1_200_000});
+      let disposed=false;
+      const stop=()=>{if(encoder.state==='recording')encoder.stop();};
+      const dispose=()=>{
+        disposed=true;
+        clearInterval(draw);
+        stop();
+        stream?.getTracks().forEach(track=>track.stop());
+      };
+      const fail=()=>{
+        if(disposed)return;
+        dispose();
+        void api.visual.videoData(id,'failed').catch(()=>{});
+      };
+      const draw=setInterval(()=>{try{frame(canvas)}catch{fail()}},1000/12);
+      movie={id,stop,dispose};
+      label.textContent='Recording · Turn off to stop';
+      let pending=Promise.resolve();
+      let queued=0;
+      encoder.onstart=()=>{if(!disposed)void api.visual.videoData(id,'started').catch(fail);};
+      encoder.ondataavailable=event=>{
+        if(disposed||!event.data.size)return;
+        queued+=event.data.size;
+        if(queued>3*1024*1024){fail();return;}
+        pending=pending.then(async()=>{
+          if(disposed)return;
+          const data=new Uint8Array(await event.data.arrayBuffer());
+          if(!disposed && !await api.visual.videoData(id,data))dispose();
+          queued-=data.length;
+        }).catch(fail);
+      };
+      encoder.onerror=fail;
+      encoder.onstop=()=>{
+        clearInterval(draw);
+        stream?.getTracks().forEach(track=>track.stop());
+        void pending.then(()=>{if(!disposed)return api.visual.videoData(id,'done');}).catch(fail);
+      };
+      encoder.start(750);
+    }catch{
+      stream?.getTracks().forEach(track=>track.stop());
+      movie?.dispose();
+      void api.visual.videoData(id,'failed');
+    }
+  });
   async function clip(seconds:number){
     const canvas=frame();
     const stream=canvas.captureStream(12);

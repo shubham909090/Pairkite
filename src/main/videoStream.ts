@@ -1,0 +1,98 @@
+import { randomBytes } from 'node:crypto';
+import type { VisualRequest } from '../shared/extra';
+
+// The owner grants a single recording. No disk writes on the shared computer.
+// One outstanding pull bounds both traffic and the host's memory on slow links.
+const CHUNK = 192 * 1024;
+const MAX_QUEUED = 3 * 1024 * 1024;
+type Stream = {
+  id: string; queue: Buffer[]; bytes: number; index: number;
+  started: boolean; stopping: boolean; ended: boolean;
+  wake?: () => void; watchdog?: NodeJS.Timeout; limit?: NodeJS.Timeout;
+};
+
+export class VideoStream {
+  private armed = false;
+  private stream?: Stream;
+  constructor(private signal: (action: 'start' | 'stop' | 'reset', id: string) => void,
+              private changed: () => void) {}
+  get recording() { return !!this.stream && !this.stream.ended; }
+
+  allow(on: boolean) {
+    if (!on) return this.reset();
+    if (this.stream) throw Error('Already recording.');
+    this.armed = true;
+  }
+  reset() {
+    this.armed = false;
+    const s = this.stream;
+    this.stream = undefined;
+    if (!s) return;
+    clearTimeout(s.limit);
+    clearTimeout(s.watchdog);
+    s.wake?.();
+    this.signal('reset', s.id);
+    this.changed();
+  }
+  private watch(s: Stream, ms=15000) {
+    clearTimeout(s.watchdog);
+    s.watchdog = setTimeout(() => { if (s === this.stream) this.reset(); }, ms);
+  }
+  private finish(s: Stream) {
+    if (s.stopping || s.ended) return;
+    s.stopping = true;
+    this.signal('stop', s.id);
+  }
+  // Only the local screen renderer can produce data or acknowledge startup.
+  push(id: string, data: unknown) {
+    const s = this.stream;
+    if (!s || id !== s.id || s.ended) return false;
+    if (data === 'started' && !s.started) s.started = true;
+    else if (data === 'done' && s.started) {
+      s.ended = true;
+      clearTimeout(s.limit);
+      this.changed();
+    } else if (s.started && data instanceof Uint8Array && data.length && data.length+s.bytes <= MAX_QUEUED) {
+      s.bytes += data.length;
+      for (let i=0; i<data.length; i+=CHUNK) s.queue.push(Buffer.from(data.subarray(i,i+CHUNK)));
+    } else { this.reset(); return false; }
+    s.wake?.();
+    return true;
+  }
+  private async wait(s: Stream) {
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(() => s.wake?.(), 4000);
+      s.wake = () => { clearTimeout(timer); s.wake = undefined; resolve(); };
+    });
+    if (s !== this.stream) throw Error('Recording stopped or interrupted.');
+  }
+  async run(req: VisualRequest) {
+    if (req.action === 'beginVideo') {
+      if (this.stream) throw Error('A recording is already active.');
+      if (!this.armed) throw Error('Ask the owner to turn on Allow recording under Share screens.');
+      this.armed = false;
+      const s: Stream = { id:randomBytes(16).toString('hex'), queue:[], bytes:0, index:0,
+        started:false, stopping:false, ended:false };
+      this.stream = s;
+      this.watch(s);
+      s.limit = setTimeout(() => this.finish(s), 3600_000);
+      this.changed();
+      this.signal('start', s.id);
+      if (!s.started) await this.wait(s);
+      if (!s.started || s !== this.stream) { if (s === this.stream) this.reset(); throw Error('Could not start recording.'); }
+      return {frame:s.id};
+    }
+    const s = this.stream;
+    if (!s || req.frame !== s.id || !s.started) throw Error('Recording stopped or interrupted.');
+    if (req.action === 'endVideo') { this.finish(s); return {ok:true}; }
+    if (req.action !== 'readVideo' || s.wake || s.index !== req.index) throw Error('Out of order video request.');
+    this.watch(s);
+    s.index++;
+    if (!s.queue.length && !s.ended) await this.wait(s);
+    const bytes = s.queue.shift();
+    s.bytes -= bytes?.length ?? 0;
+    const done = s.ended && !s.queue.length;
+    if (done) this.reset();
+    return {index:req.index, done, data:bytes?.toString('base64') ?? ''};
+  }
+}

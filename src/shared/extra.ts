@@ -1,6 +1,6 @@
 export type ShellAction = 'open' | 'line' | 'read' | 'interrupt' | 'close';
 export type ShellRequest = { op:'shell'; action: ShellAction; id?:string; line?:string; waitMs?:number };
-export type VisualRequest = { op:'visual'; action:'photo'|'clip'|'point'|'part'; index?:number; seconds?:number; frame?:string; x?:number; y?:number; text?:string };
+export type VisualRequest = { op:'visual'; action:'photo'|'clip'|'point'|'part'|'beginVideo'|'endVideo'|'readVideo'; index?:number; seconds?:number; frame?:string; x?:number; y?:number; text?:string };
 function integer(n:unknown, min:number, max:number) {
   if (typeof n !== 'number' || !Number.isInteger(n) || n<min || n>max) throw Error('Expected integer in range '+min+'–'+max);
   return n;
@@ -12,6 +12,9 @@ function handle(id:unknown) {
 export function extraRequest(r:Record<string,unknown>): ShellRequest | VisualRequest {
   const action=r.action;
   if(r.op==='visual') {
+    if(action==='beginVideo')return {op:r.op,action};
+    if(action==='endVideo')return {op:r.op,action,frame:handle(r.frame)};
+    if(action==='readVideo')return {op:r.op,action,frame:handle(r.frame),index:integer(r.index,0,100000)};
     if(action==='part') return {op:r.op,action,frame:handle(r.frame),index:integer(r.index,1,31)};
     if(action==='photo') return {op:r.op,action};
     if(action==='clip') return {op:r.op,action,seconds:integer(r.seconds ?? 5,1,15)};

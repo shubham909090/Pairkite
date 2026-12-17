@@ -14,6 +14,14 @@ export function historyView(api:HarborApi){
   const list=document.getElementById('history-list')!;
   const error=document.getElementById('history-error')!;
   let current='';
+  let player:HTMLVideoElement|undefined;
+  function unload(){
+    if(!player)return;
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    player=undefined;
+  }
   let timer:number|undefined;
   let version=0;
   const anchor=()=>{document.querySelector('main')!.scrollTop=0;};
@@ -29,7 +37,7 @@ export function historyView(api:HarborApi){
     return b;
   }
   function close(){
-    version++;current='';clearTimeout(timer);list.replaceChildren();error.textContent='';
+    unload();version++;current='';clearTimeout(timer);list.replaceChildren();error.textContent='';
   }
   async function home(){
     close();
@@ -55,6 +63,7 @@ export function historyView(api:HarborApi){
     }catch{error.textContent='Couldn’t load local history.';}
   }
   function render(page:HistoryPage){
+    unload();
     const token=++version;
     const {session:s,sharedUntil}=page;
     current=s.id;
@@ -86,19 +95,48 @@ export function historyView(api:HarborApi){
     if(shared)timer=window.setTimeout(()=>{if(token===version)render({...page,sharedUntil:0});},Math.max(0,sharedUntil-Date.now()));
     const files=make('div','','history-group'),events=make('div','','history-group');
     const more=make('div');
-    list.append(files,events,more);
+    const preview=make('div','','history-video');
+    preview.hidden=true;
+    list.append(preview,files,events,more);
+    const play=async(name:string)=>{
+      const url=await api.history.play(s.id,name);
+      if(token!==version)return;
+      unload();
+      const video=player=make('video');
+      video.controls=true;
+      video.muted=true;
+      video.src=url;
+      video.onerror=()=>{if(video===player)error.textContent='Unable to play this video. Choose Show file to open it elsewhere.'};
+      const speeds=make('div','','history-actions');
+      const speed=make('select');
+      speed.setAttribute('aria-label','Playback speed');
+      for(const rate of [0.5,1,1.5,2,4])speed.add(new Option(rate+'×',String(rate),rate===1,rate===1));
+      speed.onchange=()=>{video.playbackRate=Number(speed.value);};
+      speeds.append(speed,button('Close video',async()=>{unload();preview.hidden=true;preview.replaceChildren();}));
+      preview.replaceChildren(video,speeds);
+      preview.hidden=false;
+      preview.scrollIntoView({block:'nearest'});
+      await video.play();
+    };
     files.hidden=true;
     events.append(make('h2','Activity'));
     function append(p:HistoryPage){
       if(p.media.length && files.hidden){files.hidden=false;files.append(make('h2','Captures'));}
       for(const file of p.media){
-        const open=button('',async()=>{if(await api.history.open(s.id,file.name))throw Error();},'history-row');
-        open.append(make('span',file.name.endsWith('.jpg')?'Screenshot':'Video'),make('span',time(file.at)+'  ↗','muted'));
-        files.append(open);
+        const open=button('',async()=>{
+          if(file.name.endsWith('.webm'))return play(file.name);
+          if(await api.history.open(s.id,file.name))throw Error();
+        },'history-row');
+        open.append(make('span',file.name.endsWith('.jpg')?'Screenshot':'Play video'),make('span',time(file.at)+'  ↗','muted'));
+        const row=make('div','','history-row');
+        open.className='link';
+        const reveal=button('Show file',async()=>{await api.history.reveal(s.id,file.name);});
+        row.append(open,reveal);
+        files.append(row);
       }
       for(const entry of p.entries){
         const row=make('div','','history-row');
-        row.append(make('span',entry.text),make('span',time(entry.at),'muted'));events.append(row);
+        row.append(make('span',entry.text),make('span',time(entry.at)+(typeof entry.elapsedMs==='number'?' · '+(entry.elapsedMs<1000?entry.elapsedMs+' ms':(entry.elapsedMs/1000).toFixed(1)+' s'):''),'muted'));events.append(row);
       }
       if(!events.querySelector('div') && !p.next)events.append(make('p','No actions recorded.','muted'));
       more.replaceChildren();

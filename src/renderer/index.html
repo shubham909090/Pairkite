@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self' https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Zoop</title>
@@ -300,6 +300,10 @@
             <span class="grant-text"><strong>Share screens</strong><small id="share-destination">All displays · Photos and clips stay on their computer</small></span>
             <input type="checkbox" class="switch" id="a-share" />
           </label>
+          <label class="grant sub risk" id="video-permission" hidden>
+            <span class="grant-text"><strong id="video-label">Allow recording</strong><small id="video-note">One silent video of all screens · Saved in their History</small></span>
+            <input type="checkbox" class="switch" id="a-video" />
+          </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="a-terminal-note">Runs as you</small></span>
             <input type="checkbox" class="switch" id="a-terminal" />
@@ -350,6 +354,8 @@
             <div class="snippet"><span class="snippet-label" id="snip-raw-label">Other (stdio)</span><code id="snip-raw" aria-labelledby="snip-raw-label"></code><button class="secondary small-btn" data-copy="snip-raw" aria-label="Copy stdio command">Copy</button></div>
           </div>
         </details>
+        <button class="link" id="video-control">Record session</button>
+        <p id="video-result" class="quiet-line" role="status" hidden></p>
         <button class="secondary big" id="helper-end">Disconnect</button>
         <p class="quiet-line" id="history-warning" hidden>History could not be saved. Check your storage.</p>
         <details class="log card" open>

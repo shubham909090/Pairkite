@@ -12,7 +12,8 @@ export class LocalDesktop {
   private active=0;
   private capturing=false;
   private waiters=new Set<()=>void>();
-  constructor(private host:HostSession,private media:string|(()=>string)){}
+  constructor(private host:HostSession,private media:string|(()=>string),
+    private activity?:(step:EngineRequest,ok:boolean,result:unknown,elapsed:number)=>void){}
   reset(){
     this.generation++;
     this.workspace.reset();
@@ -40,8 +41,10 @@ export class LocalDesktop {
     const token=this.generation;
     const send=async (step:EngineRequest)=>{
       if(token!==this.generation)throw Error('Control changed. Recheck local session.');
+      const start=performance.now();
       const reply=await host.handle(step);
       if(token!==this.generation)throw Error('Control changed. Check the result before continuing.');
+      this.activity?.(step,reply.ok,reply.ok?reply.result:undefined,Math.round(performance.now()-start));
       if(!reply.ok)throw Error(reply.error);
       return reply.result;
     };
@@ -50,7 +53,7 @@ export class LocalDesktop {
       if(req.request.op!=='visual')return await this.workspace.run(req,send);
       if(this.capturing)throw Error('Another capture is active. Nothing was sent.');
       const step=parseEngineRequest(req.request);
-      if(step.op!=='visual'||step.action==='part')throw Error('Invalid local capture.');
+      if(step.op!=='visual'||!['photo','point','clip'].includes(step.action))throw Error('Invalid local capture.');
       this.capturing=true;
       try{
         return await receiveCapture(step,await send(step),this.media,send,req.request.savePhoto===true);

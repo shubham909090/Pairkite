@@ -1,3 +1,4 @@
+import { VideoStream } from './videoStream';
 import { desktopCapturer, screen, type DesktopCapturerSource, type Session, type WebContents } from 'electron';
 import {randomBytes} from 'node:crypto';
 import {execFile, type ChildProcess} from 'node:child_process';
@@ -27,7 +28,16 @@ export class Visual {
     windows:()=>Promise<WindowEntry[]>;
     changed:()=>void;
   }){}
-  get status(){return this.ready ? (this.busy?'Capturing':'Sharing') : '';}
+  private video = new VideoStream((action,id)=>{
+    const wc=this.deps.contents();
+    if(wc&&!wc.isDestroyed())wc.send('visual:video',{action,id});
+  },()=>this.deps.changed());
+  allowVideo(on:boolean){
+    if(on && (!this.ready||!this.deps.allowed()))throw Error('Turn on Share screens first.');
+    this.video.allow(on);
+  }
+  videoData(id:string,data:unknown){return this.video.push(id,data);}
+  get status(){return this.ready ? (this.busy||this.video.recording?'Capturing':'Sharing') : '';}
   mayCapture(wc: WebContents|null,permission:string){
     return permission==='display-capture' && !!wc && wc===this.deps.contents() &&
       !!this.active && !this.ready && this.deps.allowed();
@@ -71,6 +81,7 @@ export class Visual {
   }
   stop(){
     this.generation++;
+    this.video.reset();
     clearTimeout(this.expiry);
     const wasActive=this.active;
     this.job?.kill();
@@ -94,6 +105,11 @@ export class Visual {
     const token=this.generation;
     const valid=()=>this.deps.allowed()&&this.ready&&this.active===selected&&this.generation===token;
     if(!selected||!valid())throw Error('Ask the owner to turn on Share screens.');
+    if(r.action==='readVideo'||r.action==='endVideo'||r.action==='beginVideo'){
+      if(r.action==='beginVideo'&&this.busy)throw Error('Finish the current capture first.');
+      return this.video.run(r);
+    }
+    if(r.action==='clip'&&this.video.recording)throw Error('A recording is already active.');
     if(this.busy)throw Error('A capture is in progress.');
     if(r.action==='part'){
       const rec=this.recording;

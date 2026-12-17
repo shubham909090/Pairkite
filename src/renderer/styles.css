@@ -704,3 +704,9 @@ button:active:not(:disabled) { transform:scale(.985); }
 @media (prefers-reduced-motion:reduce) {
   button:not(:disabled) { transition:none; transform:none; }
 }
+
+#video-control { margin: 10px 0; font-variant-numeric: tabular-nums; }
+#video-control.recording { color: var(--danger); }
+.history-row > button:first-child { display: flex; align-items: center; gap: 10px; }
+.history-video video { display: block; width: 100%; max-height: 48vh; background: black; border-radius: 12px; }
+.history-video select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }

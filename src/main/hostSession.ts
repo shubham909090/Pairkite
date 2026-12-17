@@ -289,7 +289,7 @@ export class HostSession {
         this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: failure });
         return { ok: false, error: failure };
       }
-      this.deps.onActivity({ at: Date.now(), summary, outcome: 'done' });
+      if (request.op !== 'visual' || request.action !== 'readVideo') this.deps.onActivity({ at: Date.now(), summary, outcome: 'done' });
       return { ok: true, result: outcome };
     } catch (error) {
       if (stale()) return refuse('The session ended while this was running.');

@@ -11,6 +11,7 @@ const on = (channel: string, callback: (payload: any) => void) => {
   return () => { ipcRenderer.removeListener(channel, listener); };
 };
 
+type VideoStatus={recording:boolean;elapsedMs:number;bytes:number;path?:string;interrupted?:boolean};
 const api = {
   internet:{
     start:(role:string,id:string)=>invoke('internet:start',role,id),
@@ -96,11 +97,18 @@ const api = {
     list:()=>invoke('history:list') as Promise<import('../main/history').Summary[]>,
     read:(id:string,offset=0)=>invoke('history:read',id,offset) as Promise<import('../main/history').HistoryPage>,
     allow:(id:string,on:boolean)=>invoke('history:allow',id,on) as Promise<import('../main/history').HistoryPage>,
+    play:(id:string,name:string)=>invoke('history:play',id,name) as Promise<string>,
+    reveal:(id:string,name:string)=>invoke('history:reveal',id,name),
     open:(id:string,name:string)=>invoke('history:open',id,name) as Promise<string>,
     clear:(id:string)=>invoke('history:clear',id),
     onWarning:(fn:()=>void)=>on('history:warning',fn),
   },
   visual: {
+    allowVideo:(on:boolean)=>invoke('visual:allowVideo',on),
+    videoData:(id:string,data:unknown)=>invoke('visual:videoData',id,data) as Promise<boolean>,
+    onVideo:(fn:(event:{id:string;action:'start'|'stop'|'reset'})=>void)=>on('visual:video',fn),
+    command:(action:'start'|'stop'|'status')=>invoke('video:command',action) as Promise<VideoStatus>,
+    onStatus:(fn:(state:VideoStatus)=>void)=>on('video:state',fn),
     arm:()=>invoke('visual:arm') as Promise<import('../shared/screens').ScreenLayout>,
     started:()=>invoke('visual:started'),
     stop:()=>invoke('visual:stop'),

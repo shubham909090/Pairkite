@@ -12,6 +12,7 @@ export const CLI_USAGE = `Pairkite agent CLI
   --cli local start | stop          approve local desktop testing or end it
   --cli local <command>             only this computer, e.g. local windows --group
   --cli history [offset]            local session shared in History, even after disconnect
+  --cli record start|status|stop     background video in History (also --cli local record)
   --cli photo | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
   --cli launch <installed app name>  open an app, then list windows
@@ -113,6 +114,9 @@ export function parseCliArgs(args: string[]): CliCommand {
       return {kind:'history',offset:Number(rest[0]||0)};
     case 'shell':
       return {kind:'engine',request:{op:'shell',action:rest[0],id:rest[1],line:rest.slice(2).join(' ')}};
+    case 'record':
+      if(rest.length!==1||!['start','status','stop'].includes(rest[0]))throw Error('Use record start, record status or record stop.');
+      return {kind:'engine',request:{op:'visual',action:'record-'+rest[0]}};
     case 'clip': case 'photo':
       return {kind:'engine',request:{op:'visual',action:command,savePhoto:command==='photo',seconds:rest.length?Number(rest[0]):undefined}};
     case 'point':

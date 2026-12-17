@@ -1,6 +1,8 @@
 import { LocalDesktop } from './localDesktop';
 import { Internet } from './internet';
 import { OwnerPresence } from './ownerPresence';
+import { pathToFileURL } from 'node:url';
+import { Recording } from './recording';
 import { History } from './history';
 import { randomUUID } from 'node:crypto';
 import { Interactive } from './interactive';
@@ -190,6 +192,7 @@ function runDesktopApp(): void {
   const bannerPage = path.join(__dirname, 'renderer', 'banner.html');
   let agentIpc: AgentIpcServer | undefined;
   let history:History|undefined;
+  const recording=new Recording(state=>send('video:state',state));
   function archive(fn:(store:History)=>void){
     try {
       if(!history)throw Error('Storage unavailable');
@@ -286,10 +289,13 @@ function runDesktopApp(): void {
           const grants=hostSession.start('Local agent',{view:true,interact:answer.response===2,terminal:false});
           // Windows can have no Downloads known folder (e.g. a fresh test account).
           // Resolve it only when the user explicitly requests a file.
+          recording.clear();
           device=new LocalDesktop(hostSession,()=>{
             let downloads:string;
             try{downloads=app.getPath('downloads')}catch{downloads=path.join(homedir(),'Downloads')}
             return path.join(downloads,'Zoop');
+          },(step,ok,result,elapsed)=>{
+            if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed));
           });
           deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
           showBanner();
@@ -306,6 +312,20 @@ function runDesktopApp(): void {
     if(!device){
       if(raw.command?.kind==='session')return {target:'local',connected:false};
       throw Error('Local access is off. Run zoop local start and approve on this computer.');
+    }
+    if(raw.command.kind==='engine'&&raw.command.request.op==='visual'){
+      const action=raw.command.request.action;
+      if(action==='record-status')return recording.status();
+      if(action==='record-stop')return recording.stop();
+      if(action==='record-start'){
+        const target=device;
+        return recording.start(getHistory(),true,async step=>{
+          if(device!==target)throw Error('Local session ended.');
+          const reply=await hostSession.handle(step);
+          if(!reply.ok)throw Error(reply.error);
+          return reply.result;
+        });
+      }
     }
     const result=await device.run(raw.command);
     if(raw.command.kind==='engine'&&raw.command.request.op==='visual'&&result&&typeof result==='object')
@@ -355,6 +375,7 @@ function runDesktopApp(): void {
   function endHostSession(notifyRenderer: boolean): void {
     lifetime++;
     clearTimeout(deviceTimer);
+    if(device)recording.clear();
     device?.reset();
     device=undefined;
     const wasActive = hostSession.isActive;
@@ -401,7 +422,10 @@ function runDesktopApp(): void {
 
   function endHelperSession(): void {
     internet?.close();
-    if(helper.connected)archive(store=>store.end());
+    if(helper.connected){
+      recording.clear();
+      archive(store=>store.end());
+    }
     helperTurn = undefined;
     ownerHasControl = false;
     helperKey = undefined;
@@ -423,6 +447,7 @@ function runDesktopApp(): void {
   }
 
   function resetHelperWork(): void {
+    if(helper.connected)recording.interrupt();
     helperEpoch += 1;
     for (const release of handbackWaiters) release();
     workspace.reset();
@@ -485,23 +510,28 @@ function runDesktopApp(): void {
       if (epoch !== helperEpoch) throw new Error('The session changed (connection or permissions). Nothing was sent; check state and try again.');
       const parsed = parseEngineRequest(request);
       const id = ++requestSeq;
-      send('helper:activity', { at: Date.now(), summary: describeRequest(parsed), outcome: 'sent' });
+      const start=performance.now();
+      const stream=parsed.op==='visual' && parsed.action.endsWith('Video');
+      if(!stream)send('helper:activity', { at: Date.now(), summary: describeRequest(parsed), outcome: 'sent' });
       const response = await new Promise<AgentResponse>((resolve) => {
         const timer = setTimeout(() => {
           pending.delete(id);
           resolve({ ok: false, error: 'The remote computer did not answer in time.' });
-        }, 15 * 60 * 1000);
+        }, stream ? 12000 : 15 * 60 * 1000);
         pending.set(id, { resolve, timer });
         send('helper:request', { id, request: parsed, turn: helperTurn });
       });
       if(parsed.op!=='visual'||parsed.action==='point'||!response.ok)
-        archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined));
+        archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined,Math.round(performance.now()-start)));
       if (!response.ok) throw new Error(response.error);
       return response.result;
     }
     if(local?.kind==='engine'&&local.request?.op==='visual'){
+      if(local.request.action==='record-status')return recording.status();
+      if(local.request.action==='record-stop')return recording.stop();
+      if(local.request.action==='record-start')return recording.start(getHistory(),false,sendEngineRequest);
       const request=parseEngineRequest(local.request);
-      if(request.op!=='visual'||request.action==='part')throw Error('Invalid capture request');
+      if(request.op!=='visual'||!['photo','point','clip'].includes(request.action))throw Error('Invalid capture request');
       const response=await sendEngineRequest(request);
       if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
       const stored=await receiveCapture(request,response,()=>getHistory().mediaDir(sessionId),async step=>{
@@ -688,6 +718,17 @@ function runDesktopApp(): void {
   handle('history:allow',(id:string,enabled:boolean)=>getHistory().allow(id,enabled));
   handle('history:open',(id:string,name:string)=>shell.openPath(getHistory().openFile(id,name)));
   handle('history:clear',(id:string)=>getHistory().clear(id));
+  handle('history:play',(id:string,name:string)=>{
+    if(typeof name!=='string'||!name.endsWith('.webm'))throw Error('Invalid video.');
+    return pathToFileURL(getHistory().openFile(id,name)).href;
+  });
+  handle('history:reveal',(id:string,name:string)=>shell.showItemInFolder(getHistory().openFile(id,name)));
+  handle('visual:allowVideo',(on:boolean)=>visual.allowVideo(on===true));
+  handle('visual:videoData',(id:string,data:unknown)=>visual.videoData(id,data));
+  handle('video:command',(action:unknown)=>{
+    if(action!=='start'&&action!=='stop'&&action!=='status')throw Error('Invalid recording command.');
+    return handleLocalAgent({kind:'engine',request:{op:'visual',action:'record-'+action}});
+  });
   handle('visual:arm',()=>visual.arm());
   handle('visual:started',()=>visual.started());
   handle('visual:stop',()=>visual.stop(),true);
@@ -768,6 +809,7 @@ function runDesktopApp(): void {
       else if (remember === true && isPairSecret(pairSecret)) {
         tryRemember(() => (deviceId = devices().add({ role: 'helper', name, secret: pairSecret })));
       }
+      recording.clear();
       archive(store=>store.begin(name,deviceId));
       return { deviceId };
     },
@@ -775,7 +817,7 @@ function runDesktopApp(): void {
   handle('helper:grants', (grants: unknown) => {
     if (!helper.connected) return;
     const next = parseGrants(grants);
-    if (JSON.stringify(next) !== JSON.stringify(helper.grants)) resetHelperWork();
+    if (grantsReduced(helper.grants,next)) resetHelperWork();
     helper.grants = next;
   });
   // 'reconnecting': the connection dropped. Pending requests fail now and the agent's work resets.

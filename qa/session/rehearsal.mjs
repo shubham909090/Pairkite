@@ -429,6 +429,11 @@ async function pairedDesktop(host, helper) {
         const status=await host.page.textContent('#pick-status');
         assert.ok(status.startsWith('Sharing'),status.slice(0,60));
       });
+      await cliFails(helper,/Allow recording/i,'record','start');
+      await host.page.check('#a-video');
+      const recording=await cli(helper,'record','start');
+      assert.equal(recording.recording,true);
+      await host.page.getByText('Recording · Turn off to stop',{exact:true}).waitFor();
       fixture.stdin.write('{"type":"focusDecoy"}\n');
       await receive('focused');
       // The OS can still be animating the restored window. Wait for the
@@ -464,6 +469,15 @@ async function pairedDesktop(host, helper) {
       fixture.stdin.write('{"type":"frontText"}\n');
       assert.equal((await receive('frontText')).value,'');
       pass('changing foreground between photo and action blocks physical input');
+      await eventually('video flows while other actions run',async()=>{
+        const status=await call('remote_visual',{action:'record-status'});
+        assert.ok(status.recording && status.bytes>0);
+      });
+      const movie=await call('remote_visual',{action:'record-stop'});
+      assert.equal(movie.interrupted,false);
+      verifyFile(movie.path,'1a45dfa3');
+      await cliFails(helper,/Allow recording/i,'record','start');
+      pass('background WebM, screenshots, visual typing and one-time recording consent');
       const clip=await call('remote_visual',{action:'clip',seconds:2});
       verifyFile(clip.path,'1a45dfa3');
       await host.page.uncheck('#a-share');
@@ -795,6 +809,13 @@ async function reconnect(host, helper, network) {
   const local = toolJson((await mcp(helper,calls))[1]);
   assert.equal(local.session.id,past.session.id);
   if (withMedia) {
+    assert.ok(local.media.filter(f=>f.name.endsWith('.webm')).length>=2);
+    assert.ok(local.entries.some(e=>e.video && e.elapsedMs>0));
+    await helper.page.getByRole('button',{name:/Play video/}).first().click();
+    await eventually('saved recording decodes in History',async()=>{
+      assert.ok(await helper.page.locator('.history-video video').evaluate(v=>v.videoWidth>0 && v.currentTime>0));
+    });
+    await helper.page.getByRole('button',{name:'Close video'}).click();
     for (const [ext,magic] of [['.jpg','ffd8ff'],['.webm','1a45dfa3']]) {
       const item = local.media.find(f=>f.name.endsWith(ext));
       assert.ok(item && item.path.includes(path.join('History-v1',past.session.id)));

@@ -593,6 +593,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           p.disconnect();
           teardown?.();
           teardown = undefined;
+          $('video-note').textContent='One silent video of all screens · Saved in their History';
           $('share-destination').textContent='All displays · Photos and clips stay on their computer';
           $('active-name').textContent = helperName;
           writeGrants('a', granted.grants);
@@ -1429,7 +1430,8 @@ async function init(): Promise<void> {
     if(joinPending||link||peer){void api.host.end();return}
     $('active-name').textContent='Local agent';
     $('yield-note').hidden=true;
-    $('share-destination').textContent='All displays · Captures go to Downloads/Zoop';
+    $('share-destination').textContent='All displays · Photos and clips go to Downloads/Zoop';
+    $('video-note').textContent='One silent video of all screens · Saved in your History';
     writeGrants('a',grants);
     showOwner(false);
     const note=$('active-saved-note');
