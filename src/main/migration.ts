@@ -14,27 +14,30 @@ export function sealMigration(records: unknown, settings: unknown, key: Buffer) 
   }
 }
 
-// Standalone owner action before the local agent, network and screen handlers start.
-// Nothing in the renderer or IPC can request the transfer or retrieve the key.
+// Only a native owner dialog may approve an export. The renderer never
+// receives the record list, the destination or the recovery code.
 export async function migrateForOwner(
   file: string,
   storage: SafeStorage,
   dialog: Dialog,
   preferences: () => Promise<unknown>,
+  transition = false,
 ) {
   const confirm = await dialog.showMessageBox({
     type: 'warning',
     title: 'Move saved devices',
-    message: 'Create an encrypted Zoop migration file?',
-    detail:
+    message: transition ? 'Switch to the new Zoop app?' : 'Create an encrypted Zoop migration file?',
+    detail: transition ?
+      'The new app uses a separate profile. Back up saved devices for manual import, or pair again. History stays in your old profile. Keep the recovery code private.' :
       'Do this only on your own computer while sharing is off. Anyone with both the file and its recovery code can impersonate your paired devices. Access must be approved again.',
-    buttons: ['Cancel', 'Create encrypted file'],
+    buttons: transition ? ['Cancel', 'Back up and update', 'Update without importing'] : ['Cancel', 'Create encrypted file'],
     cancelId: 0,
     defaultId: 0,
   });
-  if (confirm.response !== 1) return;
+  if (transition && confirm.response === 2) return true;
+  if (confirm.response !== 1) return false;
   const choice = await dialog.showSaveDialog({ defaultPath: 'Zoop-migration.enc' });
-  if (choice.canceled || !choice.filePath) return;
+  if (choice.canceled || !choice.filePath) return false;
   const key = randomBytes(32);
   try {
     const meta = lstatSync(file, { throwIfNoEntry: false });
@@ -53,6 +56,7 @@ export async function migrateForOwner(
         key.toString('hex'),
       buttons: ['Done'],
     });
+    return true;
   } finally {
     key.fill(0);
   }

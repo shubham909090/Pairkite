@@ -47,3 +47,17 @@ test('migration needs owner approval, unlocked storage and a new destination', a
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('the owner can defer the switch, cancel export or choose a fresh profile without unlocking devices', async () => {
+  let response = 0;
+  const dialog = {
+    showMessageBox: async () => ({response}),
+    showSaveDialog: async () => ({canceled:true}),
+  } as unknown as Dialog;
+  const run=()=>migrateForOwner('',{} as SafeStorage,dialog,async()=>assert.fail('Unexpected read'),true);
+  assert.equal(await run(),false);
+  response=1;
+  assert.equal(await run(),false);
+  response=2;
+  assert.equal(await run(),true);
+});

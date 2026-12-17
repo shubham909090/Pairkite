@@ -39,7 +39,7 @@ pub async fn serve(app: App, dir: PathBuf) -> Result<Endpoint> {
     })
     .await
 }
-async fn serve_with<F, Fut>(dir: PathBuf, handler: F) -> Result<Endpoint>
+pub(super) async fn serve_with<F, Fut>(dir: PathBuf, handler: F) -> Result<Endpoint>
 where
     F: Fn(V) -> Fut + Send + Sync + Clone + 'static,
     Fut: std::future::Future<Output = Result<V>> + Send + 'static,

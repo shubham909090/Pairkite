@@ -278,3 +278,16 @@ test('failed installer handoff leaves controls available for retry', async () =>
   assert.equal((await h.controller.apply()).phase,'error');
   assert.equal(h.controller.installing,false);
 });
+
+test('cancelling a transition leaves the verified package ready without downloading again', async () => {
+  let attempts = 0;
+  const h = harness({signed:{install:()=>{if (++attempts === 1) throw new CancelledError();}}});
+  const check=h.controller.check();
+  await tick();
+  h.finishDownload();
+  await check;
+  assert.equal((await h.controller.apply()).phase,'ready');
+  await h.controller.apply();
+  assert.equal(attempts,2);
+  assert.equal(h.calls.check,1);
+});

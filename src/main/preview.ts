@@ -5,7 +5,7 @@ import {pipeline} from 'node:stream/promises';
 import {CancelledError, newestRelease, RELEASES_API, RELEASES_URL, type SignedUpdater} from './updates';
 import publicKey from './updatePublicKey.json';
 
-export interface PackageInfo {file:string; version:string; size:number; sha256:string}
+export interface PackageInfo {file:string; version:string; size:number; sha256:string; transition?:true}
 
 export function manifest(text:string, version:string, target:string, key = publicKey.pem):PackageInfo {
   const {payload,signature} = JSON.parse(text);
@@ -22,7 +22,9 @@ export function manifest(text:string, version:string, target:string, key = publi
   const min=target==='win32-x64' && entry?.format==='zoop-nsis-x64-v1' ? 5_000_000 : 10_000_000;
   if (!file || !Number.isSafeInteger(entry?.size) || entry.size < min || entry.size > 300_000_000 ||
       !/^[a-f0-9]{64}$/.test(entry.sha256)) throw new Error('Invalid signed package');
-  return {file,version,size:entry.size,sha256:entry.sha256};
+  if (data.transition !== undefined && data.transition !== 'zoop-v1') throw Error('Unsupported signed transition');
+  const transition = data.transition === 'zoop-v1' || entry.format === 'zoop-nsis-x64-v1';
+  return {file,version,size:entry.size,sha256:entry.sha256,...(transition ? {transition:true as const} : {})};
 }
 
 async function* chunks(response:Response, max:number) {
@@ -60,7 +62,8 @@ export async function checkFile(path:string, info:PackageInfo) {
 export function previewUpdater(opts:{
   current:string; target:string; root:string; busy:()=>boolean;
   get:(url:string, signal:AbortSignal)=>Promise<Response>;
-  install:(path:string,version:string)=>Promise<void>;
+  install:(path:string,version:string,transition?:true)=>Promise<void>;
+  confirmTransition?:()=>Promise<boolean>;
 }, key=publicKey.pem): SignedUpdater {
   let info:PackageInfo|undefined;
   let staged:string|undefined;
@@ -71,7 +74,8 @@ export function previewUpdater(opts:{
     try { rmSync(dirname(staged), { recursive:true, force:true }); } catch { /* best effort */ }
     staged = undefined;
   };
-  const url = (version:string,file:string) => RELEASES_URL+'/download/v'+version+'/'+file;
+  const url = (version:string,file:string,transition=false) =>
+    RELEASES_URL+'/download/'+(transition?'zoop-transition-':'v')+version+'/'+file;
   return {
     discard,
     async check() {
@@ -79,11 +83,21 @@ export function previewUpdater(opts:{
       info = undefined;
       const releases = JSON.parse(await read(await opts.get(RELEASES_API,AbortSignal.timeout(20000)), 4_000_000));
       if (!Array.isArray(releases)) throw new Error('Invalid release feed');
-      const version = newestRelease(opts.current, releases.filter(r => /^v\d+\.\d+\.\d+$/.test(r?.tag_name)));
+      // Stock 0.6.3 only sees numeric v tags. Keep the opt-in transition
+      // separate so it can never skip the compatible Electron bridge.
+      const regular = releases.filter(r => /^v\d+\.\d+\.\d+$/.test(r?.tag_name));
+      const transitions = opts.confirmTransition ? releases.flatMap(r => {
+        const match = /^zoop-transition-(\d+\.\d+\.\d+)$/.exec(r?.tag_name);
+        return match ? [{draft:r.draft,tag_name:'v'+match[1]}] : [];
+      }) : [];
+      const version = newestRelease(opts.current, [...regular, ...transitions]);
       if (!version) return;
       if (opts.busy()) return version;
-      const signed = await read(await opts.get(url(version,'pairkite-update.json'),AbortSignal.timeout(20000)), 16384);
-      info = manifest(signed,version,opts.target,key);
+      const transition = !regular.some(r => !r.draft && r.tag_name === 'v'+version);
+      const signed = await read(await opts.get(url(version,'pairkite-update.json',transition),AbortSignal.timeout(20000)), 16384);
+      const selected = manifest(signed,version,opts.target,key);
+      if (Boolean(selected.transition) !== transition) throw Error('Signed update channel mismatch');
+      info = selected;
       return version;
     },
     download(report) {
@@ -95,7 +109,7 @@ export function previewUpdater(opts:{
         const dir = mkdtempSync(join(opts.root,'pairkite-update-'));
         const path = join(dir,selected.file);
         try {
-          const response = await opts.get(url(selected.version, selected.file),signal);
+          const response = await opts.get(url(selected.version, selected.file, selected.transition),signal);
           let received = 0;
           await pipeline(chunks(response,selected.size), async function* (stream) {
             for await (const bytes of stream) {
@@ -121,10 +135,16 @@ export function previewUpdater(opts:{
       const file = staged;
       await checkFile(file,info);
       if (staged !== file || opts.busy()) throw new CancelledError();
+      if (info.transition) {
+        if (!await opts.confirmTransition?.()) throw new CancelledError();
+        // The owner may have spent minutes saving a backup.
+        await checkFile(file,info);
+        if (staged !== file || opts.busy()) throw new CancelledError();
+      }
       const handoff = opts.target === 'win32-x64';
       if (handoff) staged = undefined;
       try {
-        await opts.install(file,info.version);
+        await opts.install(file,info.version,info.transition);
       } catch (error) {
         if (handoff) staged = file;
         throw error;

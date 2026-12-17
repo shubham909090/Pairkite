@@ -154,27 +154,74 @@ fn root(dir: &Path) -> Result<PathBuf> {
 fn newer(s: &str) -> bool {
     version(s).is_ok_and(|v| v > semver::Version::parse(VERSION).unwrap())
 }
-pub fn prepare(dir: &Path) -> Result<String> {
+const ROLLED_BACK: &str = "The update couldn’t start. This version will be skipped.";
+const OFFLINE: &str = "Custom network. Use an offline update.";
+const UNAVAILABLE: &str = "The update service is unavailable. Try again later.";
+const INTERRUPTED: &str = "Download interrupted. Check your connection and try again.";
+
+pub fn message(error: &anyhow::Error) -> &'static str {
+    for safe in [ROLLED_BACK, OFFLINE, UNAVAILABLE, INTERRUPTED] {
+        if error.to_string() == safe {
+            return safe;
+        }
+    }
+    if error.is::<reqwest::Error>() {
+        return UNAVAILABLE;
+    }
+    if let Some(e) = error.downcast_ref::<std::io::Error>() {
+        match e.kind() {
+            std::io::ErrorKind::StorageFull => return "Free some disk space and try again.",
+            std::io::ErrorKind::PermissionDenied => return "Zoop can’t write to the update folder.",
+            _ => {}
+        }
+    }
+    "Couldn’t verify this update. Your current version is safe."
+}
+
+fn eligible(base: &Path, v: &str) -> Result<()> {
+    ensure!(newer(v), "Release must be newer than this version.");
+    ensure!(
+        pointer(base, "failed.json").as_deref() != Some(v),
+        ROLLED_BACK
+    );
+    Ok(())
+}
+
+pub fn prepare(
+    dir: &Path,
+    allow_fetch: bool,
+    mut progress: impl FnMut(&str, u64) -> Result<()>,
+) -> Result<String> {
     let updates = root(dir)?;
     let incoming = updates.join("incoming");
-    if !incoming.try_exists()? {
+    if !allow_fetch || !incoming.try_exists()? {
         if let Some(v) = pointer(&updates, "staged.json")
-            && pointer(&updates, "failed.json").as_ref() != Some(&v)
+            && eligible(&updates, &v).is_ok()
             && check(&updates.join(&v), Some(&v)).is_ok()
         {
             return Ok(v);
         }
+        if !allow_fetch {
+            if pointer(&updates, "failed.json").is_some() {
+                bail!(ROLLED_BACK);
+            }
+            bail!("No staged package");
+        }
         // Custom network profiles never contact the public service.
         if dir.join("network.json").try_exists()? {
             ensure!(
-                serde_json::from_slice::<V>(&fs::read(dir.join("network.json"))?)? == json!({}),
-                "No offline package. Custom networks require an offline update."
+                fs::read(dir.join("network.json"))
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<V>(&b).ok())
+                    == Some(json!({})),
+                OFFLINE
             );
         }
-        return download(&updates, &key()?, FEED, platform);
+        progress("", 0)?;
+        return download(&updates, &key()?, FEED, platform, progress);
     }
     let v = check(&incoming, None)?;
-    ensure!(newer(&v), "Release must be newer than this version.");
+    eligible(&updates, &v)?;
     let dest = updates.join(&v);
     ensure!(!dest.try_exists()?, "Version already staged");
     fs::rename(&incoming, &dest)?;
@@ -183,31 +230,51 @@ pub fn prepare(dir: &Path) -> Result<String> {
     Ok(v)
 }
 pub fn apply(dir: &Path, v: &str) -> Result<()> {
-    ensure!(newer(v));
     let base = root(dir)?;
+    eligible(&base, v)?;
+    ensure!(
+        pointer(&base, "staged.json").as_deref() == Some(v),
+        "Update selection changed"
+    );
     check(&base.join(v), Some(v))?;
     Ok(())
 }
 pub fn commit(dir: &Path, v: &str) -> Result<()> {
-    ensure!(newer(v));
     let base = root(dir)?;
+    eligible(&base, v)?;
+    ensure!(
+        pointer(&base, "staged.json").as_deref() == Some(v),
+        "Update selection changed"
+    );
     ipc::save(&base.join("pending.json"), &json!(v))
 }
+pub fn staged(dir: &Path) -> bool {
+    pointer(&dir.join("Updates"), "staged.json")
+        .as_deref()
+        .is_some_and(newer)
+}
+
 fn pointer(root: &Path, name: &str) -> Option<String> {
     let v: String = serde_json::from_slice(&ipc::private(&root.join(name)).ok()?).ok()?;
-    newer(&v).then_some(v)
+    version(&v).ok()?;
+    Some(v)
 }
 // Scope startup health to the exact spawned PID and its authenticated endpoint.
 // A second launch while the profile is in use must never roll back a live app.
 fn launch(dir: &Path, tree: &Path, version: &str) -> Result<()> {
-    let mut child = std::process::Command::new(tree.join(EXE))
+    let child = std::process::Command::new(tree.join(EXE))
         .arg(format!("--user-data-dir={}", dir.display()))
         .spawn()?;
+    health(dir, child, version)
+}
+
+fn health(dir: &Path, mut child: std::process::Child, version: &str) -> Result<()> {
     let ready = (|| -> Result<()> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        for _ in 0..150 {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
             ensure!(child.try_wait()?.is_none(), "Updated app exited");
             let Ok(bytes) = ipc::private(&dir.join("agent-endpoint.json")) else {
@@ -217,13 +284,19 @@ fn launch(dir: &Path, tree: &Path, version: &str) -> Result<()> {
             if info["pid"] != child.id() {
                 continue;
             }
-            let state = rt.block_on(async {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let Ok(Ok(state)) = rt.block_on(async {
                 tokio::time::timeout(
-                    Duration::from_secs(2),
+                    remaining.min(Duration::from_secs(2)),
                     zoop_client::call(dir, json!({"kind":"session"})),
                 )
                 .await
-            })??;
+            }) else {
+                continue;
+            };
+            // A replaced endpoint must never validate the wrong process.
+            ensure!(ipc::private(&dir.join("agent-endpoint.json"))? == bytes);
+            ensure!(child.try_wait()?.is_none(), "Updated app exited");
             ensure!(state["appVersion"] == version, "Unexpected release version");
             if state["uiReady"] == true && state["barReady"] == true {
                 return Ok(());
@@ -237,31 +310,47 @@ fn launch(dir: &Path, tree: &Path, version: &str) -> Result<()> {
     }
     ready
 }
-fn select(base: &Path, mut run: impl FnMut(&str) -> Result<()>) -> Result<bool> {
+fn select(base: &Path, run: impl FnMut(&str) -> Result<()>) -> Result<bool> {
+    select_from(base, VERSION, run)
+}
+
+fn select_from(
+    base: &Path,
+    running: &str,
+    mut run: impl FnMut(&str) -> Result<()>,
+) -> Result<bool> {
+    let current = semver::Version::parse(running)?;
+    let above = |v: &str| version(v).is_ok_and(|n| n > current);
     let active = pointer(base, "active.json");
     let previous = pointer(base, "previous.json");
     if let Some(next) = pointer(base, "pending.json") {
         fs::remove_file(base.join("pending.json"))?;
-        if active
-            .as_ref()
-            .is_none_or(|v| version(&next).unwrap() > version(v).unwrap())
-            && run(&next).is_ok()
+        if above(&next)
+            && pointer(base, "failed.json").as_ref() != Some(&next)
+            && active
+                .as_ref()
+                .is_none_or(|v| version(&next).unwrap() > version(v).unwrap())
         {
-            if let Some(old) = &active {
-                ipc::save(&base.join("previous.json"), &json!(old))?;
+            if run(&next).is_ok() {
+                if let Some(old) = &active
+                    && version(old)? >= current
+                {
+                    ipc::save(&base.join("previous.json"), &json!(old))?;
+                }
+                ipc::save(&base.join("active.json"), &json!(next))?;
+                return Ok(true);
             }
-            ipc::save(&base.join("active.json"), &json!(next))?;
-            return Ok(true);
+            ipc::save(&base.join("failed.json"), &json!(next))?;
         }
-        ipc::save(&base.join("failed.json"), &json!(next))?;
     }
-    if let Some(v) = active {
+    if let Some(v) = active.filter(|v| above(v)) {
         if run(&v).is_ok() {
             return Ok(true);
         }
         ipc::save(&base.join("failed.json"), &json!(v))?;
         fs::remove_file(base.join("active.json"))?;
         if let Some(previous) = previous
+            && above(&previous)
             && version(&previous)? < version(&v)?
             && run(&previous).is_ok()
         {
@@ -349,7 +438,19 @@ fn signed_inventory_and_rollback() -> Result<()> {
     assert!(!dir.join("active.json").exists());
     ipc::save(&dir.join("active.json"), &json!("8.1.0"))?;
     ipc::save(&dir.join("pending.json"), &json!("9.0.0"))?;
-    assert!(select(dir, |_| Ok(()))?);
+    // Even an accidentally re-queued broken build must not be started again.
+    assert!(select(dir, |v| {
+        assert_eq!(v, "8.1.0");
+        Ok(())
+    })?);
+    assert_eq!(message(&eligible(dir, "9.0.0").unwrap_err()), ROLLED_BACK);
+    ipc::save(&dir.join("pending.json"), &json!("9.2.0"))?;
+    // On the second update Tauri restarts the active binary, not the base launcher.
+    assert!(select_from(dir, "8.1.0", |v| {
+        assert_eq!(v, "9.2.0");
+        Ok(())
+    })?);
+    assert_eq!(pointer(dir, "active.json").as_deref(), Some("9.2.0"));
     assert_eq!(pointer(dir, "previous.json").as_deref(), Some("8.1.0"));
     assert!(select(dir, |v| {
         ensure!(v == "8.1.0");
@@ -384,6 +485,7 @@ fn download(
     key: &VerifyingKey,
     feed: &str,
     trust: fn(&Path) -> Result<()>,
+    mut progress: impl FnMut(&str, u64) -> Result<()>,
 ) -> Result<String> {
     use std::io::{Read, Write};
     // Match the provider already linked by iroh on both cross-compile targets.
@@ -420,11 +522,11 @@ fn download(
         }))
         .build()?;
     let get = |name: &str| -> Result<reqwest::blocking::Response> {
-        let response = client.get(format!("{feed}/{name}")).send()?;
-        ensure!(
-            response.status() == reqwest::StatusCode::OK,
-            "Update service unavailable"
-        );
+        let response = client
+            .get(format!("{feed}/{name}"))
+            .send()
+            .context(UNAVAILABLE)?;
+        ensure!(response.status() == reqwest::StatusCode::OK, UNAVAILABLE);
         Ok(response)
     };
     let mut bytes = vec![];
@@ -438,6 +540,7 @@ fn download(
     if !newer(v) {
         return Ok(String::new());
     }
+    eligible(base, v)?;
     let files = body["files"].as_object().context("Inventory")?;
     ensure!(files.contains_key(EXE) && files.len() <= 512);
     let mut total = 0;
@@ -454,6 +557,9 @@ fn download(
         total += n;
         ensure!(total <= 600_000_000);
     }
+    let mut received = 0u64;
+    let mut buffer = vec![0; 65536];
+    progress(v, 0)?;
     let temp = tempfile::Builder::new()
         .prefix(".fetch-")
         .tempdir_in(base)?;
@@ -468,12 +574,23 @@ fn download(
         let mut output = fs::File::create_new(file)?;
         let hash = string(&row["sha256"]);
         let n = row["size"].as_u64().unwrap();
+        progress(v, (received * 100 / total.max(1)).min(99))?;
         let stream = get(&format!("zoop-{hash}.bin"))?;
         ensure!(stream.content_length().is_none_or(|s| s == n));
-        ensure!(
-            std::io::copy(&mut stream.take(n + 1), &mut output)? == n,
-            "Interrupted download"
-        );
+        let mut stream = stream.take(n + 1);
+        let mut written = 0u64;
+        loop {
+            let count = stream.read(&mut buffer).context(INTERRUPTED)?;
+            if count == 0 {
+                break;
+            }
+            written += count as u64;
+            ensure!(written <= n, "Oversized update");
+            received += count as u64;
+            progress(v, (received * 100 / total.max(1)).min(99))?;
+            output.write_all(&buffer[..count])?;
+        }
+        ensure!(written == n, INTERRUPTED);
         output.flush()?;
         output.sync_all()?;
         #[cfg(unix)]
@@ -482,15 +599,31 @@ fn download(
             output.set_permissions(fs::Permissions::from_mode(0o755))?;
         }
     }
-    fs::write(temp.path().join(MANIFEST), bytes)?;
+    fs::write(temp.path().join(MANIFEST), &bytes)?;
     ensure!(verify(temp.path(), key)? == v);
+    progress(v, 99)?;
     trust(temp.path())?;
+    progress(v, 99)?;
     let dest = base.join(v);
-    if dest.try_exists()? {
-        ensure!(
-            verify(&dest, key)? == v
-                && fs::read(dest.join(MANIFEST))? == fs::read(temp.path().join(MANIFEST))?
-        );
+    // A corrupt staged copy must not block every future retry. Never move
+    // active, previous, pending, unsigned or unrecognized local directories.
+    if dest.try_exists()?
+        && pointer(base, "staged.json").as_deref() == Some(v)
+        && ["active.json", "previous.json", "pending.json"]
+            .iter()
+            .all(|n| pointer(base, n).as_deref() != Some(v))
+        && dest.symlink_metadata()?.is_dir()
+        && fs::read(dest.join(MANIFEST)).is_ok_and(|manifest| manifest == bytes)
+        && verify(&dest, key).is_err()
+    {
+        let damaged = base.join(format!(".damaged-{}", uuid::Uuid::new_v4()));
+        fs::rename(&dest, &damaged)?;
+        if let Err(error) = fs::rename(temp.path(), &dest) {
+            let _ = fs::rename(&damaged, &dest);
+            return Err(error.into());
+        }
+    } else if dest.try_exists()? {
+        ensure!(verify(&dest, key)? == v && fs::read(dest.join(MANIFEST))? == bytes);
         trust(&dest)?;
     } else {
         fs::rename(temp.path(), &dest)?
@@ -510,8 +643,10 @@ fn loopback_feed() -> Result<()> {
     let hash = hex::encode(Sha256::digest(b"fixture"));
     for case in [
         "success",
+        "repair",
         "corrupt",
         "interrupted",
+        "session-started",
         "traversal",
         "wrong-target",
         "wrong-product",
@@ -532,6 +667,13 @@ fn loopback_feed() -> Result<()> {
         }
         let payload = body.to_string();
         let manifest=json!({"payload":payload,"signature":STANDARD.encode(secret.sign(payload.as_bytes()).to_bytes())}).to_string();
+        if case == "repair" {
+            let dir = tmp.path().join("9.2.0");
+            fs::create_dir_all(dir.join(EXE).parent().unwrap())?;
+            fs::write(dir.join(EXE), b"damaged")?;
+            fs::write(dir.join(MANIFEST), &manifest)?;
+            ipc::save(&tmp.path().join("staged.json"), &json!("9.2.0"))?;
+        }
         let parts = match case {
             "wrong-product" | "current" | "traversal" | "wrong-target" | "wrong-key" => {
                 vec![manifest]
@@ -558,6 +700,7 @@ fn loopback_feed() -> Result<()> {
         } else {
             secret.verifying_key()
         };
+        let mut reports = vec![];
         let result = download(
             tmp.path(),
             &k,
@@ -567,20 +710,139 @@ fn loopback_feed() -> Result<()> {
             } else {
                 |_| Ok(())
             },
+            |v, p| {
+                assert_eq!(v, "9.2.0");
+                reports.push(p);
+                ensure!(case != "session-started" || p == 0, "Paused");
+                Ok(())
+            },
         );
         server.join().unwrap();
-        if case == "success" {
+        if matches!(case, "success" | "repair") {
+            assert_eq!(fs::read(tmp.path().join("9.2.0").join(EXE))?, b"fixture");
             assert_eq!(result?, "9.2.0");
+            assert_eq!(reports.first(), Some(&0));
+            assert_eq!(reports.last(), Some(&99));
+            assert!(reports.windows(2).all(|w| w[0] <= w[1]));
             assert_eq!(pointer(tmp.path(), "staged.json").as_deref(), Some("9.2.0"));
             assert!(!tmp.path().join("pending.json").exists());
         } else {
             if case == "current" {
                 assert_eq!(result?, "")
             } else {
+                if case == "interrupted" {
+                    assert_eq!(message(result.as_ref().unwrap_err()), INTERRUPTED);
+                }
+                if case == "session-started" {
+                    assert_eq!(result.as_ref().unwrap_err().to_string(), "Paused");
+                }
                 assert!(result.is_err(), "{case}")
             }
             assert_eq!(fs::read_dir(tmp.path())?.count(), 0)
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn offline_network_and_failed_stage_never_fetch() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    let updates = root(dir)?;
+    ipc::save(&dir.join("network.json"), &json!({"private":true}))?;
+    assert_eq!(
+        message(&prepare(dir, true, |_, _| panic!("Online check")).unwrap_err()),
+        OFFLINE
+    );
+    ipc::save(&updates.join("staged.json"), &json!("9.1.0"))?;
+    ipc::save(&updates.join("failed.json"), &json!("9.1.0"))?;
+    assert!(staged(dir));
+    assert_eq!(
+        message(&prepare(dir, false, |_, _| panic!("Online check")).unwrap_err()),
+        ROLLED_BACK
+    );
+    assert!(commit(dir, "9.1.0").is_err());
+    assert!(commit(dir, "9.2.0").is_err());
+    assert!(!updates.join("pending.json").exists());
+    ipc::save(&updates.join("staged.json"), &json!("0.1.0"))?;
+    assert!(!staged(dir));
+    Ok(())
+}
+
+// The subprocess runs only this test, in a disposable profile. It starts the
+// same authenticated endpoint as the app, without a WebView or any OS prompts.
+#[test]
+fn child_readiness() -> Result<()> {
+    let Some(dir) = std::env::var_os("ZOOP_CHILD_TEST_DIR") else {
+        return Ok(());
+    };
+    let dir = PathBuf::from(dir);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let endpoint = ipc::serve_with(dir.clone(), move |req| {
+            let attempt = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+
+            async move {
+                ensure!(req["kind"] == "session");
+                Ok(json!({"appVersion":"9.3.0","barReady":attempt>=2,"uiReady":true}))
+            }
+        })
+        .await?;
+        for _ in 0..500 {
+            if dir.join("end").exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(endpoint);
+        Ok(())
+    })
+}
+
+#[test]
+fn authenticate_real_child_before_promotion() -> Result<()> {
+    for expected in ["9.2.0", "9.3.0"] {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let base = root(dir)?;
+        ipc::save(&base.join("staged.json"), &json!(expected))?;
+        commit(dir, expected)?;
+        let promoted = select(&base, |v| {
+            let child = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "upgrade::child_readiness"])
+                .env("ZOOP_CHILD_TEST_DIR", dir)
+                .stdout(std::process::Stdio::null())
+                .spawn()?;
+            health(dir, child, v)
+        })?;
+        if promoted {
+            fs::write(dir.join("end"), b"")?;
+            for _ in 0..100 {
+                if !dir.join("agent-endpoint.json").exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!dir.join("agent-endpoint.json").exists());
+        }
+        #[cfg(unix)]
+        if !promoted {
+            let ep: V = serde_json::from_slice(&ipc::private(&dir.join("agent-endpoint.json"))?)?;
+            let path = string(&ep["path"]);
+            ensure!(path.starts_with("/tmp/windowharbor-") && path.ends_with(".sock"));
+            fs::remove_file(path)?;
+        }
+        assert_eq!(promoted, expected == "9.3.0");
+        let pointer_name = if promoted {
+            "active.json"
+        } else {
+            "failed.json"
+        };
+        assert_eq!(pointer(&base, pointer_name).as_deref(), Some(expected));
+        assert!(!base.join("pending.json").exists());
     }
     Ok(())
 }

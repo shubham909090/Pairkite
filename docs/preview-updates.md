@@ -18,3 +18,13 @@ Update signatures and OS publisher identities are separate. These previews use p
 4. Test from a disposable copy of a lower version. Verify download progress, restart, the new version and saved device continuity. Test the installed Windows and Mac clients independently.
 
 The initialization option is for a new project only. Replacing the public key without a migration would prevent existing apps from accepting new updates. Losing the private key would require a manual installer upgrade.
+
+## Optional move to native Zoop
+
+Keep the existing app and the new runtime on separate update channels. An installed 0.6.3 client can only receive a regular Electron update first. Ship the bridge as a normal numeric version tag with its usual installer sizes. Keep that bridge available for returning users. Never publish a native replacement with a numeric v tag on the Electron feed.
+
+When separately authorized, package a higher stable version under the tag `zoop-transition-X.Y.Z` with the same two platform file names used above. Run `node scripts/updates/sign.mjs X.Y.Z DIRECTORY --zoop-transition` on the verified publisher-signed inputs. This signs the channel marker for both platforms and the compact installer class on Windows. Keep a numeric Electron bridge and the transition among the 20 most recent releases. The preview bridge checks both tags, requires a matching signed channel and excludes explicitly selected Chromium profiles from the switch. Stock 0.6.3 ignores the transition tag.
+
+Selecting **Restart to update** offers an encrypted backup or a new profile. Cancel leaves the package ready. Export requires a new file and an unlocked vault. Keep the recovery code separate. Restoring saved devices still requires manual import on the same computer. No active access carries over. History remains in the original profile.
+
+Windows leaves the Electron installation available. Apple silicon checks platform trust, then archives the previous app in `Electron-Recovery-*/Pairkite.app.zip` in the existing Electron profile before replacing the app. A failure to create or test the ZIP stops replacement. If the first native startup fails after Electron has already quit, close the new app and restore that archive to the original location. Subsequent native updates use their own signed runtime inventory and startup health check.

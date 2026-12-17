@@ -25,6 +25,7 @@ mod setup;
 mod shell;
 mod system;
 mod update;
+mod updater;
 mod upgrade;
 mod validation;
 #[cfg(windows)]
@@ -329,7 +330,10 @@ async fn agent(app: App, raw: &V) -> Result<V> {
                 return Ok(c.s.status(true));
             }
             ensure!(
-                c.s.role == Role::Idle && c.banner_ready && !c.picking_folder,
+                c.s.role == Role::Idle
+                    && c.banner_ready
+                    && !c.picking_folder
+                    && c.update["phase"] != "installing",
                 "Finish the active session or wait for startup"
             );
             let pending = c.ask(&app, "review", json!({}))?;
@@ -594,54 +598,7 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         "Forbidden"
     );
     if matches!(ch, "updates:check" | "updates:apply") {
-        let state = app.state::<State>();
-        let apply = ch == "updates:apply";
-        let version = {
-            let mut c = state.lock().unwrap();
-            ensure!(
-                c.s.role == Role::Idle && c.update["phase"] != "checking",
-                "Finish the session or update check first"
-            );
-            if apply {
-                ensure!(c.update["phase"] == "ready")
-            }
-            let version = string(&c.update["version"]).to_owned();
-            c.update = json!({"phase":"checking"});
-            emit(app, "updates:changed", c.update.clone());
-            version
-        };
-        let result = tokio::task::spawn_blocking(move || {
-            let dir = profile()?;
-            if apply {
-                upgrade::apply(&dir, &version).map(|_| version)
-            } else {
-                upgrade::prepare(&dir)
-            }
-        })
-        .await?;
-        let mut c = state.lock().unwrap();
-        c.update = match result {
-            Ok(v) if v.is_empty() => json!({"phase":"current"}),
-            Ok(v) if !apply => json!({"phase":"ready","version":v}),
-            Ok(v) if c.s.role == Role::Idle => {
-                if upgrade::commit(&profile()?, &v).is_err() {
-                    c.update = json!({"phase":"error","message":"Could not queue the update. Current installation retained."});
-                    emit(app, "updates:changed", c.update.clone());
-                    return Ok(c.update.clone());
-                }
-                c.endpoint.take();
-                drop(c);
-                app.restart()
-            }
-            Ok(_) => {
-                json!({"phase":"error","message":"Session started. Update cancelled."})
-            }
-            Err(e) => {
-                json!({"phase":"error","message":if e.to_string().starts_with("No offline"){e.to_string()}else{"Package verification failed. Current installation retained.".to_string()}})
-            }
-        };
-        emit(app, "updates:changed", c.update.clone());
-        return Ok(c.update.clone());
+        return updater::run(app, ch == "updates:apply", false).await;
     }
     if ch == "app:setup" {
         return match string(&a[0]) {
@@ -716,6 +673,11 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
     let mut c = state.lock().unwrap();
     let text = string(&a[0]);
     let role = c.s.role;
+    if c.update["phase"] == "installing"
+        && matches!(ch, "host:invite" | "helper:join" | "app:relaunch")
+    {
+        bail!("Zoop is restarting to update.")
+    }
     if c.picking_folder
         && (matches!(ch, "host:invite" | "host:approve" | "helper:join")
             || (ch == "host:control" && a[0] == false))
@@ -1299,8 +1261,9 @@ fn start() -> Result<()> {
                     }
                 }
             });
-            let ep = tauri::async_runtime::block_on(ipc::serve(a.clone(), dir))?;
+            let ep = tauri::async_runtime::block_on(ipc::serve(a.clone(), dir.clone()))?;
             a.state::<State>().lock().unwrap().endpoint = Some(ep);
+            updater::start(a.clone(), &dir);
             #[cfg(windows)]
             {
                 let display_app = a.clone();

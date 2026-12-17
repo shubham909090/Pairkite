@@ -15,10 +15,12 @@ if (version === '--init') {
 } else {
   if (!/^\d+\.\d+\.\d+$/.test(version) || !dir) throw new Error('Pass X.Y.Z and the release directory');
   if (process.platform !== 'win32' && (statSync(secret).mode & 0o077)) throw new Error('Restrict access to the signing key first');
+  const transition = process.argv[4] === '--zoop-transition' || process.argv[4] === '--zoop-nsis-x64';
+  if (process.argv.length > 5 || (process.argv[4] && !transition)) throw Error('Unexpected signing option');
   const files = {};
   for (const file of ['Pairkite-Setup-'+version+'-x64.exe','Pairkite-'+version+'-arm64-mac.zip']) {
     const bytes = readFileSync(join(dir,file));
-    const compact=process.argv[4]==='--zoop-nsis-x64' && file.endsWith('.exe');
+    const compact=transition && file.endsWith('.exe');
     if (compact) {
       const pe=bytes.readUInt32LE(60);
       if(bytes.toString('ascii',0,2)!=='MZ'||bytes.readUInt32LE(pe)!==0x4550||
@@ -27,7 +29,7 @@ if (version === '--init') {
     if (bytes.length < (compact?5_000_000:10_000_000) || bytes.length > 300_000_000) throw new Error('Unexpected package size');
     files[file] = {...(compact?{format:'zoop-nsis-x64-v1'}:{}),size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
   }
-  const payload = JSON.stringify({product:'app.windowharbor.desktop',version,files});
+  const payload = JSON.stringify({product:'app.windowharbor.desktop',version,files,...(transition?{transition:'zoop-v1'}:{})});
   const signature = sign(null,Buffer.from(payload),readFileSync(secret));
   if (!verify(null,Buffer.from(payload),JSON.parse(readFileSync(publicKeyFile,'utf8')).pem,signature)) throw new Error('Signing key mismatch');
   writeFileSync(join(dir,'pairkite-update.json'),JSON.stringify({payload,signature:signature.toString('base64')})+'\n');

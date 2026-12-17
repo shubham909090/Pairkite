@@ -480,6 +480,14 @@ function runDesktopApp(): void {
   // a running download stops the moment a session starts. Installs only on an explicit click.
   const updates = createAppUpdates({
     busy: sessionInProgress,
+    async confirmTransition() {
+      const win = mainWindow;
+      if (!win || win.isDestroyed() || sessionInProgress()) return false;
+      const epoch = lifetime;
+      const confirmed = await migrateForOwner(path.join(app.getPath('userData'),'devices.bin'),safeStorage,dialog,
+        () => win.webContents.executeJavaScript("({sounds:localStorage.getItem('session-sounds')!=='off',remember:localStorage.getItem('helperRemember')!=='off'})"), true);
+      return confirmed && epoch === lifetime && !win.isDestroyed() && !sessionInProgress();
+    },
     emit: (status) => send('updates:changed', status),
     customNetwork: () => {
       const result = networkConfig();

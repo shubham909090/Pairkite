@@ -24,11 +24,12 @@ try {
       stdio: 'pipe',
     });
   assert.throws(() => sign([]), /Unexpected package size/);
-  sign(['--zoop-nsis-x64']);
+  sign(['--zoop-transition']);
   const envelope = readFileSync(join(work, 'pairkite-update.json'), 'utf8');
   for (const target of ['win32-x64', 'darwin-arm64']) {
     const info = manifest(envelope, version, target, pem);
     const bytes = readFileSync(join(work, info.file));
+    assert.equal(info.transition,true);
     assert.equal(info.size, bytes.length);
     assert.equal(info.sha256, createHash('sha256').update(bytes).digest('hex'));
     assert.throws(() => manifest(envelope, version, target));

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { replaceMacBundle } from '../src/main/installUpdate';
+import { archiveMacFallback, replaceMacBundle } from '../src/main/installUpdate';
 
 async function test() {
   const tmp=mkdtempSync(join(tmpdir(),'zoop-transition-'));
@@ -25,8 +25,15 @@ async function test() {
     const unexpected=()=>assert.fail('unexpected relaunch or quit');
     await assert.rejects(replaceMacBundle(archive,'9.9.9',current,unexpected,unexpected),/metadata/);
     assert.equal(readFileSync(sentinel,'utf8'),'prior');
+    // Ad-hoc signatures are fine for Electron previews but never for the native channel.
+    await assert.rejects(replaceMacBundle(archive,'0.7.0',current,unexpected,unexpected,tmp),/codesign/);
+    assert.equal(readFileSync(sentinel,'utf8'),'prior');
     await assert.rejects(replaceMacBundle(archive,'0.7.0',current,()=>{throw Error('fixture relaunch failure')},unexpected),/fixture relaunch failure/);
     assert.equal(readFileSync(sentinel,'utf8'),'prior');
+    const backup=await archiveMacFallback(current,tmp);
+    const restored=join(tmp,'restored');
+    execFileSync('/usr/bin/ditto',['-x','-k',backup,restored]);
+    assert.equal(readFileSync(join(restored,'Pairkite.app','original'),'utf8'),'prior');
     let started=false;
     await replaceMacBundle(archive,'0.7.0',current,()=>{started=true},clean=>clean());
     assert.ok(started);

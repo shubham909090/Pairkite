@@ -59,6 +59,10 @@ Section
   CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\zoop.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+!ifdef ZOOP_DISTRIBUTION
+  IfSilent done
+  ExecShell "open" "$INSTDIR\zoop.exe"
+!endif
   Goto done
   exists:
   MessageBox MB_OK "Remove the previous ${PRODUCT} installation first." /SD IDOK
