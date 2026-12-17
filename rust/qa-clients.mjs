@@ -56,7 +56,9 @@ for(const before of schema){
  const props=next.inputSchema.properties;
  if(before.name!=='local_history')assert.equal(props.agent.type,'string');
  for(const [key,value] of Object.entries(before.inputSchema.properties)){
-   if(before.name!=='remote_window'||key!=='action')assert.deepEqual(props[key],value);
+   if(before.name==='remote_snapshot' && key==='visualFallback'){
+     assert.deepEqual(props[key],{...value,description:value.description+' Disabled for detected private fields and credential searches.'});
+   }else if(before.name!=='remote_window'||key!=='action')assert.deepEqual(props[key],value);
  }
  assert.deepEqual(next.inputSchema.required,before.inputSchema.required);
 }
