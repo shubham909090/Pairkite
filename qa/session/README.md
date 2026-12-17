@@ -137,3 +137,13 @@ node qa/session/parallel-read.mjs /Applications/Pairkite.app/Contents/MacOS/Pair
 Run `node --require tsx/cjs qa/session/video-codec.cjs` with FFmpeg on PATH to exercise the Electron recording renderer with a synthetic display. The test checks a pause, resumption, a second recording on the same grant, WebM compatibility and short clips. It denies real screen requests and deletes the temporary profile and media.
 
 Run `node --require tsx/cjs qa/session/batch-cost.cjs` to compare individual CLI requests with batching, then separate and combined click verification. The transport uses a simulated 80 ms round trip and a fake desktop. Results measure overhead only.
+
+## Compare packaged clients
+
+Run this from the repository root with Node 22+. Pass the Electron executable, the Rust console client, then each extracted Node package entry point. On Windows use the EXE paths. On macOS use the executables under Contents/MacOS.
+
+```sh
+node --import tsx qa/session/clients.mjs "$ELECTRON_APP_BIN" "$RUST_CONSOLE_BIN" "$NODE_CLI" "$LAB_NODE_CLI"
+```
+
+The private echo server compares MCP tool schemas and actual CLI request objects across the binaries. No remote computer receives the requests. Run the standalone rehearsal separately for connection, live audio and handoff checks.

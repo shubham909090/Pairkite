@@ -1,5 +1,19 @@
 # Watch live and Mac host verification
 
+## Lab dev.2 and Electron 0.6.4
+
+From the Lab repository root, point `ZOOP_ELECTRON_SOURCE` at the Electron 0.6.4 checkout. Use the installed Electron dependencies, macOS Swift compiler and local coturn for the relay case.
+
+```sh
+export ZOOP_ELECTRON_SOURCE=/absolute/path/to/electron-checkout
+node rust/qa-rtc.mjs --audio
+node rust/qa-rtc.mjs --audio --relay
+```
+
+Both host directions passed with WebKit and Chromium using a muted image, then a requested audio sample and image, owner takeover, handback and a fresh read. The relay case interrupted local TURN for two seconds. These checks use synthetic samples and test capture callbacks. They do not verify physical audio devices or a wide-area network. Leave both source overrides unset and omit `--audio` to exercise the Electron 0.6.3 fallback without Watch live.
+
+## Earlier test notes
+
 **Release hold, 17 December 2026.** Keep the installed Electron 0.6.3 app and profile. Only use Lab packages in isolated profiles. See [prior build checks and raw artifacts](evidence/watch/checks.txt), [package digests](evidence/watch/SHA256SUMS) and [remaining release gates](MATRIX.md).
 
 ## Source follow-up for busy commands

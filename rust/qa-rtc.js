@@ -54,19 +54,22 @@ function wire(channel) {
     },
   });
   let frames = 0, negotiated = false;
+  // Two synthetic samples. The first pull is muted even on an audio-capable connection.
+  const pcm = 'AQACAA==';
+  const sound = window.canListen ? async listen => ({ sound: true, pcm: listen ? pcm : undefined }) : undefined;
   const source = new WatchHost(async width => {
     const c = document.createElement('canvas');
     c.width = width;
     c.height = 320;
     c.getContext('2d').fillRect(0, 0, width, 320);
     return c.toDataURL('image/jpeg').split(',')[1];
-  });
+  }, () => false, sound);
   const inspect = () => write({ t: 'req', id: 3, request: { op: 'windows' } });
   let approved = false, started = false, held = false, inspected = false;
   function opened() {
     if (started) return;
     started = true;
-    if (!host) write({ t:'hello', v:1, liveView:window.canWatch?1:undefined, proof:proof('helper'), name:'Fixture' });
+    if (!host) write({ t:'hello', v:1, liveAudio:window.canListen?1:undefined, liveView:window.canWatch?1:undefined, proof:proof('helper'), name:'Fixture' });
   }
   channel.onopen = opened;
   if (channel.readyState === 'open') opened();
@@ -77,23 +80,30 @@ function wire(channel) {
       if (host && msg.t === 'hello' && msg.v === 1 && msg.proof === proof('helper')) {
         approved=true;
         negotiated = window.canWatch && msg.liveView === 1;
-        write({t:'welcome', liveView:negotiated?1:undefined, proof:proof('host'),name:'Fixture',grants:{view:true,interact:true,terminal:false}});
+        write({t:'welcome', liveAudio:negotiated && window.canListen && msg.liveAudio===1?1:undefined, liveView:negotiated?1:undefined, proof:proof('host'),name:'Fixture',grants:{view:true,interact:true,terminal:false}});
       } else if (!host && msg.t === 'welcome' && msg.proof === proof('host') && msg.grants.view && !msg.grants.terminal) {
         approved=true;
         negotiated = window.canWatch && msg.liveView === 1;
+        if (window.canListen && msg.liveAudio !== 1) return fail('Audio negotiation failed');
         if (negotiated) write({ t: 'watch', id: 1, width: 960 });
         else inspect();
       } else fail('unapproved');
       return;
     }
-    if (negotiated && !held && !frames && host && msg.t === 'watch') {
+    if (negotiated && !held && host && msg.t === 'watch') {
+      if (msg.id !== frames + 1 || !!msg.listen !== (window.canListen && frames === 1)) return fail('Unexpected pull');
       frames++;
       source.answer(msg).then(write);
       return;
     }
-    if (negotiated && !held && !frames && !host && msg.t === 'watched' && msg.id === 1 && watchJPEG(msg.jpeg)) {
+    if (negotiated && !held && !host && msg.t === 'watched') {
+      if (msg.id !== frames + 1 || !watchJPEG(msg.jpeg)) return fail('Missing JPEG');
+      if (!!msg.sound !== window.canListen || msg.pcm !== (frames === 1 ? pcm : undefined)) return fail('Unexpected audio');
       frames++;
-      inspect();
+      if (window.canListen && frames === 1) {
+        // Stay outside the host's 100 ms per-frame limit.
+        setTimeout(() => write({ t: 'watch', id: 2, width: 960, listen: true }), 150);
+      } else inspect();
       return;
     }
     if (host && msg.t === 'req') {

@@ -1,6 +1,6 @@
 # Zoop clients for 0.7.0-dev.2
 
-Use disposable profiles for these unsigned Lab builds. Keep the working 0.6.3 installation and its configuration. The native console client and SDK use the local desktop’s authenticated endpoint. Installing a client grants no access.
+Use disposable profiles for these unsigned Lab builds. Keep the original Electron configuration. Give Lab its own profile. The native console client and SDK use the local desktop’s authenticated endpoint. Installing a client grants no access.
 
 ## CLI without a desktop install
 
@@ -28,7 +28,9 @@ Configure a stdio server with the absolute native console path and arguments `["
 
 Normal data commands return JSON on stdout. Help, version and guide return text. Failure exits 1 with diagnostics on stderr. Doctor also emits a status object. MCP uses line-delimited JSON-RPC and indicates tool failures in the result. Remote work needs an approved connection. Local work starts with `zoop local start` and explicit desktop approval. End with `zoop local stop`. Prefer one bounded batch for focus, shortcuts and verification. Re-inspect after handback or a changed ref. Leave private entry and OS decisions to the owner.
 
-The compatibility checks cover the 0.6.3 request vocabulary. Features depend on the connected host. Use batchVerify and screen capabilities from the live session. Older peers may return WebM. Check the returned path and format. The 0.6.2 tests cover proofs, framing, recovery and host cancellation. No complete live cross-platform session has been certified.
+For Electron 0.6.4 and Lab dev.2, run the [client comparison](../qa/session/README.md#compare-packaged-clients) against both packaged desktop clients and both Node tarballs. It compares 40 CLI requests and 17 MCP tool definitions. Use the desktop viewer for a desktop session and `zoop watch` for a Node `zoop join` session. History and saved devices are separate.
+
+The older compatibility checks cover the 0.6.3 request vocabulary. Features depend on the connected host. Use batchVerify and screen capabilities from the live session. Older peers may return WebM. Check the returned path and format. The 0.6.2 tests cover proofs, framing, recovery and host cancellation. No complete live cross-platform session has been certified.
 
 To remove a standalone client, remove its dedicated directory and the PATH entry. Remove only registrations or skills added for that client. Removing the client preserves desktop data.
 

@@ -8,7 +8,7 @@ Debug a failed build on a teammate’s laptop, reproduce a bug on a customer’s
 
 [Download the desktop preview](#downloads) · [Start from a terminal](#for-developers) · [Agent guide](skills/pairkite/SKILL.md) · [How it works](docs/guide.md)
 
-> **Source ahead of downloads.** The latest published preview is **0.6.3**. Standalone CLI sessions, Watch live, worker assignments and the new Mac controls are in the source below. The released CLI still needs the desktop app.
+> **Electron 0.6.4** and [Zoop Lab 0.7.0-dev.2](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.2) use the same invite and session protocol. Use a fresh invite when switching apps. Saved devices and history stay with their original profile.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/zoop-home.png">
@@ -18,7 +18,7 @@ Debug a failed build on a teammate’s laptop, reproduce a bug on a customer’s
 ## Pair once
 
 1. **On the computer getting help**, choose **Create invite** and send it privately to the helper. It expires in 15 minutes.
-2. **On the helper computer**, paste it into **Give help** and choose **Join**, or run `zoop join` with the [source CLI](#for-developers). Compare the six digits on a trusted call.
+2. **On the helper computer**, paste it into **Give help** and choose **Join**, or run `zoop join` with the [Node CLI](#for-developers). Compare the six digits on a trusted call.
 3. **The owner approves** the access needed for this session. Choose **Take control** for private steps, **Give back** to continue, or **End** to disconnect.
 
 The desktop apps can remember a pairing for later. The owner still approves each connection. The standalone helper uses a fresh invite each time.
@@ -31,7 +31,7 @@ Open **Agent setup → Copy for agent** and paste the instructions into your cod
 
 Zoop can [read several windows together](docs/guide.md#work-across-apps), target controls by name, and send a short sequence in one trip. Agents can [reserve different windows](cli/README.md#give-each-worker-a-window) and use separate shells. All apps on a desktop share its keyboard and pointer, so Zoop queues actions that change focus or send input.
 
-- **Share screens** lets the helper see all displays. **Watch live** is view-only and saves nothing. Photos and short clips are separate actions.
+- **Share screens** lets the helper see all displays. **Watch live** is view-only and saves nothing. Choose **Listen** for sound when the owner has enabled computer audio or the microphone. Photos and short clips are separate actions.
 - **Allow recording** lets the helper [record while working](docs/guide.md#record-while-you-work). Take control pauses access and recording. Give back resumes what remains approved.
 - **History** keeps summaries and requested media on the helper computer until cleared. You can share one past session with a local agent for 30 minutes.
 
@@ -40,26 +40,24 @@ Zoop tries a direct connection first. On restrictive networks it can use an [enc
 
 ## Downloads
 
-**Zoop 0.6.3 preview** · [Windows x64 installer](https://github.com/shubham909090/Zoop/releases/download/v0.6.3/Pairkite-Setup-0.6.3-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Zoop/releases/download/v0.6.3/Pairkite-0.6.3-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.3)
+**[Zoop Lab 0.7.0-dev.2 · Rust app, native console and SDK](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.2)**
 
-For the published desktop flow, install the same version on both computers. End any active session, open **Settings → Check for updates** and choose **Restart to update**. In versions before 0.6.2, look beside the version on the home screen. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
+**Zoop 0.6.4 Electron preview** · [Windows x64 installer](https://github.com/shubham909090/Zoop/releases/download/v0.6.4/Pairkite-Setup-0.6.4-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Zoop/releases/download/v0.6.4/Pairkite-0.6.4-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.4)
+
+Use a current client on both computers for live viewing and audio. To update Electron, end any active session, open **Settings → Check for updates** and choose **Restart to update**. In versions before 0.6.2, look beside the version on the home screen. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
 This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
 ## For developers
 
-**With the desktop preview** you can use the built-in CLI or [download the matching Node client](https://github.com/shubham909090/Zoop/releases/download/v0.6.3/pairkite-cli-0.6.3.tgz). Open Zoop on both devices for remote work. Once connected, run `zoop session`.
-
-**Without a desktop install on your side**, build the Node CLI from this checkout. The owner still uses the app to grant access. Use Node 22+ on macOS or Windows. The following commands build only the client and install its tarball.
+**With the desktop app**, join there and use its built-in CLI. **Without a desktop app on the helper side**, install the [Node CLI](cli/README.md) with Node 22+ on macOS or Windows. The owner still uses a desktop app to approve access.
 
 ```sh
-npm ci --ignore-scripts
-npm run build:cli -- --source
-npm pack ./release/cli --pack-destination release
-npm install --global --ignore-scripts ./release/pairkite-cli-0.6.3-source.0.tgz
+npm install --global --ignore-scripts https://github.com/shubham909090/Zoop/releases/download/v0.6.4/pairkite-cli-0.6.4.tgz
+zoop help
 ```
 
-The local tarball carries a `-source.0` suffix. The published 0.6.3 tarball predates these commands. Run `zoop help` and look for `zoop join`. To keep an existing CLI, install the tarball into an empty project without `--global` and use `npx --no-install zoop` there.
+Already using the Rust console client? Install the Node package in an empty project without `--global` and run `npx --no-install zoop` there. The native console controls a running desktop app. The Node CLI can also join independently. [Build from source](docs/review.md#try-a-disposable-session).
 
 ### Help another computer
 

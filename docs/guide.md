@@ -1,6 +1,6 @@
 # Using Zoop
 
-Older installs may appear as Pairkite or WindowHarbor. The [released preview](../README.md#downloads) uses the desktop app on both computers. The [source CLI](../cli/README.md) can join from a terminal. Watch live, worker assignments and the new Mac project and quit controls require updated source builds.
+Older installs may appear as Pairkite or WindowHarbor. The owner approves access in [Electron 0.6.4](../README.md#downloads) or Zoop Lab 0.7.0-dev.2. Helpers can join from either app or the [standalone Node CLI](../cli/README.md). Use a fresh invite when changing apps. Older clients may lack live viewing, audio or worker assignments.
 
 ## Pair once
 
@@ -151,7 +151,8 @@ The executable supports a stdio MCP server with `--mcp` and a JSON CLI with `--c
 
 | MCP tool | CLI arguments after `--cli` | Result |
 | --- | --- | --- |
-| `remote_session` | `session` | Connection and grants |
+| `remote_session` | `session`, `wait`, `team status` | Connection, grants, handback and worker assignments |
+| `remote_batch` | `batch focus w-1 press w-1 ctrl+l find w-1 Address` | Send a bounded sequence to one host. Inspect the outcome before continuing. |
 | `remote_status` | `status` | Native engine and desktop status |
 | `remote_windows` | `windows` | Open windows and IDs |
 | `remote_snapshot` | `snapshot <windowId>` | Accessible controls and current references |
@@ -163,10 +164,10 @@ The executable supports a stdio MCP server with `--mcp` and a JSON CLI with `--c
 | `remote_press` | `press <windowId> ctrl+f` | App shortcut |
 | `remote_right_click` | `right-click <ref>` | Open a context menu |
 | `remote_terminal` | `terminal <command>` | stdout, stderr, exit code, timeout and truncation flags |
-| `remote_visual` | `photo`, `point <frame> <x> <y> [text]`, `clip 5` | Share screens covers all displays. Visible input also needs Use your apps. |
-| `remote_window` | `window restore <id>`, `window focus <id>`, `window minimize <id>` | Manage one app window. Requires Use your apps. Read in the background first. |
+| `remote_visual` | `photo`, `point <frame> <x> <y> [text]`, `clip 5`, `record start`, `record status`, `record stop` | Share screens covers all displays. Visible input also needs Use your apps. Long recordings require Allow recording. |
+| `remote_window` | `window restore <id>`, `window focus <id>`, `window minimize <id>`, `window quit <id> "Exact Mac App"` | Requires Use your apps. Quit on Mac asks the app to exit normally and may leave a save dialog. |
 | `local_history` | `history [offset]` | Read the [selected session](#session-history) on the helper, including local media paths. |
-| `remote_shell` | `shell open`, `shell line <id> <text>`, `shell read <id>`, `shell interrupt <id>`, `shell close <id>` | One interactive terminal per approved session |
+| `remote_shell` | `shell open`, `shell line <id> <text>`, `shell read <id>`, `shell interrupt <id>`, `shell close <id>` | One terminal per worker, up to four on updated hosts |
 
 ### Work across apps
 

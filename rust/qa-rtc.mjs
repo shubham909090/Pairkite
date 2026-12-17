@@ -10,6 +10,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import electron from 'electron';
 
 const modern = !!(process.env.ZOOP_BOTH_RUST || process.env.ZOOP_ELECTRON_SOURCE);
+const audio = process.argv.includes('--audio');
+if (audio && !modern) throw Error('For --audio set ZOOP_ELECTRON_SOURCE or ZOOP_BOTH_RUST.');
 const tmp = mkdtempSync(join(tmpdir(), 'zoop-rtc-'));
 try {
   const swift = join(tmp, 'wk');
@@ -72,7 +74,7 @@ try {
           outfile: join(root, peer + '.js'),
           banner: {
             js:
-              'window.canWatch=' + String(modern || peer === 'wk') + ';window.fixtureKey=' + JSON.stringify(fixtureKey) + ';window.isHost=' + String(peer === host) + ';window.rtcConfig=' + JSON.stringify(config) + ';',
+              'window.canListen=' + String(audio) + ';window.canWatch=' + String(modern || peer === 'wk') + ';window.fixtureKey=' + JSON.stringify(fixtureKey) + ';window.isHost=' + String(peer === host) + ';window.rtcConfig=' + JSON.stringify(config) + ';',
           },
           plugins:
             peer === 'wk' || process.env.ZOOP_BOTH_RUST
@@ -123,7 +125,7 @@ try {
           assert.equal(a.pauses, 1);
           assert.equal(b.pauses, 1);
           assert.equal(a.actions + b.actions, 1);
-          for (const result of [a,b]) assert.equal(result.frames, Number(modern));
+          for (const result of [a,b]) assert.equal(result.frames, audio ? 2 : Number(modern));
           for (const side of ['wk', 'electron']) {
             const candidates = response(side + '.sdp')
               .description.sdp.split(/\r?\n/)
@@ -133,7 +135,7 @@ try {
           }
           console.log(
             host,
-            'host passed', modern ? 'Watch JPEG' : 'legacy without Watch',
+            'host passed', audio ? 'muted JPEG then live PCM + JPEG' : modern ? 'Watch JPEG' : 'legacy without Watch',
             relay ? 'relay-only with 2 s outage' : 'direct',
             'RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync',
           );
