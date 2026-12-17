@@ -1,6 +1,6 @@
 # Reviewing Zoop
 
-The [0.6.3 preview](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.3) is the last published desktop build. This review covers newer source. Keep private invites, customer data and screen captures out of issues.
+The [0.6.3 preview](https://github.com/shubham909090/Zoop/releases/tag/v0.6.3) is the last published desktop build. This review covers newer source. Keep private invites, customer data and screen captures out of issues.
 
 ## Choose an entry point
 
@@ -10,7 +10,7 @@ The [0.6.3 preview](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.
 | How can the helper join without installing a desktop app? | [CLI commands](../src/standalone/commands.ts), [connection](../src/standalone/connect.ts), [session](../src/standalone/session.ts) |
 | How do agents avoid collisions? | [Assignments](../src/agent/team.ts), [workspace](../src/agent/workspace.ts), [input scheduling](../src/engine.ts) |
 | What gets recorded? | [Live protocol](../src/shared/watch.ts), [viewer](../src/standalone/viewer.ts), [recording](../src/main/recording.ts), [history](../src/main/history.ts) |
-| Where is the Rust implementation? | [Native source and release gates](https://github.com/shubham909090/Pairkite/tree/zoop/rust-release-candidate/rust) |
+| Where is the Rust implementation? | [Native source and release gates](https://github.com/shubham909090/Zoop/tree/zoop/rust-release-candidate/rust) |
 
 ## Try a disposable session
 

@@ -62,7 +62,7 @@ On owner-control, use `zoop wait` or `remote_session({waitMs:25000})`. Check the
 
 Run `node --require tsx/cjs qa/session/batch-cost.cjs` from the checkout to compare three CLI invocations with one batch. This uses a temporary app profile, real CLI and IPC, an 80 ms simulated round trip and a fake desktop. It checks that both paths deliver the same steps in the same order. It measures process and transport overhead only.
 
-The disposable Windows job in [desktop checks](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml) runs two desktop instances against a loopback relay. Its Chrome comparison alternates separate and grouped calls on one connected MCP process. It also checks an in-page action, inspects local reports in Explorer and reads Chrome, Explorer and Notepad together. Browser content and files are disposable. Timings include local transport and native automation. They exclude model reasoning and internet latency.
+The disposable Windows job in [desktop checks](https://github.com/shubham909090/Zoop/actions/workflows/verify-desktop.yml) runs two desktop instances against a loopback relay. Its Chrome comparison alternates separate and grouped calls on one connected MCP process. It also checks an in-page action, inspects local reports in Explorer and reads Chrome, Explorer and Notepad together. Browser content and files are disposable. Timings include local transport and native automation. They exclude model reasoning and internet latency.
 
 ### Windows runs on 6943489
 
@@ -70,8 +70,8 @@ Each sequence focused the test browser and selected tabs 1, 2 and 1. The runner 
 
 | Hosted Windows runner | Separate, first focus | Batch A | Batch B | Separate, already focused | Read Chrome, Explorer and Notepad |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Update and session](https://github.com/shubham909090/Pairkite/actions/runs/49935898020) | 2,694 | 160 | 157 | 319 | 1,724 |
-| [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49935873955) | 2,358 | 259 | 248 | 497 | 1,798 |
+| [Update and session](https://github.com/shubham909090/Zoop/actions/runs/49935898020) | 2,694 | 160 | 157 | 319 | 1,724 |
+| [Desktop checks](https://github.com/shubham909090/Zoop/actions/runs/49935873955) | 2,358 | 259 | 248 | 497 | 1,798 |
 
 The first sequence includes switching from a different foreground app. Compare the last three browser measurements for the already-focused case. These two samples do not establish market performance or predict latency between two homes.
 

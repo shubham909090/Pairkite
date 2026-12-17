@@ -6,7 +6,7 @@ The standalone Node CLI, live viewer, named workers, separate shells, Mac projec
 
 ## Zoop 0.6.3 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.3) · [Windows x64 verification](https://github.com/shubham909090/Pairkite/actions/runs/50040367994) · [Source](https://github.com/shubham909090/Pairkite/commit/3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.3) · [Windows x64 verification](https://github.com/shubham909090/Zoop/actions/runs/50040367994) · [Source](https://github.com/shubham909090/Zoop/commit/3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3)
 
 With recording enabled, a helper can save separate videos during the same screen share. Turn off **Allow recording** to revoke it. In **History**, select an action timestamp to play from just before that step. Both computers should update for [recording and playback](docs/guide.md#record-while-you-work) and [faster verified actions](docs/fast-workflows.md#recover-a-missing-control).
 
@@ -20,7 +20,7 @@ The preview updater found 0.6.3 from 0.6.2, verified the signed manifest and dow
 
 ## Zoop 0.6.2 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.2) · [Windows x64 verification](https://github.com/shubham909090/Pairkite/actions/runs/50015341687) · [Source](https://github.com/shubham909090/Pairkite/commit/8c8881de5cfc96e967741d87ed20ac88b0eb8b4d)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.2) · [Windows x64 verification](https://github.com/shubham909090/Zoop/actions/runs/50015341687) · [Source](https://github.com/shubham909090/Zoop/commit/8c8881de5cfc96e967741d87ed20ac88b0eb8b4d)
 
 History, Agent setup and Settings are in the top right. Use the gear for manual updates. The Windows installer is 108.8 MB, down from 119.5 MB in 0.6.0. Full-package compression reduces the download by 8.9%. The installation still includes the desktop runtime and works offline.
 
@@ -34,41 +34,41 @@ The project signs its update manifest. The Windows publisher remains unverified 
 
 ## Zoop 0.6.0 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.0) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49941432283) · [Source](https://github.com/shubham909090/Pairkite/commit/55f0ac2e6989a3c83c1ee523e7ebfd5ebbcad597)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.0) · [Desktop checks](https://github.com/shubham909090/Zoop/actions/runs/49941432283) · [Source](https://github.com/shubham909090/Zoop/commit/55f0ac2e6989a3c83c1ee523e7ebfd5ebbcad597)
 
-The [internet check](https://github.com/shubham909090/Pairkite/actions/runs/49941435663) connected a Mac helper to a disposable hosted Windows computer. The helper observed an iroh relay during the encrypted handshake. Both comparison codes matched. View-only approval allowed native status, withdrawal blocked a second request and ending disconnected both sides. No custom TURN file was supplied. The check used the source build and test accounts. It did not exercise full desktop input over the public network.
+The [internet check](https://github.com/shubham909090/Zoop/actions/runs/49941435663) connected a Mac helper to a disposable hosted Windows computer. The helper observed an iroh relay during the encrypted handshake. Both comparison codes matched. View-only approval allowed native status, withdrawal blocked a second request and ending disconnected both sides. No custom TURN file was supplied. The check used the source build and test accounts. It did not exercise full desktop input over the public network.
 
 The [local CLI](docs/fast-workflows.md#local-testing) uses a separate, explicitly approved target in the running desktop app. Permissions start at view or app control. Screen sharing and commands require separate grants. The Node tarball installed offline in a temporary profile, both aliases ran, and the optional skill installed in each supported location. Existing skill changes are preserved.
 
-On the [Windows x64 runner](https://github.com/shubham909090/Pairkite/actions/runs/49941432283/job/153930372443), three disposable native windows were read together in 440 ms. Three separate CLI processes clicked their own controls and verified all changes in 1,529 ms total. Each app reported exactly one click. Local approval was simulated. The controls, IPC, input and receipts were real. A separate two-instance WebRTC check read Chrome, Explorer and Notepad in 1,725 ms with a loopback relay. These individual measurements exclude internet latency and model reasoning.
+On the [Windows x64 runner](https://github.com/shubham909090/Zoop/actions/runs/49941432283/job/153930372443), three disposable native windows were read together in 440 ms. Three separate CLI processes clicked their own controls and verified all changes in 1,529 ms total. Each app reported exactly one click. Local approval was simulated. The controls, IPC, input and receipts were real. A separate two-instance WebRTC check read Chrome, Explorer and Notepad in 1,725 ms with a loopback relay. These individual measurements exclude internet latency and model reasoning.
 
-The [published Windows upgrade](https://github.com/shubham909090/Pairkite/actions/runs/49942848581) took an installed 0.4.0 client through its own update UI and verified 0.6.0, a new window and a responding CLI. The multi-app rehearsal also passed. On Mac the updater replaced a temporary 0.5.1 copy and the public feed delivered the verified 0.6.0 archive. The Mac relaunch was simulated.
+The [published Windows upgrade](https://github.com/shubham909090/Zoop/actions/runs/49942848581) took an installed 0.4.0 client through its own update UI and verified 0.6.0, a new window and a responding CLI. The multi-app rehearsal also passed. On Mac the updater replaced a temporary 0.5.1 copy and the public feed delivered the verified 0.6.0 archive. The Mac relaunch was simulated.
 
 Existing installations and updates keep the Pairkite name. The project signs the in-app update manifest. The OS publishers remain unverified and the Mac app is not notarized. Community relays have no uptime commitment. Physical input takeover on the owner's laptop remains an attended check.
 
 ## Pairkite 0.5.1 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.1) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49922253994) · [Build source](https://github.com/shubham909090/Pairkite/commit/68f565a24ea20149b974db082b6d148ab0fc2dc7)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.5.1) · [Desktop checks](https://github.com/shubham909090/Zoop/actions/runs/49922253994) · [Build source](https://github.com/shubham909090/Zoop/commit/68f565a24ea20149b974db082b6d148ab0fc2dc7)
 
 The approval button fits **Allow session commands**. The floating bar keeps control and End visible, with a screen tint during remote control and the last-used time beside a saved computer. **Share screens** covers all displays for this connection only. The helper can review earlier sessions and clear one at a time.
 
-The [Windows x64 job](https://github.com/shubham909090/Pairkite/actions/runs/49921268422/job/153860275615) exercised the installer, launch and uninstall. Two local apps connected on a disposable Windows desktop. The agent read controls across apps, used Start and Notepad, minimized, restored and focused Notepad, captured a screenshot and transferred a WebM clip. Changing focus blocked visible input. The same job checked handoff, packet loss, revocation, lock and saved-device reconnection. A small Electron fixture took 1,380 ms on first read and 157 ms on the next read. These are observations from one run.
+The [Windows x64 job](https://github.com/shubham909090/Zoop/actions/runs/49921268422/job/153860275615) exercised the installer, launch and uninstall. Two local apps connected on a disposable Windows desktop. The agent read controls across apps, used Start and Notepad, minimized, restored and focused Notepad, captured a screenshot and transferred a WebM clip. Changing focus blocked visible input. The same job checked handoff, packet loss, revocation, lock and saved-device reconnection. A small Electron fixture took 1,380 ms on first read and 157 ms on the next read. These are observations from one run.
 
-The initial Mac test mistook a new window for a command review after two commands had completed. The [follow-up checks](https://github.com/shubham909090/Pairkite/actions/runs/49922253994) distinguish the control tint and live strip from permission prompts and check that approved media can be retrieved after restart and deleted. Both Apple silicon and Windows x64 passed. Only the rehearsal script changed between the two runs.
+The initial Mac test mistook a new window for a command review after two commands had completed. The [follow-up checks](https://github.com/shubham909090/Zoop/actions/runs/49922253994) distinguish the control tint and live strip from permission prompts and check that approved media can be retrieved after restart and deleted. Both Apple silicon and Windows x64 passed. Only the rehearsal script changed between the two runs.
 
-The [Windows upgrade test](https://github.com/shubham909090/Pairkite/actions/runs/49923360977) installed the public 0.4.0 build, updated through the installed UI and verified version 0.5.1, a new window and a responding CLI. On Mac the downloaded archive was checked against the build before release. The active support session was left running on 0.5.0.
+The [Windows upgrade test](https://github.com/shubham909090/Zoop/actions/runs/49923360977) installed the public 0.4.0 build, updated through the installed UI and verified version 0.5.1, a new window and a responding CLI. On Mac the downloaded archive was checked against the build before release. The active support session was left running on 0.5.0.
 
 These tests use disposable local sessions. Full capture on a physical Mac and multiple physical displays remain unverified. The preview has a signed update manifest. Trusted publisher signing, Apple notarization and a managed relay remain outstanding.
 
 ## Pairkite 0.5.0 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.0) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49912616789) · [Build source](https://github.com/shubham909090/Pairkite/commit/1924c1e1553f4fe89748a9c96452dcebd2053855)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.5.0) · [Desktop checks](https://github.com/shubham909090/Zoop/actions/runs/49912616789) · [Build source](https://github.com/shubham909090/Zoop/commit/1924c1e1553f4fe89748a9c96452dcebd2053855)
 
 Install on both computers. The person sharing can take control from the live bar, work privately, then give access back. Taking control closes the interactive terminal, stops capture and clears pending requests. The helper needs fresh window references. The [guide](docs/guide.md#taking-control) explains the controls.
 
-The [Windows rehearsal](https://github.com/shubham909090/Pairkite/actions/runs/49912454573) exercised a real desktop fixture, visual input, a window switch, video retrieval, shell continuity and handoff. On Apple silicon, local fixture checks covered background controls and the native click helper, including Unicode typing and refusal after a focus change. Full Mac window recording and transfer still need an attended test with Screen Recording permission.
+The [Windows rehearsal](https://github.com/shubham909090/Zoop/actions/runs/49912454573) exercised a real desktop fixture, visual input, a window switch, video retrieval, shell continuity and handoff. On Apple silicon, local fixture checks covered background controls and the native click helper, including Unicode typing and refusal after a focus change. Full Mac window recording and transfer still need an attended test with Screen Recording permission.
 
-The [Windows update test](https://github.com/shubham909090/Pairkite/actions/runs/49914468348) installed the public 0.4.0 release in a clean VM. It checked for updates in the app, selected **Restart to update v0.5.0**, verified the new process and version, and checked the CLI while disconnected.
+The [Windows update test](https://github.com/shubham909090/Zoop/actions/runs/49914468348) installed the public 0.4.0 release in a clean VM. It checked for updates in the app, selected **Restart to update v0.5.0**, verified the new process and version, and checked the CLI while disconnected.
 
 The Mac replacement routine installed 0.5.0 over 0.4.2. The installed application archive matched the build, and the bridge responded after launch. The Node client installed from its public release tarball in a clean project. Its JavaScript API and CLI read the same session, and its offline guide included the new tools. Both desktop apps remain responsible for the connection and approval.
 
@@ -76,9 +76,9 @@ The updater verifies a signed preview manifest. The packages lack trusted OS pub
 
 ## Pairkite 0.4.2 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.2) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49898887902) · [Build source](https://github.com/shubham909090/Pairkite/commit/6c02364279d2143bbc221d205e1e5670145b1792)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.4.2) · [Desktop checks](https://github.com/shubham909090/Zoop/actions/runs/49898887902) · [Build source](https://github.com/shubham909090/Zoop/commit/6c02364279d2143bbc221d205e1e5670145b1792)
 
-The [published Windows update test](https://github.com/shubham909090/Pairkite/actions/runs/49901260505) installed the public 0.4.0 release, selected **Check for updates** and **Restart to update v0.4.2**, and verified a new 0.4.2 process and a working CLI. A separate session test in the same job opened Notepad and read its controls. On Apple silicon, the installed 0.4.1 app updated in place and reopened with an application archive identical to the 0.4.2 build. macOS prompted for Keychain access when loading the saved pairing.
+The [published Windows update test](https://github.com/shubham909090/Zoop/actions/runs/49901260505) installed the public 0.4.0 release, selected **Check for updates** and **Restart to update v0.4.2**, and verified a new 0.4.2 process and a working CLI. A separate session test in the same job opened Notepad and read its controls. On Apple silicon, the installed 0.4.1 app updated in place and reopened with an application archive identical to the 0.4.2 build. macOS prompted for Keychain access when loading the saved pairing.
 
 The helper in 0.4.0 and 0.4.1 misread the app name in a launch request as a window filter. Version 0.4.2 routes it to the host. The Windows rehearsal uses MCP to open a new Notepad, reads its controls after the launch call returns, and checks that withdrawing app access blocks another launch. The host can open an explicitly requested system panel in the foreground. Running Pairkite as an administrator is unnecessary.
 
@@ -86,13 +86,13 @@ The Mac native fixture reported one unconfirmed edit when tested against 0.4.1. 
 
 ## Pairkite 0.4.1 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.1) · [Windows and Mac checks](https://github.com/shubham909090/Pairkite/actions/runs/49896685082) · [Build source](https://github.com/shubham909090/Pairkite/commit/84581381761eeb2eedc0a224595ebd8d9247b7a3)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.4.1) · [Windows and Mac checks](https://github.com/shubham909090/Zoop/actions/runs/49896685082) · [Build source](https://github.com/shubham909090/Zoop/commit/84581381761eeb2eedc0a224595ebd8d9247b7a3)
 
 A small Windows Electron window could take eight seconds to publish its controls on every read. After a successful fallback Pairkite remembers which method worked for that window and process. It reads the controls again every time. A blank document triggers the original activation and retry path. The Mac client cleans up staged ZIPs and passes its profile through restart. A local session lookup now times out after five seconds if a system prompt blocks the app.
 
 ### Windows host timing
 
-The [comparison run](https://github.com/shubham909090/Pairkite/actions/runs/49897131470) alternated builds on a single disposable Windows machine. These are median times after warm-up, measured inside the host. The three small Electron fixtures specifically exercise the slow accessibility fallback. Network delay, CLI startup and approval time are excluded. Other apps can behave differently.
+The [comparison run](https://github.com/shubham909090/Zoop/actions/runs/49897131470) alternated builds on a single disposable Windows machine. These are median times after warm-up, measured inside the host. The three small Electron fixtures specifically exercise the slow accessibility fallback. Network delay, CLI startup and approval time are excluded. Other apps can behave differently.
 
 | Task | Samples per build | 0.3.1 | 0.4.1 |
 | --- | ---: | ---: | ---: |
@@ -102,11 +102,11 @@ The [comparison run](https://github.com/shubham909090/Pairkite/actions/runs/4989
 
 ### Upgrade test
 
-A [disposable Windows test](https://github.com/shubham909090/Pairkite/actions/runs/49894478117) selected **Check for updates** in a lower-version test build, selected **Restart to update**, and verified a new 0.4.0 process and working CLI. On Mac, the 0.4.0 archive downloaded inside the app and replaced the test copy. Reading a saved pairing after restart can require local Keychain approval. Keep the installed app in Applications.
+A [disposable Windows test](https://github.com/shubham909090/Zoop/actions/runs/49894478117) selected **Check for updates** in a lower-version test build, selected **Restart to update**, and verified a new 0.4.0 process and working CLI. On Mac, the 0.4.0 archive downloaded inside the app and replaced the test copy. Reading a saved pairing after restart can require local Keychain approval. Keep the installed app in Applications.
 
 ## Pairkite 0.4.0 preview
 
-[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.4.0) · [Windows and Mac checks](https://github.com/shubham909090/Pairkite/actions/runs/49892742092) · [Build source](https://github.com/shubham909090/Pairkite/commit/4fabfaa235646175e88ee42e29c45c6cac3aa60b)
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.4.0) · [Windows and Mac checks](https://github.com/shubham909090/Zoop/actions/runs/49892742092) · [Build source](https://github.com/shubham909090/Zoop/commit/4fabfaa235646175e88ee42e29c45c6cac3aa60b)
 
 Both hosted jobs passed. Windows verified installation, the running application, MCP, uninstall and native controls. The Apple silicon app also passed a local multi-window rehearsal. Agent clients can read separate windows concurrently. Input actions remain ordered. [The guide](docs/guide.md#agent-interface) describes the new launch, shortcut and navigation tools.
 
@@ -114,43 +114,43 @@ Install 0.4.0 manually on both computers. Subsequent [preview updates](docs/prev
 
 ## Pairkite 0.3.1 preview
 
-[Download 0.3.1](https://github.com/shubham909090/Pairkite/releases/tag/v0.3.1) · [Windows verification](https://github.com/shubham909090/Pairkite/actions/runs/49884079377/job/153727179950) · [Mac verification](https://github.com/shubham909090/Pairkite/actions/runs/49882345724/job/153721046161) · [Build source](https://github.com/shubham909090/Pairkite/commit/cd8bf56)
+[Download 0.3.1](https://github.com/shubham909090/Zoop/releases/tag/v0.3.1) · [Windows verification](https://github.com/shubham909090/Zoop/actions/runs/49884079377/job/153727179950) · [Mac verification](https://github.com/shubham909090/Zoop/actions/runs/49882345724/job/153721046161) · [Build source](https://github.com/shubham909090/Zoop/commit/cd8bf56)
 
-The first public Pairkite preview has its own version so all development builds labeled 0.3.0 can discover it. The version change preserves the application code tested at [9f59165](https://github.com/shubham909090/Pairkite/actions/runs/49878807039). This includes multi-window reads, action verification and pausing on connection loss. Preview updates open GitHub Releases for manual installation.
+The first public Pairkite preview has its own version so all development builds labeled 0.3.0 can discover it. The version change preserves the application code tested at [9f59165](https://github.com/shubham909090/Zoop/actions/runs/49878807039). This includes multi-window reads, action verification and pausing on connection loss. Preview updates open GitHub Releases for manual installation.
 
 The Mac DMG and ZIP contain the same application archive. The installer for Windows x64 comes from the verification run. Both platforms lack trusted publisher signatures. Mac notarization and external security review remain open.
 
 ### Testing notes
 
-The hosted Mac job passed. One additional local Mac run reported an unconfirmed field edit in the background test. A fresh run passed with diagnostic logging and the same app. Two [Windows attempts](https://github.com/shubham909090/Pairkite/actions/runs/49882345724) passed installation and packet-loss recovery, then reported a session change during the multi-app test. Pairkite discarded the in-flight result. The separate Windows tests passed for uninterrupted native actions and for a fresh window list after network recovery. Only the workflow and test harness changed between the Mac and Windows verification runs. In a longer local test the WebRTC connection returned after the simulated outage, then both peers reported a second disconnect. The cause is still unconfirmed. If the session closes, reconnect using Saved and approve again.
+The hosted Mac job passed. One additional local Mac run reported an unconfirmed field edit in the background test. A fresh run passed with diagnostic logging and the same app. Two [Windows attempts](https://github.com/shubham909090/Zoop/actions/runs/49882345724) passed installation and packet-loss recovery, then reported a session change during the multi-app test. Pairkite discarded the in-flight result. The separate Windows tests passed for uninterrupted native actions and for a fresh window list after network recovery. Only the workflow and test harness changed between the Mac and Windows verification runs. In a longer local test the WebRTC connection returned after the simulated outage, then both peers reported a second disconnect. The cause is still unconfirmed. If the session closes, reconnect using Saved and approve again.
 
 If a control change returns an unknown outcome, inspect the window again before taking another action. A failed verification does not establish whether the action took effect.
 
 ## Earlier 0.3.0 development builds
 
-WindowHarbor is now **Pairkite**. This source build adds compact invites, remembered devices, retry, session command approval and a movable, collapsible sharing bar. The public 0.2.1 downloads predate these features. The repository is now [shubham909090/Pairkite](https://github.com/shubham909090/Pairkite). New MCP registrations use `pairkite`. Existing `windowharbor` entries are preserved.
+WindowHarbor is now **Pairkite**. This source build adds compact invites, remembered devices, retry, session command approval and a movable, collapsible sharing bar. The public 0.2.1 downloads predate these features. The repository is now [shubham909090/Zoop](https://github.com/shubham909090/Zoop). New MCP registrations use `pairkite`. Existing `windowharbor` entries are preserved.
 
 ### Pairkite test builds
 
-[Source 214e7fa](https://github.com/shubham909090/Pairkite/commit/214e7fa) was packaged for Windows x64 and Apple silicon Macs. These are unsigned test builds.
+[Source 214e7fa](https://github.com/shubham909090/Zoop/commit/214e7fa) was packaged for Windows x64 and Apple silicon Macs. These are unsigned test builds.
 
-- **Windows x64** — The [Windows job](https://github.com/shubham909090/Pairkite/actions/runs/49844717039/job/153587444627) passed 189 app tests and 16 packaging checks. Two file-permission tests were skipped. The job installed the app, checked CLI and MCP, uninstalled it and verified cleanup. The test removed the cached installer left behind by the Windows uninstaller. The downloaded workflow archive matched GitHub’s SHA-256 digest.
+- **Windows x64** — The [Windows job](https://github.com/shubham909090/Zoop/actions/runs/49844717039/job/153587444627) passed 189 app tests and 16 packaging checks. Two file-permission tests were skipped. The job installed the app, checked CLI and MCP, uninstalled it and verified cleanup. The test removed the cached installer left behind by the Windows uninstaller. The downloaded workflow archive matched GitHub’s SHA-256 digest.
 - **Apple silicon** — Local checks passed 200 app tests, 16 packaging checks, a DMG and ZIP build, the offline guide check and a native test with the packaged engine. A paired test initially stopped because its foreground test window could not get focus. Minimizing the two test workspaces resolved that setup issue. The live bar stayed visible.
 - **On both systems** — Two local app instances paired over a loopback relay. The test ran two commands under one grant, switched to individual review, checked refusal and revocation, collapsed and expanded the live bar, restarted both apps and retried a saved connection. The host still had to approve. Through MCP the test filled a background field and clicked once without moving focus to the target, then verified that revoking access blocked the next click. A separate simulated screen lock ended the session.
-- **Separate internet networks** — The [direct Mac-to-Windows test](https://github.com/shubham909090/Pairkite/actions/runs/49846230432) used a short invite and the default settings. Windows received the Mac’s offer. The secure data channel did not open before timeout, so neither side reached the comparison code and the host granted no access. The cause is unresolved. [Relay configuration](docs/guide.md#networking) is optional and was not used in this test.
-- **Internet retry with TURN** — A Mac helper with temporary rstream credentials connected to a disposable Windows host over separate networks. Both the [forced relay test](https://github.com/shubham909090/Pairkite/actions/runs/49866951015) and the [automatic selection test](https://github.com/shubham909090/Pairkite/actions/runs/49867356224) passed. Chromium on the Mac reported a selected UDP relay candidate in both runs. The Windows host had no custom settings. The two sides compared codes, approved view only, checked native status, withdrew permission, confirmed refusal and disconnected. Neither internet test exercised desktop input or commands.
+- **Separate internet networks** — The [direct Mac-to-Windows test](https://github.com/shubham909090/Zoop/actions/runs/49846230432) used a short invite and the default settings. Windows received the Mac’s offer. The secure data channel did not open before timeout, so neither side reached the comparison code and the host granted no access. The cause is unresolved. [Relay configuration](docs/guide.md#networking) is optional and was not used in this test.
+- **Internet retry with TURN** — A Mac helper with temporary rstream credentials connected to a disposable Windows host over separate networks. Both the [forced relay test](https://github.com/shubham909090/Zoop/actions/runs/49866951015) and the [automatic selection test](https://github.com/shubham909090/Zoop/actions/runs/49867356224) passed. Chromium on the Mac reported a selected UDP relay candidate in both runs. The Windows host had no custom settings. The two sides compared codes, approved view only, checked native status, withdrew permission, confirmed refusal and disconnected. Neither internet test exercised desktop input or commands.
 - **Local route checks** — With Coturn 4.19.2, two temporary Mac profiles completed the session and saved reconnect through forced UDP and TCP relay paths. With relay configuration present and ordinary selection, Chromium chose the direct route. One initial UDP rehearsal stopped at the command review window. Its full rerun passed.
 - **Still open** — A permanent hosted relay for default installations, signing, notarization and an independent external security audit.
 
 ### Earlier checks on this development branch
 
-[Source 1642584](https://github.com/shubham909090/Pairkite/commit/1642584) adds preview update checks, session and consent safeguards, pinned native binaries and a separate [Mac-to-Windows test](qa/session/README.md#cross-machine-read-only-check). The [verification workflow](https://github.com/shubham909090/Pairkite/actions/runs/49826497248) builds unsigned test packages. These 0.3.0 builds were used for testing only.
+[Source 1642584](https://github.com/shubham909090/Zoop/commit/1642584) adds preview update checks, session and consent safeguards, pinned native binaries and a separate [Mac-to-Windows test](qa/session/README.md#cross-machine-read-only-check). The [verification workflow](https://github.com/shubham909090/Zoop/actions/runs/49826497248) builds unsigned test packages. These 0.3.0 builds were used for testing only.
 
 - A local Apple silicon run passed 141 app tests and 16 packaging tests. A paired MCP run used a loopback TURN relay and real Mac Accessibility. It filled a background field and invoked a button once, preserved foreground focus and rejected another click after revocation.
 - Local rehearsals ended access through the UI, CLI and MCP on simulated lock or suspend, loss or reload of the sharing banner and reload of the main window. One run stopped early when the command window closed during a Playwright click. The complete rerun passed.
-- On the [Windows x64 runner](https://github.com/shubham909090/Pairkite/actions/runs/49826497248/job/153522806268), 130 app tests passed and two were skipped. The 16 packaging tests, installer lifecycle, native controls, paired MCP interaction, command approvals and simulated lock passed.
+- On the [Windows x64 runner](https://github.com/shubham909090/Zoop/actions/runs/49826497248/job/153522806268), 130 app tests passed and two were skipped. The 16 packaging tests, installer lifecycle, native controls, paired MCP interaction, command approvals and simulated lock passed.
 - The local Mac DMG and ZIP built successfully. The package verifier checked the app archive and both native binaries. A separate temporary package started its CLI and MCP bridge and refused three remote debugging switches. Screen Recording was off.
-- A separate [cross-network attempt](https://github.com/shubham909090/Pairkite/actions/runs/49825540589) on the earlier preview code exchanged offers and answers with a hosted Windows runner. The data channel timed out before approval. The source now avoids retired relay addresses and explains how to retry. A successful cross-network session remains unverified.
+- A separate [cross-network attempt](https://github.com/shubham909090/Zoop/actions/runs/49825540589) on the earlier preview code exchanged offers and answers with a hosted Windows runner. The data channel timed out before approval. The source now avoids retired relay addresses and explains how to retry. A successful cross-network session remains unverified.
 - An Electron test using simulated preview versions and the real GitHub feed found 0.2.1 from an older version and no newer version from 0.3.0. The test intercepted the browser action. The signed installation path has only simulated tests.
 - See the [internal security review](docs/security-review.md) for scope and follow-up work.
 
@@ -158,7 +158,7 @@ WindowHarbor is now **Pairkite**. This source build adds compact invites, rememb
 
 This is a preview for **Windows x64** and **Apple silicon Macs**. The builds lack trusted publisher signatures. Use disposable accounts with sample data. There is no automatic update service.
 
-The [Windows build and tests](https://github.com/shubham909090/Pairkite/actions/runs/49819611354/job/153498093188) and local Apple silicon checks used commit `1887245`. The [preview](https://github.com/shubham909090/Pairkite/releases/tag/v0.2.1) includes the Windows installer from GitHub Actions and the Mac disk image and ZIP built and tested locally. We verified the Windows workflow archive against GitHub’s SHA-256 digest. The 13 files in each packaged application’s `dist` folder matched the local build after normalizing line endings. The tag adds only docs and demo files.
+The [Windows build and tests](https://github.com/shubham909090/Zoop/actions/runs/49819611354/job/153498093188) and local Apple silicon checks used commit `1887245`. The [preview](https://github.com/shubham909090/Zoop/releases/tag/v0.2.1) includes the Windows installer from GitHub Actions and the Mac disk image and ZIP built and tested locally. We verified the Windows workflow archive against GitHub’s SHA-256 digest. The 13 files in each packaged application’s `dist` folder matched the local build after normalizing line endings. The tag adds only docs and demo files.
 
 ## What the checks cover
 
@@ -176,7 +176,7 @@ The [Windows build and tests](https://github.com/shubham909090/Pairkite/actions/
 | Public signaling | In 0.1.0 two profiles on the same Mac compared verification codes using the default public settings. Rejection kept the helper disconnected. A second run accepted read-only access, queried native status and disconnected from the helper. A malformed private configuration disabled both roles. These checks do not establish reliability between different networks. |
 | Dependencies | The production-only npm audit and separate rehearsal audit reported zero findings. The full audit lists 11 moderate findings involving glob and minimatch in the build toolchain. PeerJS is bundled from devDependencies, so a production-only audit cannot certify the shipped app. |
 
-See the [workflow and run history](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml). For an approved release, manually start **verify-desktop** on the intended commit and confirm both platforms pass for that commit. Ordinary pushes and pull requests do not start builds. Jobs use disposable GitHub-hosted Windows and Mac machines. Packaging never publishes automatically.
+See the [workflow and run history](https://github.com/shubham909090/Zoop/actions/workflows/verify-desktop.yml). For an approved release, manually start **verify-desktop** on the intended commit and confirm both platforms pass for that commit. Ordinary pushes and pull requests do not start builds. Jobs use disposable GitHub-hosted Windows and Mac machines. Packaging never publishes automatically.
 
 ## Before production use
 

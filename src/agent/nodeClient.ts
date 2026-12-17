@@ -15,7 +15,7 @@ import { version } from '../../package.json';
 
 const win = process.platform === 'win32';
 const root = win ? process.env.APPDATA : join(homedir(), 'Library', 'Application Support');
-const download = 'https://github.com/shubham909090/Pairkite/releases';
+const download = 'https://github.com/shubham909090/Zoop/releases';
 const appPaths = win
   ? [
       process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'Zoop', 'zoop.exe'),

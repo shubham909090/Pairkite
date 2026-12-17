@@ -4,7 +4,7 @@ Pairkite 0.4.0 and later download previews directly. You choose when to restart.
 
 ## Trust and delivery
 
-The preview client discovers version tags from the public Pairkite GitHub repository. It accepts only a newer release with a numeric vX.Y.Z tag and a manifest signed by the Ed25519 key pinned in the app. A manifest cannot choose a URL. Pairkite constructs the expected file name and release URL for the current system. A wrong product, version, size, digest or signature stops the update. The installer is checked again at restart.
+The preview client discovers version tags from the public Zoop GitHub repository. It accepts only a newer release with a numeric vX.Y.Z tag and a manifest signed by the Ed25519 key pinned in the app. A manifest cannot choose a URL. Pairkite constructs the expected file name and release URL for the current system. A wrong product, version, size, digest or signature stops the update. The installer is checked again at restart.
 
 The Windows x64 path opens the normal one-click NSIS installer. On Apple silicon, the ZIP is staged next to the installed application, then checked for the expected bundle ID, version and macOS code signature before replacement. A failed replacement or immediate relaunch error restores the previous app. This does not detect every later startup failure. Save work in other applications before updating.
 

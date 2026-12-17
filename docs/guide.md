@@ -228,7 +228,7 @@ Treat this file as sensitive. Enforce egress restrictions separately if your env
 
 ### Updates
 
-Choose **Settings → Check for updates**. In earlier versions, the button is beside the version on Home. Pairkite checks GitHub about 30 seconds after startup and every six hours while idle. It downloads a newer preview inside the app, verifies a signed manifest and package hash, then offers **Restart to update**. An ordinary quit never installs it. Starting a session cancels an active download. The earlier 0.3.1 app needs one manual installation to get this updater.
+Choose **Settings → Check for updates**. In earlier versions, the button is beside the version on Home. Zoop checks GitHub about 30 seconds after startup and every six hours while idle. It downloads a newer preview inside the app, verifies a signed manifest and package hash, then offers **Restart to update**. An ordinary quit never installs it. Starting a session cancels an active download. The earlier 0.3.1 app needs one manual installation to get this updater.
 
 If the Mac asks for **Pairkite Safe Storage** after an upgrade, check that you opened the copy in Applications. Respond to the system dialog locally to unlock your saved devices. Never paste a Keychain password into an agent. In 0.4.1, a blocked session check reports an unknown connection state after five seconds. Resolve the prompt before checking again.
 

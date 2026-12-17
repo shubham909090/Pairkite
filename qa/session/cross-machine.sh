@@ -2,7 +2,7 @@
 # Run from the source root, with this same revision on GitHub main.
 set -euo pipefail
 umask 077
-repo=shubham909090/Pairkite
+repo=shubham909090/Zoop
 [[ $(uname) == Darwin && -f dist/main.js && -d qa/session/node_modules ]] || {
   echo 'Build the app and install qa/session dependencies on a Mac first.' >&2; exit 2
 }

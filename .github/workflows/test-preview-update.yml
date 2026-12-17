@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   preview:
-    if: github.ref == 'refs/heads/main' && github.repository == 'shubham909090/Pairkite'
+    if: github.ref == 'refs/heads/main' && github.repository == 'shubham909090/Zoop'
     runs-on: windows-2025
     timeout-minutes: 12
     env:
@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p release
           cd release
-          curl --location --fail --max-time 90 -O https://github.com/shubham909090/Pairkite/releases/download/v0.4.0/Pairkite-Setup-0.4.0-x64.exe
+          curl --location --fail --max-time 90 -O https://github.com/shubham909090/Zoop/releases/download/v0.4.0/Pairkite-Setup-0.4.0-x64.exe
           echo '1e01d0cc6142835914e805294f41146c69aa7b43056cd3a5ff50fc4faa39a518  Pairkite-Setup-0.4.0-x64.exe' | sha256sum -c -
       - name: Update from the public release through the installed UI
         if: ${{ !inputs.session_only }}

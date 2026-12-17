@@ -1,6 +1,6 @@
 # Zoop CLI
 
-Control an approved Mac or Windows PC from your coding agent, terminal or Node project. Use Node 22+ on macOS or Windows. The new standalone commands are available [from source](https://github.com/shubham909090/Pairkite#for-developers). The published 0.6.3 client uses the desktop app.
+Control an approved Mac or Windows PC from your coding agent, terminal or Node project. Use Node 22+ on macOS or Windows. The new standalone commands are available [from source](https://github.com/shubham909090/Zoop#for-developers). The published 0.6.3 client uses the desktop app.
 
 | Target | Start | Inspect | Agent bridge |
 | --- | --- | --- | --- |
@@ -68,7 +68,7 @@ inspect().catch(console.error)
 
 ## Installation details
 
-The Node package uses optional native dependencies for WebRTC, encrypted fallback and local desktop automation. Keep them enabled for standalone use. For a desktop bridge alone, install with `--omit=optional`. The CLI uses its own profile. For a private signaling server or TURN, put [network.json](https://github.com/shubham909090/Pairkite/blob/main/docs/guide.md#networking) in `Zoop CLI/peer` before joining. It does not inherit desktop settings. A broken file blocks connection. `PAIRKITE_PROFILE` selects an installed desktop and must be unset when joining directly.
+The Node package uses optional native dependencies for WebRTC, encrypted fallback and local desktop automation. Keep them enabled for standalone use. For a desktop bridge alone, install with `--omit=optional`. The CLI uses its own profile. For a private signaling server or TURN, put [network.json](https://github.com/shubham909090/Zoop/blob/main/docs/guide.md#networking) in `Zoop CLI/peer` before joining. It does not inherit desktop settings. A broken file blocks connection. `PAIRKITE_PROFILE` selects an installed desktop and must be unset when joining directly.
 
 
 ## Give each worker a window

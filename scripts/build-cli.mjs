@@ -42,7 +42,7 @@ writeFileSync(
       engines: { node: '>=22' },
       license: 'MIT',
       optionalDependencies: { '@roamhq/wrtc': '0.10.0', '@number0/iroh': '1.2.0', 'agent-desktop': '1.4.1' },
-      repository: 'github:shubham909090/Pairkite',
+      repository: 'github:shubham909090/Zoop',
       files: ['pairkite.cjs', 'README.md', 'LICENSE'],
     },
     null,
