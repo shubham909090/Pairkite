@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import type { UpdateStatus } from '../shared/updates';
 import {
   CancelledError,
+  RELEASES_API,
+  RELEASES_URL,
   type SignedUpdater,
   type UpdateDeps,
   UpdateController,
@@ -15,7 +17,7 @@ import {
 } from './updates';
 
 const SIGNED_PKG = JSON.stringify({ name: 'windowharbor', windowHarborSignedUpdates: true });
-const YML_MAC = 'owner: shubham909090\nrepo: Pairkite\nprovider: github\nupdaterCacheDirName: windowharbor-updater\n';
+const YML_MAC = 'owner: shubham909090\nrepo: Zoop\nprovider: github\nupdaterCacheDirName: windowharbor-updater\n';
 const YML_WIN = `${YML_MAC}publisherName:\n  - Shubham Temak\n`;
 const base = { packaged: true, platform: 'darwin' as const, customNetwork: false, packageJson: SIGNED_PKG, appUpdateYml: YML_MAC };
 
@@ -37,13 +39,20 @@ test('mode: signed only with the metadata flag and a matching app-update.yml (+ 
   assert.equal(decideMode({ ...base, appUpdateYml: undefined }).kind, 'preview');
   assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('shubham909090', 'someone-else') }).kind, 'preview');
   assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('github', 'generic') }).kind, 'preview');
-  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Pairkite', 'SomethingElse') }).kind, 'preview');
-  // A build whose app-update.yml still names the pre-rename repository (GitHub redirects it) stays signed.
-  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Pairkite', 'WindowHarbor') }).kind, 'signed');
+  assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Zoop', 'SomethingElse') }).kind, 'preview');
+});
+
+test('both previous names remain valid in signed metadata and releases come from Zoop', () => {
+  for (const previous of ['Pairkite', 'WindowHarbor']) {
+    assert.equal(decideMode({ ...base, appUpdateYml: YML_MAC.replace('Zoop', previous) }).kind, 'signed');
+    assert.equal(decideMode({ ...base, platform: 'win32', appUpdateYml: YML_WIN.replace('Zoop', previous) }).kind, 'signed');
+  }
+  assert.equal(RELEASES_URL, 'https://github.com/shubham909090/Zoop/releases');
+  assert.equal(RELEASES_API, 'https://api.github.com/repos/shubham909090/Zoop/releases?per_page=20');
 });
 
 test('app-update.yml parsing', () => {
-  assert.deepEqual(parseAppUpdateYml(YML_WIN), { provider: 'github', owner: 'shubham909090', repo: 'Pairkite', publisherName: ['Shubham Temak'] });
+  assert.deepEqual(parseAppUpdateYml(YML_WIN), { provider: 'github', owner: 'shubham909090', repo: 'Zoop', publisherName: ['Shubham Temak'] });
   assert.deepEqual(parseAppUpdateYml('publisherName:\r\n  - \'A B\'\r\n  - C\r\nrepo: R\r\n')?.publisherName, ['A B', 'C']);
   assert.equal(parseAppUpdateYml(''), undefined);
 });

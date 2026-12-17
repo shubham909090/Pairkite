@@ -1,6 +1,6 @@
 # Reporting a security issue
 
-Use [GitHub private vulnerability reporting](https://github.com/shubham909090/Pairkite/security/advisories/new) for anything that could expose data, bypass consent, impersonate a peer or leave access active after a session ends. Include the version, OS, which side was affected, the selected permissions and the smallest steps that reproduce it with sample data.
+Use [GitHub private vulnerability reporting](https://github.com/shubham909090/Zoop/security/advisories/new) for anything that could expose data, bypass consent, impersonate a peer or leave access active after a session ends. Include the version, OS, which side was affected, the selected permissions and the smallest steps that reproduce it with sample data.
 
 Keep invite codes, tokens, relay credentials, real command output and screenshots of private apps out of reports. Reproduce with accounts and computers you control or have permission to test.
 

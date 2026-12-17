@@ -462,9 +462,9 @@ fn signed_inventory_and_rollback() -> Result<()> {
 
 // The Lab channel is deliberately separate from Pairkite's Electron manifests.
 const FEED: &str = if cfg!(feature = "distribution") {
-    "https://github.com/shubham909090/Pairkite/releases/download/zoop-stable"
+    "https://github.com/shubham909090/Zoop/releases/download/zoop-stable"
 } else {
-    "https://github.com/shubham909090/Pairkite/releases/download/zoop-lab"
+    "https://github.com/shubham909090/Zoop/releases/download/zoop-lab"
 };
 fn safe_relative(name: &str) -> bool {
     name.len() <= 512

@@ -1,6 +1,6 @@
 # Zoop · Rust/Tauri candidate
 
-**Review branch · 0.7.0-dev.1.** [Build and verify the native app](rust/README.md) · [Native clients](rust/CLIENTS.md) · [Validation matrix](rust/MATRIX.md) · [Electron main](https://github.com/shubham909090/Pairkite). The downloads below are the Electron preview. This branch has no public Rust build.
+**Review branch · 0.7.0-dev.1.** [Build and verify the native app](rust/README.md) · [Native clients](rust/CLIENTS.md) · [Validation matrix](rust/MATRIX.md) · [Electron main](https://github.com/shubham909090/Zoop). The downloads below are the Electron preview. This branch has no public Rust build.
 
 **Peer-to-peer computer use for AI agents.** Let your agent work on another Mac or Windows PC through its apps and terminal, with the owner's permission.
 
@@ -40,7 +40,7 @@ Zoop tries a direct connection first. On restrictive networks it can use an [enc
 
 ## Downloads
 
-**Zoop 0.6.3 preview** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/Pairkite-Setup-0.6.3-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/Pairkite-0.6.3-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.3)
+**Zoop 0.6.3 preview** · [Windows x64 installer](https://github.com/shubham909090/Zoop/releases/download/v0.6.3/Pairkite-Setup-0.6.3-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Zoop/releases/download/v0.6.3/Pairkite-0.6.3-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.3)
 
 For the published desktop flow, install the same version on both computers. End any active session, open **Settings → Check for updates** and choose **Restart to update**. In versions before 0.6.2, look beside the version on the home screen. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
@@ -48,7 +48,7 @@ This preview lacks trusted publisher signatures and Mac notarization. Use a spar
 
 ## For developers
 
-**With the desktop preview** you can use the built-in CLI or [download the matching Node client](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/pairkite-cli-0.6.3.tgz). Open Zoop on both devices for remote work. Once connected, run `zoop session`.
+**With the desktop preview** you can use the built-in CLI or [download the matching Node client](https://github.com/shubham909090/Zoop/releases/download/v0.6.3/pairkite-cli-0.6.3.tgz). Open Zoop on both devices for remote work. Once connected, run `zoop session`.
 
 **Without a desktop install on your side**, build the Node CLI from this checkout. The owner still uses the app to grant access. Use Node 22+ on macOS or Windows. The following commands build only the client and install its tarball.
 
@@ -98,7 +98,7 @@ Both people see changes to the same window. Background actions depend on app sup
 
 ## Review the source
 
-The default branch contains the Electron app. The repository and some install paths retain the Pairkite name for compatibility. The [Rust/Tauri candidate](https://github.com/shubham909090/Pairkite/tree/zoop/rust-release-candidate/rust) is under review. Both branches include the same [standalone Node helper](src/standalone) and [agent interface](src/agent). The native Rust console client still connects through a running desktop.
+The default branch contains the Electron app. Some installer filenames and local paths retain the Pairkite name for compatibility. The [Rust/Tauri candidate](https://github.com/shubham909090/Zoop/tree/zoop/rust-release-candidate/rust) is under review. Both branches include the same [standalone Node helper](src/standalone) and [agent interface](src/agent). The native Rust console client still connects through a running desktop.
 
 For the native implementation, start with [Rust session and IPC code](rust/src) and the [WebView adapter](rust/webview.ts). Compare with the [Electron host session](src/main/hostSession.ts). For pairing, read the [invite proof](src/main/auth.ts) and [connection protocol](src/shared/protocol.ts). The [standalone rehearsal](qa/session/standalone.mjs) uses a synthetic host. See the [review checklist](docs/review.md).
 
