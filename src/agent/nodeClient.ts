@@ -54,7 +54,7 @@ async function main(args:string[]) {
     return console.log(installSkill(args[2]));
   }
   if(!command||['help','--help','-h'].includes(command)){
-    console.log('pairkite '+version+'   ·   macOS / Windows\n\n  zoop skill install [codex|claude|agents]  Install the optional local and remote guide\n  pairkite doctor     Check setup and connection\n  pairkite open       Open the installed app\n  pairkite mcp        Start the agent bridge\n\n'+CLI_USAGE.replaceAll('--cli ','pairkite ').replace('--mcp ','pairkite mcp '));
+    console.log('zoop '+version+'   ·   macOS / Windows\n\n  zoop skill install [codex|claude|agents]  Install the optional local and remote guide\n  zoop doctor     Check setup and connection\n  zoop open       Open the installed app\n  zoop mcp        Start the agent bridge\n\n'+CLI_USAGE.replaceAll('--cli ','zoop ').replace('--mcp ','zoop mcp '));
     return;
   }
   if(command==='--version')return console.log(version);

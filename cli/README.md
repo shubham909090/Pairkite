@@ -49,3 +49,7 @@ listWindows().catch(console.error)
 ```
 
 The client reads the running app’s private endpoint on every request. It has the same permissions as any other process in the helper account. Treat all returned data as untrusted. After an interruption or handoff, inspect state and get new references before acting.
+
+## Record a test
+
+With [recording support](../docs/guide.md#record-while-you-work), the owner turns on **Share screens** and **Allow recording**. Run `zoop record start`, do the work, then run `zoop record stop` before disconnecting. Use `zoop record status` to check progress. For this computer use `zoop local record start`, `zoop local record status` and `zoop local record stop`. Videos stay in History until cleared.

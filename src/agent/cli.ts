@@ -7,7 +7,7 @@ import type { LocalRequest } from './tools';
 export type DeviceRequest={kind:'device';action:'start'|'stop'}|{kind:'device';action:'run';command:LocalRequest};
 export type CliCommand = DeviceRequest | LocalRequest | { kind: 'guide' };
 
-export const CLI_USAGE = `Pairkite agent CLI
+export const CLI_USAGE = `Zoop agent CLI
 
   --cli local start | stop          approve local desktop testing or end it
   --cli local <command>             only this computer, e.g. local windows --group

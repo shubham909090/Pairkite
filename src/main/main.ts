@@ -507,7 +507,9 @@ function runDesktopApp(): void {
     async function sendEngineRequest(request: EngineRequest): Promise<unknown> {
       if (!helper.connected) throw new Error('The session ended. Nothing was sent.');
       if (helper.reconnecting) throw new Error(RECONNECTING_ERROR);
-      if (epoch !== helperEpoch) throw new Error('The session changed (connection or permissions). Nothing was sent; check state and try again.');
+      const continuingVideo=request.op==='visual' && (request.action==='readVideo'||request.action==='endVideo') &&
+        sessionId!==undefined && sessionId===history?.current && recording.status().recording;
+      if (epoch !== helperEpoch && !continuingVideo) throw new Error('The session changed (connection or permissions). Nothing was sent; check state and try again.');
       const parsed = parseEngineRequest(request);
       const id = ++requestSeq;
       const start=performance.now();
@@ -817,7 +819,12 @@ function runDesktopApp(): void {
   handle('helper:grants', (grants: unknown) => {
     if (!helper.connected) return;
     const next = parseGrants(grants);
-    if (grantsReduced(helper.grants,next)) resetHelperWork();
+    if (JSON.stringify(next) !== JSON.stringify(helper.grants)) {
+      // Expire pending actions even on new grants. A running video may continue
+      // on the same session only when nothing has been revoked.
+      if (grantsReduced(helper.grants,next)) resetHelperWork();
+      else { helperEpoch++; workspace.reset(); }
+    }
     helper.grants = next;
   });
   // 'reconnecting': the connection dropped. Pending requests fail now and the agent's work resets.

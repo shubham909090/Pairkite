@@ -8,7 +8,7 @@ type Send = (req:VisualRequest)=>Promise<unknown>;
 type State = {
   history: History; session: string; local: boolean; send: Send;
   path: string; name: string; started: number; bytes: number; frame?: string;
-  stopped: boolean; done: Promise<void>; resolve: ()=>void;
+  stopped: boolean; deadline?: NodeJS.Timeout; done: Promise<Result>; resolve: (result:Result)=>void;
 };
 type Result = { recording:boolean; elapsedMs:number; bytes:number; path?:string; interrupted?:boolean };
 const MAX_BYTES = 512 * 1024 * 1024;
@@ -40,6 +40,7 @@ export class Recording {
   private finish(s:State, interrupted:boolean) {
     if(this.active!==s)return;
     this.active=undefined;
+    clearTimeout(s.deadline);
     const elapsedMs=Date.now()-s.started;
     let saved=false;
     try {
@@ -56,7 +57,7 @@ export class Recording {
         if(!s.frame&&!saved)s.history.clear(s.session);
       }catch{interrupted=true}
       this.last={recording:false,elapsedMs,bytes:s.bytes,interrupted:interrupted||!saved,...(saved?{path:s.path}:{})};
-      s.resolve();
+      s.resolve(this.last);
       this.changed(this.last);
     }
   }
@@ -68,8 +69,8 @@ export class Recording {
     if(!session)throw Error('Recording needs an active session with History available.');
     const name='Pairkite-'+randomUUID()+'.webm';
     const path=join(history.mediaDir(session),name);
-    let resolve!:()=>void;
-    const done=new Promise<void>(r=>resolve=r);
+    let resolve!:(result:Result)=>void;
+    const done=new Promise<Result>(r=>resolve=r);
     const s:State={history,session,local,send,name,path,started:Date.now(),bytes:0,stopped:false,done,resolve};
     this.active=s;
     try{
@@ -90,10 +91,11 @@ export class Recording {
     if(!s.frame)throw Error('Recording is starting. Check status first.');
     if(!s.stopped){
       s.stopped=true;
+      // A peer must not keep Stop waiting by sending endless non-final chunks.
+      s.deadline=setTimeout(()=>this.finish(s,true),15000);
       void bounded(s.send,{op:'visual',action:'endVideo',frame:s.frame}).catch(()=>this.finish(s,true));
     }
-    await s.done;
-    return this.status();
+    return s.done;
   }
   private async pull(s:State){
     try{

@@ -58,6 +58,20 @@ On the computer receiving help, turn on **Share screens** at approval or during 
 - **Use your apps** also permits visible clicks and typing. Bring the intended window to the front. The agent needs a fresh, single-use photo taken within 30 seconds. If the target changes, inspect again. Never use this to enter credentials or approve access.
 - Switch off **Share screens** to stop capture, or use the live indicator on the bar. **Take control** pauses all agent work and removes the screen tint. **Give back** lets the agent continue. Start a new shell or share screens again if needed.
 
+### Record while you work
+
+Use 0.6.1 or later on both computers. Version 0.6.0 supports short clips only.
+
+1. The owner closes sensitive windows, turns on **Share screens**, then **Allow recording**. This authorizes one recording of all displays, including notifications. Audio is excluded.
+2. The helper chooses **Record session** or runs `zoop record start`. Wait for the recording indicator. Use the desktop normally, including photos and visual input. The desktop app keeps recording after the command returns.
+3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History → Play video**. Use **Show file** to find the WebM for sharing. Only share it after reviewing the contents and getting permission.
+
+For local testing, approve `zoop local start`, turn on the same two switches and use `zoop local record start`, `zoop local record status` and `zoop local record stop`. Local recordings appear under **This computer** in History.
+
+`record status` reports elapsed milliseconds and received bytes. The timer includes transfer time. Activity timings include the request and response, excluding the agent's thinking time. Playback offers 0.5× to 4× speeds. The video starts when capture begins, with no pre-roll.
+
+Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end after 30 minutes. A slow link can stop the recording early. The owner can stop at any time by turning off recording or sharing, or by taking control. Interruptions stop capture immediately. Only data already received may be saved as a partial file. A very short or interrupted video might not play. Never resume recording automatically.
+
 ### Session history
 
 On the helper’s home screen, open **History**. Pick a device and date to review activity or open a screenshot or video. The history stores action summaries and times. It omits typed values, command lines, command output and the text of accessibility snapshots. Images and videos can still contain sensitive content.

@@ -24,6 +24,8 @@ Leave **Remember this helper** on to pair. **Next time**, select each other unde
 
 Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access. **End** disconnects.
 
+**[Background recording](docs/guide.md#record-while-you-work)** is available from source. With the owner’s one-time permission, record a silent video while working and review it alongside action timings in History.
+
 **[Share screens](docs/guide.md#share-screens)** is off by default. Switch it on to allow screenshots and short silent clips of all displays. **Use your apps** also allows visible clicks and typing when screens are shared.
 
 **[History](docs/guide.md#session-history)** keeps activity summaries and captures on the helper’s computer until cleared. Open a session to review it, share it with a local agent for 30 minutes, or delete it.

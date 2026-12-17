@@ -195,6 +195,8 @@ export function initVisual(api:HarborApi) {
     }catch{
       stream?.getTracks().forEach(track=>track.stop());
       movie?.dispose();
+      allow.checked=false;
+      label.textContent='Allow recording';
       void api.visual.videoData(id,'failed');
     }
   });
