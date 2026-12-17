@@ -17,11 +17,75 @@
         Back
       </button>
       <span class="brand">Zoop</span>
-      <button id="history-open" class="link quiet" hidden>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg>
-        History
-      </button>
+      <nav class="home-tools" id="home-tools" aria-label="Zoop" hidden>
+        <button id="quick-update" class="primary" hidden></button>
+        <button id="history-open">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg>
+          History
+        </button>
+        <button id="choose-setup">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+          Agent setup
+        </button>
+        <button id="edit-names" popovertarget="names" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.4 3.6a2.8 2.8 0 0 1 5.2 0 2.8 2.8 0 0 0 3.5 2 2.8 2.8 0 0 1 2.6 4.5 2.8 2.8 0 0 0 0 3.8 2.8 2.8 0 0 1-2.6 4.5 2.8 2.8 0 0 0-3.5 2 2.8 2.8 0 0 1-5.2 0 2.8 2.8 0 0 0-3.5-2 2.8 2.8 0 0 1-2.6-4.5 2.8 2.8 0 0 0 0-3.8 2.8 2.8 0 0 1 2.6-4.5 2.8 2.8 0 0 0 3.5-2Z"/><circle cx="12" cy="12" r="3.3"/></svg>
+        </button>
+      </nav>
     </header>
+
+    <section id="names" class="preferences" popover aria-labelledby="settings-title">
+      <div class="preferences-head">
+        <h2 id="settings-title">Settings</h2>
+        <button popovertarget="names" popovertargetaction="hide" aria-label="Close settings">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M5 15 15 5"/></svg>
+        </button>
+      </div>
+      <fieldset class="profile-fields">
+        <legend>Your name</legend>
+        <label class="field">
+          <span>When getting help</span>
+          <input id="host-name" maxlength="60" placeholder="Remote computer" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>When giving help</span>
+          <input id="helper-name" maxlength="60" placeholder="Helper" autocomplete="off" />
+        </label>
+      </fieldset>
+      <label class="grant inline">
+        <span class="grant-text"><strong>Remember computers I help</strong><small>Reconnect later without an invite</small></span>
+        <input type="checkbox" class="switch" id="helper-remember" checked />
+      </label>
+      <label class="grant inline">
+        <span class="grant-text"><strong>Session sounds</strong></span>
+        <input type="checkbox" class="switch" id="sounds" checked />
+      </label>
+      <div class="relay-settings">
+        <span id="relay-status" role="status">Direct connection</span>
+        <input type="file" id="relay-file" accept=".json,application/json" hidden />
+        <button id="relay-change" class="secondary small-btn" type="button">Add relay</button>
+      </div>
+      <div class="ax" id="ax-row" data-tone="checking" hidden>
+        <span class="ax-icon" aria-hidden="true">
+          <svg class="ax-on" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" /><path d="M4.8 8.3 7 10.4l4.3-4.6" /></svg>
+          <svg class="ax-off" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" /><path d="M8 4.4v4.4M8 11.4v.2" /></svg>
+          <span class="ax-wait"></span>
+        </span>
+        <span id="ax-title" role="status" aria-describedby="ax-text">Checking Accessibility…</span>
+        <button class="link" id="ax-button" hidden>Open Settings</button>
+        <span class="sep" id="ax-sep" aria-hidden="true" hidden></span>
+        <button class="link quiet" id="ax-relaunch" aria-describedby="ax-text" hidden>Relaunch</button>
+        <span class="sr-only" id="ax-text"></span>
+      </div>
+      <div class="version">
+        <span id="app-version" aria-label="App version"></span>
+        <span class="update" id="update" data-phase="idle">
+          <span class="update-wait" aria-hidden="true"></span>
+          <span class="update-status" id="update-status" role="status" tabindex="-1"></span>
+          <span class="update-bar" id="update-bar" aria-hidden="true" hidden><span id="update-fill"></span></span>
+          <button class="secondary small-btn" id="update-action">Check for updates</button>
+        </span>
+      </div>
+    </section>
 
     <main>
       <!-- Home: shared workspace for both roles -->
@@ -40,20 +104,6 @@
           <div class="role host" role="group" aria-labelledby="choose-host">
             <h2 class="eyebrow" id="choose-host">Get help</h2>
             <button class="primary big" id="host-start">Create invite</button>
-            <p class="quiet-line" id="host-note">Nothing is shared until you approve.</p>
-            <button class="link quiet" id="ax-toggle" aria-controls="ax-row" aria-expanded="false" hidden>Permissions for sharing this Mac</button>
-            <div class="ax" id="ax-row" data-tone="checking" hidden>
-              <span class="ax-icon" aria-hidden="true">
-                <svg class="ax-on" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" /><path d="M4.8 8.3 7 10.4l4.3-4.6" /></svg>
-                <svg class="ax-off" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" /><path d="M8 4.4v4.4M8 11.4v.2" /></svg>
-                <span class="ax-wait"></span>
-              </span>
-              <span id="ax-title" role="status" aria-describedby="ax-text">Checking Accessibility…</span>
-              <button class="link" id="ax-button" hidden>Open Settings</button>
-              <span class="sep" id="ax-sep" aria-hidden="true" hidden></span>
-              <button class="link quiet" id="ax-relaunch" aria-describedby="ax-text" hidden>Relaunch</button>
-              <span class="sr-only" id="ax-text"></span>
-            </div>
           </div>
 
           <div class="divider" aria-hidden="true"><span>or</span></div>
@@ -84,57 +134,10 @@
         <!-- A Mac with encrypted pairings starts collapsed until an explicit click. -->
         <section class="saved" id="saved" aria-labelledby="saved-title" hidden>
           <h2 class="eyebrow" id="saved-title">Saved devices</h2>
-          <button class="link" id="saved-unlock" hidden>Show saved devices</button>
+          <button class="secondary" id="saved-unlock" hidden>Show saved devices</button>
           <ul class="saved-list" id="saved-list"></ul>
           <p class="saved-warning" id="saved-warning" role="alert" hidden></p>
         </section>
-
-        <div class="home-foot">
-          <div class="agent-line" id="home-agent">
-            <span class="agent-dot" id="home-agent-dot" aria-hidden="true"></span>
-            <span id="home-agent-text" role="status">Checking agents…</span>
-            <button class="link" id="home-agent-action" hidden>Add</button>
-          </div>
-          <span class="sep" aria-hidden="true"></span>
-          <button class="link quiet" id="choose-setup">Agent setup</button>
-          <span class="sep" aria-hidden="true"></span>
-          <details class="names" id="names">
-            <summary class="link quiet" id="edit-names">Settings</summary>
-            <div class="names-pop">
-              <label class="field">
-                <span>Your name when getting help</span>
-                <input id="host-name" maxlength="60" placeholder="Remote computer" autocomplete="off" />
-              </label>
-              <label class="field">
-                <span>Your name when giving help</span>
-                <input id="helper-name" maxlength="60" placeholder="Helper" autocomplete="off" />
-              </label>
-              <label class="grant inline">
-                <span class="grant-text"><strong>Remember computers I help</strong><small>Reconnect later without an invite</small></span>
-                <input type="checkbox" class="switch" id="helper-remember" checked />
-              </label>
-              <label class="grant inline">
-                <span class="grant-text"><strong>Session sounds</strong></span>
-                <input type="checkbox" class="switch" id="sounds" checked />
-              </label>
-              <div class="relay-settings">
-                <span id="relay-status" role="status">Direct connection</span>
-                <input type="file" id="relay-file" accept=".json,application/json" hidden />
-                <button id="relay-change" class="link" type="button">Add relay</button>
-              </div>
-            </div>
-          </details>
-        </div>
-        <div class="version">
-          <span id="app-version" aria-label="App version"></span>
-          <span class="sep" aria-hidden="true"></span>
-          <span class="update" id="update" data-phase="idle">
-            <span class="update-wait" aria-hidden="true"></span>
-            <span class="update-status" id="update-status" role="status" tabindex="-1"></span>
-            <span class="update-bar" id="update-bar" aria-hidden="true" hidden><span id="update-fill"></span></span>
-            <button class="link quiet" id="update-action">Check for updates</button>
-          </span>
-        </div>
       </section>
 
       <!-- Agent setup (helper's computer) -->

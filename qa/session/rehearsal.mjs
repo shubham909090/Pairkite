@@ -572,7 +572,7 @@ async function checkAccessibilityUpdates(helper) {
   });
   try {
     assert.equal(await page.isVisible('#ax-row'), false);
-    await page.locator('#ax-toggle').click();
+    await page.locator('#edit-names').click();
     const status = page.locator('#ax-title');
     for (const allowed of [false, true, false]) {
       await app.evaluate((_, on) => { globalThis.__qa.macPermission.allowed = on; }, allowed);
@@ -581,7 +581,7 @@ async function checkAccessibilityUpdates(helper) {
       assert.equal(await page.isVisible('#ax-button'), !allowed);
     }
     assert.equal(await app.evaluate(() => globalThis.__qa.macPermission.prompts), 0);
-    await page.locator('#ax-toggle').click();
+    await page.locator('#edit-names').click();
     assert.equal(await page.isVisible('#ax-row'), false);
     pass('Mac sharing permissions were opt-in and reflected grant and revocation');
   } finally {

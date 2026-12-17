@@ -1,4 +1,4 @@
-// The quiet update text beside the version on the home screen. Pure: status in, words out.
+// The quiet update text beside the version in Settings. Pure: status in, words out.
 // Nothing here acts on its own; every action is a button the person clicks.
 import type { UpdatePhase, UpdateStatus } from '../shared/updates';
 

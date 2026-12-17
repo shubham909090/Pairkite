@@ -6,7 +6,6 @@ import type { HarborApi } from '../preload/preload';
 import { type Grants, type ScreenState, parseScreenState, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, isInviteCode, parseGrants } from '../shared/protocol';
 import { initVisual } from './visual';
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
-import { homeAgentLine } from './homeAgent';
 import { Attempt, JOIN_REFUSED_TEXT, type WaitStage, joinControl, waitTimeoutText } from './joinFlow';
 import { Link, type LinkState } from './link';
 import { importRelay } from './relay';
@@ -106,20 +105,16 @@ function show(name: string): void {
     else if (view?.endsWith('-active')) cue(false);
   }
   if (view === 'history' && name !== 'history') historyPage.close();
-  $('history-open').hidden = name !== 'home';
+  $('home-tools').hidden = name !== 'home';
   view = name;
   document.querySelectorAll<HTMLElement>('main > [data-view]').forEach((el) => {
     el.hidden = el.dataset.view !== name;
   });
   document.body.dataset.view = name;
   $('back').hidden = name !== 'agent-setup' && name !== 'history';
-  $<HTMLDetailsElement>('names').open = false;
+  if ($('names').matches(':popover-open')) $('names').hidePopover();
   // Every view starts at its top; focus below must not scroll it away again.
   document.querySelector('main')!.scrollTop = 0;
-  if (name !== 'home') {
-    $('ax-row').hidden = true;
-    $('ax-toggle').setAttribute('aria-expanded', 'false');
-  }
   syncAccessWatch();
   if (name === 'home') {
     updateInviteHint();
@@ -162,7 +157,7 @@ function revealOpenedDetails(): void {
   main.addEventListener('click', (event) => {
     const summary = (event.target as Element).closest('summary');
     const details = summary?.parentElement;
-    opening = details instanceof HTMLDetailsElement && details.id !== 'names' && !details.open ? details : undefined;
+    opening = details instanceof HTMLDetailsElement && !details.open ? details : undefined;
   });
   main.addEventListener(
     'toggle',
@@ -1195,27 +1190,8 @@ function renderClient(status: ClientStatus): void {
   if (card.parentElement !== home) home.insertBefore(card, home.id === 'setup-detected' ? $('setup-t3-card') : home.firstElementChild);
 }
 
-function renderHomeAgent(status: SetupStatus): void {
-  const line = homeAgentLine(status.clients);
-  const action = $<HTMLButtonElement>('home-agent-action');
-  $('home-agent-dot').className = `agent-dot${line.ready ? ' ok' : ''}`;
-  $('home-agent-text').textContent = line.text;
-  action.hidden = !line.add;
-  action.disabled = false;
-  action.textContent = 'Add';
-  if (line.add) {
-    action.dataset.client = line.add;
-    action.setAttribute('aria-label', line.addLabel ?? 'Add');
-  } else {
-    delete action.dataset.client;
-    action.removeAttribute('aria-label');
-  }
-  // "Agent setup" always stays visible: it is the only way to the T3 prompt and manual setup.
-}
-
 function renderSetup(status: SetupStatus): void {
   for (const client of status.clients) renderClient(client);
-  renderHomeAgent(status);
   $('setup-none').hidden = status.clients.some(isDetected);
   $('setup-t3').textContent = status.t3Prompt;
   $('setup-json').textContent = status.jsonSnippet;
@@ -1246,13 +1222,12 @@ async function refreshSetup(): Promise<void> {
     renderSetup((await api.setup.status()) as SetupStatus);
   } catch (error) {
     for (const id of ['claude', 'codex'] as const) $(`setup-${id}-status`).textContent = 'Could not check setup.';
-    $('home-agent-text').textContent = 'Could not check agents';
     console.error(error);
   }
 }
 
 /** Runs one-click setup. Main shows a confirmation dialog first; nothing changes without it. */
-async function registerAgent(id: ClientId, trigger: HTMLButtonElement, homeLine = false): Promise<void> {
+async function registerAgent(id: ClientId, trigger: HTMLButtonElement): Promise<void> {
   const message = $(`setup-${id}-msg`);
   trigger.disabled = true;
   message.textContent = '';
@@ -1274,10 +1249,6 @@ async function registerAgent(id: ClientId, trigger: HTMLButtonElement, homeLine 
   message.textContent = text;
   message.classList.toggle('error', failed);
   await refreshSetup();
-  if (homeLine && text) {
-    $('home-agent-text').textContent = text;
-    $('home-agent-dot').className = `agent-dot ${failed ? 'bad' : 'ok'}`;
-  }
 }
 
 let agentPrompt = '';
@@ -1376,13 +1347,11 @@ async function init(): Promise<void> {
   $('history-open').onclick = () => show('history');
   api.history.onWarning(() => { $('history-warning').hidden = false; });
   // Helping another computer never requires this Mac's Accessibility grant.
-  $('ax-toggle').hidden = config.platform !== 'darwin';
-  $('ax-toggle').onclick = () => {
-    const row = $('ax-row');
-    row.hidden = !row.hidden;
-    $('ax-toggle').setAttribute('aria-expanded', String(!row.hidden));
+  $('ax-row').hidden = config.platform !== 'darwin';
+  $('names').addEventListener('toggle', () => {
+    if ($('names').matches(':popover-open')) $('names').scrollTop = 0;
     syncAccessWatch();
-  };
+  });
   $('saved-unlock').onclick = event => {
     if (event.isTrusted && view === 'home') void refreshSaved(true);
   };
@@ -1393,11 +1362,6 @@ async function init(): Promise<void> {
     $<HTMLButtonElement>('helper-connect').disabled = true;
   }
   $('choose-setup').onclick = () => openSetup();
-  $('home-agent-action').onclick = () => {
-    const button = $<HTMLButtonElement>('home-agent-action');
-    const id = button.dataset.client as ClientId | undefined;
-    if (id) void registerAgent(id, button, true);
-  };
   wireAgentCopy('setup-agent-copy', 'setup-agent-hint', () => (trial ? TRIAL_AGENT_HINT : SETUP_AGENT_HINT));
   wireAgentCopy('helper-agent-copy', 'helper-agent-status', () => helperAgentText);
   $('setup-claude-add').onclick = () => void registerAgent('claude', $<HTMLButtonElement>('setup-claude-add'));
@@ -1439,20 +1403,6 @@ async function init(): Promise<void> {
     inviteCopyTimer = setTimeout(() => ($('invite-copy').textContent = 'Copy invite'), 2000);
   };
   $('invite-reveal').onclick = () => setInviteRevealed($('invite-code').classList.contains('masked'));
-  // Names popover: closes on Escape or a click outside it.
-  const names = $<HTMLDetailsElement>('names');
-  names.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && names.open) {
-      names.open = false;
-      $('edit-names').focus();
-    }
-  });
-  document.addEventListener('pointerdown', (event) => {
-    if (names.open && !names.contains(event.target as Node)) names.open = false;
-  });
-  names.addEventListener('toggle', () => {
-    if (names.open) $('host-name').focus();
-  });
   $('host-cancel').onclick = () => {
     stopNetwork();
     api.host.cancel();
@@ -1568,9 +1518,9 @@ const accessWatch = new AccessWatch({ read: () => api.accessibility.status(), on
 /** Settings was opened from this screen and the reading has not turned on since. */
 let axRequested = false;
 
-/** Poll only while home is on screen on macOS; stop (and drop answers in flight) otherwise. */
+/** Poll only while Settings is open on macOS; stop (and drop answers in flight) otherwise. */
 function syncAccessWatch(): void {
-  if (config?.platform === 'darwin' && view === 'home' && !$('ax-row').hidden && document.visibilityState === 'visible') accessWatch.start();
+  if (config?.platform === 'darwin' && view === 'home' && $('names').matches(':popover-open') && document.visibilityState === 'visible') accessWatch.start();
   else accessWatch.stop();
 }
 
@@ -1632,7 +1582,9 @@ function initUpdates(): void {
   renderUpdate();
   api.updates.onChanged((status) => setUpdate(status));
   api.updates.status().then(setUpdate, (error) => console.error(error));
-  $('update-action').onclick = (event) => void runUpdateAction(event);
+  for (const id of ['update-action', 'quick-update']) {
+    $(id).onclick = event => void runUpdateAction(event);
+  }
 }
 
 function setUpdate(status: UpdateStatus | undefined): void {
@@ -1643,6 +1595,10 @@ function setUpdate(status: UpdateStatus | undefined): void {
 
 function renderUpdate(): void {
   const line = updateLine(updateStatus);
+  // Surface a real update immediately, without a permanent idle status.
+  const quick = $<HTMLButtonElement>('quick-update');
+  quick.hidden = line.action?.kind !== 'apply';
+  quick.textContent = quick.hidden ? '' : line.phase === 'ready' ? 'Restart to update' : 'Download update';
   const box = $('update');
   if (box.dataset.phase !== line.phase) box.dataset.phase = line.phase;
   box.toggleAttribute('data-busy', line.busy);
@@ -1675,14 +1631,17 @@ async function runUpdateAction(event: MouseEvent): Promise<void> {
   const phase = updateStatus.phase;
   if (kind === 'apply' && phase !== 'available' && phase !== 'ready') return;
   if (kind !== 'apply' && kind !== 'check') return;
-  button.disabled = true;
+  const quick = $<HTMLButtonElement>('quick-update');
+  if (button.disabled || (event.currentTarget === quick && kind !== 'apply')) return;
+  if (event.currentTarget === quick && phase === 'available') $('names').showPopover();
+  quick.disabled = button.disabled = true;
   try {
     setUpdate(await (kind === 'apply' ? api.updates.apply() : api.updates.check()));
   } catch (error) {
     console.error(error);
     setUpdate({ phase: 'error', message: kind === 'apply' ? 'Couldn’t start the update' : 'Couldn’t check for updates' });
   } finally {
-    button.disabled = false;
+    quick.disabled = button.disabled = false;
   }
 }
 

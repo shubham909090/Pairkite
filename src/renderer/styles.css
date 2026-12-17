@@ -119,10 +119,9 @@ body[data-platform="darwin"] .back { left: 84px; }
 .back svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .back:hover { color: var(--ink); background: var(--well); }
 
-main { flex: 1; min-height: 0; overflow-y: auto; scroll-padding-block: 56px 16px; }
-/* Scrolled content fades out under the floating bar instead of colliding with Back and the
-   title. Home's bar is empty, so home keeps the whole window. */
-body:not([data-view="home"]) main {
+/* Keep scrolling content clear of the fixed title bar. */
+main {
+  flex: 1; min-height: 0; overflow-y: auto; scroll-padding-block: 56px 16px;
   -webkit-mask-image: linear-gradient(to bottom, transparent 38px, #000 54px);
   mask-image: linear-gradient(to bottom, transparent 38px, #000 54px);
 }
@@ -138,9 +137,6 @@ body:not([data-view="home"]) main {
   animation: rise 180ms cubic-bezier(.22,1.18,.36,1) both;
 }
 .view.top { justify-content: flex-start; }
-/* Home is one centered block: balanced padding (the drag bar floats over the top edge and the
-   icon beneath it is inert), so short windows fit without a scrollbar. */
-.view.home { padding-block: 24px 16px; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .view, .beacon span, .spinner, .live-dot, .ax-wait, .update-wait { animation: none !important; } .update-bar > span { transition: none; } }
 
@@ -149,7 +145,6 @@ h1 { font-size: 24px; line-height: 1.2; font-weight: 680; letter-spacing: -0.022
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
 .quiet-line { color: var(--faint); font-size: 12.5px; margin-top: 10px; }
-.home .quiet-line { margin-top: 9px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* ---- controls */
@@ -253,15 +248,81 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 .error { color: var(--danger); }
 #helper-join-error { margin-top: 2px; max-width: 100%; overflow-wrap: anywhere; }
 
-.home-foot { position: relative; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 14px; font-size: 12.5px; color: var(--muted); }
-.version { margin-top: 12px; font-size: 11px; line-height: 16px; color: var(--faint); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; display: flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; white-space: nowrap; }
-#app-version { opacity: 0.8; user-select: text; cursor: text; }
-/* Updates: one quiet line beside the version. Never grows the layout: fixed line height, no wrap. */
-.update { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.update-status { overflow: hidden; text-overflow: ellipsis; max-width: 30ch; outline: none; }
+/* Home navigation and the native Settings popover */
+.home-tools {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  display: flex;
+  gap: 8px;
+  -webkit-app-region: no-drag;
+}
+.home-tools button, .preferences-head button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 540;
+  border-radius: 10px;
+}
+.home-tools button:not(.primary) {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+#edit-names, .preferences-head button { width: 34px; padding: 0; }
+.home-tools button:not(.primary):hover, body:has(#names:popover-open) #edit-names,
+.preferences-head button:hover { background: var(--well); }
+.home-tools svg, .preferences-head svg {
+  width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; fill: none;
+}
+.preferences {
+  position: fixed;
+  inset: 56px 16px auto auto;
+  margin: 0;
+  width: min(382px, 100vw - 32px);
+  max-height: calc(100vh - 72px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 14px 20px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 17px;
+  background: var(--surface-solid);
+  color: var(--ink);
+  box-shadow: 0 14px 42px -10px rgb(0 0 0 / .24);
+}
+body:has(#names:popover-open) #quick-update { display: none; }
+.preferences::backdrop { background: rgb(10 14 22 / .1); }
+.preferences:popover-open { display: flex; flex-direction: column; gap: 16px; }
+.preferences > * { flex: none; }
+.preferences-head, .version { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.preferences-head h2 { font-size: 17px; letter-spacing: -.02em; margin: 0; }
+.preferences-head button { margin-right: -7px; color: var(--muted); }
+.profile-fields {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px;
+  border: 0; padding: 0; margin: 0;
+}
+.profile-fields legend { padding: 0; font-size: 13px; font-weight: 600; margin-bottom: 7px; }
+.profile-fields input { font-size: 13px; color: var(--ink); min-width: 0; padding: 9px; font-weight: 450; }
+.preferences .grant + .grant { border: 0; }
+.preferences .ax {
+  height: auto; min-height: 36px; margin: 0; padding: 8px 10px;
+  flex-wrap: wrap; white-space: normal; border-radius: 10px;
+}
+.preferences .ax #ax-title { margin-right: auto; }
+.preferences .ax .link { color: var(--cobalt); text-decoration: underline; text-underline-offset: 3px; }
+.version { font-size: 12px; color: var(--muted); padding-top: 15px; border-top: 1px solid var(--line); }
+#app-version { flex: none; user-select: text; font-variant-numeric: tabular-nums; }
+.update { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 9px; }
+.update-status { text-align: right; overflow-wrap: anywhere; }
+#update-action { color: var(--ink); }
 .update-status:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; border-radius: 4px; }
-.version .link { font-size: 11px; padding: 0 3px; font-weight: 520; }
-.update[data-phase="available"] .link, .update[data-phase="ready"] .link { color: var(--cobalt); font-weight: 600; }
+.update[data-phase="available"] #update-action, .update[data-phase="ready"] #update-action { color: var(--cobalt); }
 .update[data-phase="current"] .update-status { color: var(--ok); }
 .update[data-phase="error"] .update-status { color: var(--warn); }
 .update-wait { display: none; }
@@ -269,31 +330,7 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
 .update-bar { width: 44px; height: 3px; border-radius: 2px; background: var(--well); overflow: hidden; flex: none; }
 .update-bar[hidden] { display: none; }
 .update-bar > span { display: block; height: 100%; width: 0; background: var(--cobalt); border-radius: inherit; transition: width 0.25s ease; }
-.home-foot .link { font-size: 12.5px; }
 .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--line-strong); }
-.agent-line { display: inline-flex; align-items: center; gap: 7px; }
-.agent-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); flex: none; }
-.agent-dot.ok { background: var(--ok-dot); }
-.agent-dot.bad { background: var(--danger); }
-
-.names > summary { list-style: none; cursor: pointer; }
-.names > summary::-webkit-details-marker { display: none; }
-.names[open] > summary { color: var(--ink); }
-.names-pop {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: 280px;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  background: var(--surface-solid);
-  box-shadow: var(--shadow-card), 0 20px 40px -16px rgb(16 24 48 / 0.25);
-  border-radius: 14px;
-  z-index: 5;
-}
 
 .network-error {
   width: var(--col);
@@ -338,7 +375,7 @@ input:focus { box-shadow: 0 0 0 1px var(--cobalt), 0 0 0 4px var(--ring); }
   color: var(--ink);
 }
 
-/* Remote-supplied names: always a bordered chip, one line, never styled like our own text. */
+/* Isolate remote names. On consent and session screens they also have a visible border. */
 .ask { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 10px; max-width: 100%; }
 .peer-name {
   display: inline-block;
@@ -533,24 +570,17 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
   .app-icon { width: 52px; height: 52px; }
   .title { font-size: 24px; margin: 6px 0 16px; }
   .eyebrow { margin-bottom: 6px; }
-  .home .quiet-line { margin-top: 8px; }
   .ax { margin-top: 8px; }
   .divider { margin: 12px 0 10px; }
-  .home-foot { margin-top: 8px; }
-  .version { margin-top: 6px; }
   .session { padding-top: 52px; }
   .activity { max-height: 120px; }
 }
 /* Windows client areas can drop to ~500px. */
 @media (max-height: 520px) {
-  .view.home { padding-block: 20px 12px; }
   .app-icon { width: 44px; height: 44px; }
   .title { margin: 4px 0 12px; }
-  .home .quiet-line { margin-top: 6px; }
   .ax { margin-top: 6px; }
   .divider { margin: 10px 0 8px; }
-  .home-foot { margin-top: 6px; }
-  .version { margin-top: 4px; }
 }
 
 /* ---- saved devices: a compact list above the two roles. Rows scroll inside a soft-edged
@@ -559,8 +589,7 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 #run-now { width:var(--col); max-height:56px; overflow:auto; overflow-wrap:anywhere; color:var(--text); }
 #pick-status { color: var(--warn); max-width: var(--col); }
 .saved .eyebrow { text-align: center; }
-#saved-unlock { display: block; margin: 0 auto; padding: 6px 10px; }
-#ax-toggle { display: block; margin: 6px auto 0; font-size: 12.5px; }
+#saved-unlock { display: block; margin: 0 auto; padding: 8px 14px; }
 .saved-list {
   list-style: none;
   margin: 0;
@@ -649,8 +678,6 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 .relay-settings button { flex:none; }
 
 /* The local archive stays out of the pairing flow. */
-#history-open { position: absolute; right: 18px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; }
-#history-open:hover { background: var(--well); }
 #history-page { width: min(100%, 500px); }
 #history-page .lead { margin-inline: auto; }
 .history-empty { padding: 42px 0; color: var(--muted); }
@@ -671,7 +698,7 @@ button.history-row:hover, button.history-row:hover .muted { color: var(--cobalt)
    and last-used times, including when the system uses longer local dates. */
 .view.home {
   --home-width: min(100%, clamp(640px, 79vw, 840px));
-  padding: 48px 36px 28px;
+  padding: 64px 36px 48px;
   justify-content: safe center;
 }
 .home .wordmark { display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:clamp(24px,5vh,48px); }
@@ -685,9 +712,8 @@ button.history-row:hover, button.history-row:hover .muted { color: var(--cobalt)
 .home .role .big, .home .join input { height:48px; border-radius:13px; }
 .home .join input { text-align:left; padding-inline:16px 100px; font-size:14px; }
 .home .join-go { top:7px; right:7px; height:34px; }
-.home .quiet-line, .home .hint { margin-top:10px; color:var(--muted); }
+.home .hint { margin-top:10px; color:var(--muted); }
 .home .hint:empty { display:none; }
-.home .ax { min-height:34px; height:auto; padding:5px 12px; flex-wrap:wrap; justify-content:center; white-space:normal; }
 .home .saved { margin:clamp(18px,4vh,36px) 0 0; }
 .home .saved .eyebrow { text-align:left; font-size:13px; color:var(--muted); margin-bottom:9px; letter-spacing:0; }
 .home .saved-list { padding:0 16px; max-height:clamp(136px,30vh,300px); border:1px solid var(--line); box-shadow:none; border-radius:16px; }
@@ -695,25 +721,20 @@ button.history-row:hover, button.history-row:hover .muted { color: var(--cobalt)
 .home .saved-mark { width:36px; height:36px; border-radius:11px; }
 .home .saved-mark svg { width:19px; height:19px; }
 .home .saved-name { gap:9px; }
-.home .saved-name .peer-name { min-width:0; font-size:14px; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.home .saved-name .peer-name { box-shadow:none; padding:0; background:none; min-width:0; font-size:14px; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
 .home .saved-text small { font-size:12px; white-space:normal; }
 .home .saved-go { padding:7px 16px; border-radius:9px; }
-.home .saved-forget { color:var(--muted); }
-.home .home-foot { margin-top:clamp(24px,5vh,48px); font-size:13px; }
-.home .version { margin-top:10px; }
-.home .names-pop { width:min(320px,90vw); max-height:calc(100vh - 118px); overflow-y:auto; }
-.home .names-pop .grant { width:100%; }
+.home .saved-forget:not([data-confirm]) { text-decoration:underline; text-underline-offset:3px; }
 #yield-note { margin:8px auto 0; color:var(--muted); }
 .session.holding .turn-note { font-weight:600; color:var(--cobalt); }
 .session.holding .live { color:var(--cobalt); }
 button:not(:disabled) { transition:transform .13s ease-out, background-color .16s, color .16s; }
 button:active:not(:disabled) { transform:scale(.985); }
 @media (max-height:600px) {
-  .view.home { padding-block:40px 16px; }
   .home .wordmark { margin-bottom:15px; }
   .wordmark .app-icon { width:48px; height:48px; }
   .wordmark .title { font-size:27px; }
-  .home .home-foot,.home .saved { margin-top:16px; }
+  .home .saved { margin-top:16px; }
 }
 @media (max-width:655px) {
   .view.home { padding-inline:20px; }

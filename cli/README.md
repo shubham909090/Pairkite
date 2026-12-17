@@ -1,6 +1,6 @@
 # Zoop for Node
 
-Requires Node 22+ and the [0.6 desktop app](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.0) on each computer involved. The CLI has no install scripts, runtime dependencies or network listener.
+Requires Node 22+ and the [Zoop desktop app](https://github.com/shubham909090/Pairkite#downloads) on each computer involved. The CLI has no install scripts, runtime dependencies or network listener.
 
 ## Test an app here
 

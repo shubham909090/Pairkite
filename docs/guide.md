@@ -92,9 +92,9 @@ Select **Show saved devices** to unlock the list. This keeps Pairkite from askin
 
 If you’re helping someone on Windows from your Mac, you can skip this step. A Mac needs Accessibility when sharing its windows with a helper. Terminal requests use a separate permission.
 
-1. Put Pairkite in **Applications** and open that copy. Check the version at the bottom of the home screen.
-2. Under **Get help**, choose **Permissions for sharing this Mac**. Click **Open Settings** and allow Pairkite in [Privacy & Security → Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
-3. Look for **Accessibility is on**. The home screen checks again while visible. If the switch is on but the app still says off, click **Relaunch**.
+1. Put Pairkite in **Applications** and open that copy. Open **Settings** using the gear in the top right.
+2. Next to **Accessibility is off**, click **Open Settings** and allow Pairkite in [Privacy & Security → Accessibility](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac).
+3. Look for **Accessibility is on**. Zoop checks again while Settings is open. If the switch is on but the app still says off, click **Relaunch**.
 
 An older preview can have the same name with a different signature. If relaunching doesn’t help, remove the old Pairkite entry in Accessibility, use **+** to select the copy in **Applications**, then enable it and reopen the app. Leave other apps’ permissions alone.
 
@@ -217,7 +217,7 @@ Treat this file as sensitive. Enforce egress restrictions separately if your env
 
 ### Updates
 
-From 0.4.0, choose **Check for updates** beside the version. Pairkite checks GitHub about 30 seconds after startup and every six hours while idle. It downloads a newer preview inside the app, verifies a signed manifest and package hash, then offers **Restart to update**. An ordinary quit never installs it. Starting a session cancels an active download. The earlier 0.3.1 app needs one manual installation to get this updater.
+Choose **Settings → Check for updates**. In earlier versions, the button is beside the version on Home. Pairkite checks GitHub about 30 seconds after startup and every six hours while idle. It downloads a newer preview inside the app, verifies a signed manifest and package hash, then offers **Restart to update**. An ordinary quit never installs it. Starting a session cancels an active download. The earlier 0.3.1 app needs one manual installation to get this updater.
 
 If the Mac asks for **Pairkite Safe Storage** after an upgrade, check that you opened the copy in Applications. Respond to the system dialog locally to unlock your saved devices. Never paste a Keychain password into an agent. In 0.4.1, a blocked session check reports an unknown connection state after five seconds. Resolve the prompt before checking again.
 
