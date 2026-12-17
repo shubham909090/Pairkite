@@ -4,6 +4,7 @@
 // operations per window. Ending a session or withdrawing a permission cancels
 // older work before it can reach a later session.
 
+import { ownerHint, privateSearch } from '../shared/privateInput';
 import { isTabNavigation } from '../shared/navigation';
 import {
   type AgentResponse,
@@ -20,6 +21,7 @@ import {
 
 export interface Engine {
   run(request: unknown, navigationKeys?:readonly string[]): Promise<unknown>;
+  windowForRef?(ref: string): string | undefined;
   close(): void;
 }
 
@@ -67,11 +69,17 @@ function newCancellation(): Cancellation {
 export class HostSession {
   private grants: Grants = { ...NO_GRANTS };
   private engine: Engine | undefined;
+  private shellBusy=new Set<string>();
+  private runningCommands=new Map<symbol,string>();
   private terminalQueue: Promise<unknown> = Promise.resolve();
   private active = false;
   // The connection to the helper is interrupted: nothing runs until it is proven live again.
   private paused = false;
   private local = false;
+  // Older helpers may ignore ownerInputRequired and request a targeted
+  // fallback photo anyway. Keep only window ids, never the private content.
+  private readonly privateWindows = new Set<string>();
+  private blockAllFallbacks = false;
   private inputQueue: Promise<unknown> = Promise.resolve();
 
   get ownerControl(): boolean { return this.active && this.local; }
@@ -147,6 +155,10 @@ export class HostSession {
 
   end(): void {
     this.sessionSerial += 1;
+    // Handoff, reconnection and grant changes reset refs within the same
+    // session. Only a clean read or a new session can lift a privacy block.
+    this.privateWindows.clear();
+    this.blockAllFallbacks = false;
     this.active = false;
     this.local = false;
     this.paused = false;
@@ -164,6 +176,8 @@ export class HostSession {
     this.cancellation = newCancellation();
     // Requests of the old generation refuse themselves; new ones never wait behind them.
     this.inputQueue = Promise.resolve();
+    this.shellBusy.clear();
+    this.runningCommands.clear();
     this.terminalQueue = Promise.resolve();
     cancellation.cancel();
     try {
@@ -182,13 +196,21 @@ export class HostSession {
     } catch (error) {
       return Promise.resolve({ ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' });
     }
-    if (GRANT_FOR_OP[request.op] === 'interact' || (request.op==='visual' && request.action==='point')) {
+    if (GRANT_FOR_OP[request.op] === 'interact' || (request.op==='visual' && (request.action==='point'||request.action==='photo'))) {
       // Native pointer actions are outside the accessibility engine's input lock.
       const task = this.inputQueue.then(() => this.process(request, generation, serial));
       this.inputQueue = task.catch(() => undefined);
       return task;
     }
-    if (request.op !== 'terminal' && request.op !== 'shell') return this.process(request, generation, serial);
+    if(request.op==='shell'){
+      const lane=request.lane??'';
+      if(this.shellBusy.has(lane))return Promise.resolve({ok:false,error:'Terminal busy. Nothing was sent.'});
+      this.shellBusy.add(lane);
+      return this.process(request,generation,serial).finally(()=>{
+        if(generation===this.generation)this.shellBusy.delete(lane);
+      });
+    }
+    if (request.op !== 'terminal') return this.process(request, generation, serial);
     const queued = Date.now();
     const run = this.terminalQueue.then(() => Date.now()-queued>90_000 ? {ok:false as const,error:'The command expired in the queue. Nothing was sent.'}:this.process(request, generation, serial));
     this.terminalQueue = run.catch(() => undefined);
@@ -210,6 +232,17 @@ export class HostSession {
     if (!this.grants[grant]) return refuse(`The person you are helping has not allowed "${grant}".`);
 
     if (request.op === 'batch') {
+      // An older helper might skip preflight. Reject known stale sequences
+      // before sending even the first shortcut to the real desktop.
+      const changed = new Set<string>();
+      for (const step of request.steps) {
+        if (step.op === 'window' || step.op === 'press') changed.add(step.windowId);
+        if ('ref' in step && this.engine?.windowForRef) {
+          const target = this.engine.windowForRef(step.ref);
+          if (!target || changed.has(target))
+            return refuse('Nothing was sent. End the batch with a fresh snapshot before using refs. (STALE_REF)');
+        }
+      }
       // Own the input queue once. Each step still goes through consent, cancellation and activity.
       const results: unknown[] = [];
       const started = performance.now();
@@ -273,12 +306,18 @@ export class HostSession {
       return {ok:true,result:{ok:true, results, hostMs:Math.round(performance.now()-started)}};
     }
 
+    if (request.op==='visual' && request.action==='photo' && request.windowId &&
+        (this.blockAllFallbacks || this.privateWindows.has(request.windowId))) return refuse(ownerHint);
     if (request.op==='shell' && !this.grants.terminalSession) return refuse('An interactive terminal needs Run commands for this session.');
     if (request.op==='visual' && request.action==='point' && !this.grants.interact) return refuse('Visual clicks require Use your apps.');
     const terminal=request.op==='terminal'||request.op==='shell';
+    const token=Symbol();
     const cancelled = this.cancellation.promise;
     try {
-      if (terminal) this.deps.running?.(summary);
+      if(terminal){
+        this.runningCommands.set(token,summary);
+        this.deps.running?.(summary);
+      }
       let task:Promise<unknown>;
       if (request.op==='shell'||request.op==='visual') {
         if (!this.deps.extra) return refuse('Update the host to use this tool.');
@@ -295,6 +334,16 @@ export class HostSession {
         );
       }
       const failure = engineFailure(outcome);
+      if (request.op === 'snapshot') {
+        const read = outcome as { ownerInputRequired?: boolean; complete?: boolean; identityUnproven?: boolean; controls?: unknown[]; omittedControls?: number };
+        if (privateSearch(request.query) || read?.ownerInputRequired === true) {
+          if (this.privateWindows.size < 128) this.privateWindows.add(request.windowId);
+          else if (!this.privateWindows.has(request.windowId)) this.blockAllFallbacks = true;
+        } else if (!failure && read?.complete === true && !read.identityUnproven &&
+                   !read.omittedControls && read.controls?.length) {
+          this.privateWindows.delete(request.windowId);
+        }
+      }
       if (failure !== undefined) {
         this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: failure });
         return { ok: false, error: failure };
@@ -307,7 +356,10 @@ export class HostSession {
       this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: message });
       return { ok: false, error: message };
     } finally {
-      if (terminal && !stale()) this.deps.running?.('');
+      if(terminal && !stale()){
+        this.runningCommands.delete(token);
+        this.deps.running?.([...this.runningCommands.values()].at(-1)??'');
+      }
     }
   }
 }

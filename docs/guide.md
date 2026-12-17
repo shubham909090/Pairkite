@@ -1,6 +1,6 @@
-# Using Pairkite
+# Using Zoop
 
-Pairkite is the new name for WindowHarbor. Install the [same preview](../README.md#downloads) on both computers.
+Older installs may appear as Pairkite or WindowHarbor. The [released preview](../README.md#downloads) uses the desktop app on both computers. The [source CLI](../cli/README.md) can join from a terminal. Watch live, worker assignments and the new Mac project and quit controls require updated source builds.
 
 ## Pair once
 
@@ -10,6 +10,14 @@ Pairkite is the new name for WindowHarbor. Install the [same preview](../README.
 4. Leave **Remember this helper** on to reuse the pairing. The helper can turn off **Remember computers I help** under **Settings**.
 
 The 26-character invite lets the computers find each other and prove they have the same private key. The six digits let you double-check the connection with the other person. Treat the invite like a temporary password.
+
+## Mac permissions
+
+On the Mac receiving help, use **Open Settings** beside **See your windows** if Accessibility is missing. An active session can keep running while access changes. The Mac can require a relaunch. Screen Recording and Files & Folders are separate system decisions. Only grant what the task needs.
+
+For work in one project, turn on **Run commands** and use **Choose folder** at approval. During a session, take control before choosing so the picker stays private. New commands and new shells get the path in `ZOOP_PROJECT`. This is a shortcut, not a sandbox. Clearing it affects future commands. Disabling commands or ending the session clears the selection. It isn't saved with a device. An existing shell keeps its original environment until closed.
+
+To quit a Mac app on request, use `zoop window quit w-123 "Test Editor"` with its actual ID and exact name. It asks the whole app to quit normally. Check `confirmed`. A pending request may be waiting for a save decision.
 
 ## Return to a saved computer
 
@@ -54,6 +62,7 @@ On the computer receiving help, use **Take control** on the floating bar or the 
 
 On the computer receiving help, turn on **Share screens** at approval or during the session. It starts off for every connection. This covers **every display**, including notifications. Close sensitive windows first. On a Mac, allow Screen Recording locally if asked. Changing the monitor layout stops sharing.
 
+- **Watch live** opens a resizable, view-only preview on the helper computer. Close it or press Escape to stop. Watching creates no files, and closing the viewer leaves recordings and agent work alone. Taking control, ending sharing or losing the connection closes it. Reopen after permission returns. Both peers must support live view.
 - **Photo** returns a screenshot. **Clip** records 1–15 seconds of silent video. The helper keeps both in History. Pairkite holds transfers in memory on the shared computer.
 - **Use your apps** also permits visible clicks and typing. Bring the intended window to the front. The agent needs a fresh, single-use photo taken within 30 seconds. If the target changes, inspect again. Never use this to enter credentials or approve access.
 - Switch off **Share screens** to stop capture, or use the live indicator on the bar. **Take control** pauses all agent work and removes the screen tint. **Give back** lets the agent continue. Screen sharing returns if you left it on. Start a new shell if needed.
@@ -80,13 +89,13 @@ Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end
 
 On the helper’s home screen, open **History**. Pick a device and date to review activity or open a screenshot or video. The history stores action summaries and times. It omits typed values, command lines, command output and the text of accessibility snapshots. Images and videos can still contain sensitive content.
 
-**Share with agent** lets local Pairkite clients retrieve this session for 30 minutes, including paths to its captures. A live connection is unnecessary. Ask the agent to use `local_history` or `pairkite history`. For additional pages, pass `next` as the offset. Sharing a different session replaces access. **Stop sharing**, quitting, locking or suspending the helper ends access.
+**Share with agent** lets local Zoop clients retrieve this session for 30 minutes, including paths to its captures. A live connection is unnecessary. Ask the agent to use `local_history` or `pairkite history`. For additional pages, pass `next` as the offset. Sharing a different session replaces access. **Stop sharing**, quitting, locking or suspending the helper ends access.
 
 **Clear history → Delete** removes that one session and its files from Pairkite. Forgetting a device leaves its history intact. History stays in the helper’s local app data until cleared. No extra copies go to Downloads. Deletion cannot remove files copied elsewhere or content already sent to an agent or a backup. The access switch controls the Pairkite tools. Programs with direct access to your OS account can still read your files.
 
 ## Saved devices on Mac
 
-Select **Show saved devices** to unlock the list. This keeps Pairkite from asking Keychain to read saved connections on every launch. If access was denied, choose **Unlock saved devices** to try again. Respond only in an expected macOS dialog. Never share a password with a helper.
+Select **Show saved devices** to unlock the list. This keeps Zoop from asking Keychain to read saved connections on every launch. If access was denied, choose **Unlock saved devices** to try again. Respond only in an expected macOS dialog. Never share a password with a helper.
 
 ## Mac Accessibility
 
@@ -103,7 +112,7 @@ An older preview can have the same name with a different signature. If relaunchi
 | Symptom | What to check |
 | --- | --- |
 | Join stays disabled | Copy the whole invite, including the `WH2-` prefix and original letter case. Check for a network settings warning. Create a fresh code if the previous one expired. |
-| The agent has no Pairkite tools | Keep the helper app open, check **Agent setup**, then restart the agent. If you moved the app, remove the stale entry using the command shown there before adding it again. |
+| The agent has no Zoop tools | Keep the helper app open, check **Agent setup**, then restart the agent. If you moved the app, remove the stale entry using the command shown there before adding it again. |
 | An app closes as soon as the command finishes | The terminal cleans up background processes. Use `remote_launch` with the installed app name, then `remote_windows` to find its window. On Windows use the name shown in Start. |
 | Opening Start reports `POLICY_DENIED` | Update both computers to 0.5.0 or later. With **Use your apps** allowed, request `remote_surface` with `start-menu`. This opens the menu visibly. Leave Pairkite running as a normal user. |
 | The target app is buried or minimized | Read background windows directly. If a minimized window returns no controls, use `pairkite window restore <id>` and take a new snapshot. Use `window focus <id>` only for tasks that need the foreground. Never close someone’s work to clear space. |
@@ -116,9 +125,9 @@ An older preview can have the same name with a different signature. If relaunchi
 
 ## Agent setup
 
-**Copy for agent** works from Agent setup or the connected helper screen. Paste the prompt into a coding agent running on the helper computer. It checks for Pairkite tools first. If needed it uses two local commands with the correct application path for the current platform. The prompt contains the local executable path, which may include your username. It includes no invite, comparison code or remote computer name. Choose **Show prompt** to inspect it first.
+**Copy for agent** works from Agent setup or the connected helper screen. Paste the prompt into a coding agent running on the helper computer. It checks for Zoop tools first. If needed it uses two local commands with the correct application path for the current platform. The prompt contains the local executable path, which may include your username. It includes no invite, comparison code or remote computer name. Choose **Show prompt** to inspect it first.
 
-For ongoing use, add Pairkite once from Agent setup and restart the client if needed. New entries use `pairkite`. If your client already has a `windowharbor` entry for this copy, it still works. If it points to an older copy, review the path before removing the old entry and adding Pairkite.
+For ongoing use, add Zoop once from Agent setup and restart the client if needed. New entries use `zoop`. If your client already has a `pairkite` or `windowharbor` entry for this copy, it still works. If it points to an older copy, review the path before removing the old entry and adding Zoop.
 
 **Temporary tests** use a separate profile. Choose **Copy for agent** in the connected window each time you start a new test. Its two commands point at that profile and stop working when the test folder is removed. Don't register that folder permanently.
 
@@ -129,6 +138,8 @@ While disconnected, `remote_session` and `--cli session` can return a `stage` an
 The [optional skill](../skills/pairkite/SKILL.md) ships in the app's resources under `skills/pairkite/SKILL.md`. The app does not edit skill folders or project instructions. An agent with neither MCP nor local command execution can read the guide but cannot operate the app.
 
 ## Agent interface
+
+With the standalone helper, prefix the CLI arguments below with `zoop peer`. The owner still accepts the session in the desktop app. For a CLI session on this computer use `zoop here` and its smaller [local command set](../cli/README.md#test-an-app-here).
 
 The executable supports a stdio MCP server with `--mcp` and a JSON CLI with `--cli`. Use the absolute executable path shown by **Agent setup**.
 
@@ -165,13 +176,13 @@ Use **Copy for agent** on the helper computer. You can ask “Compare the total 
 
 Use real window IDs and refs from the current session. App and title filters match parts of names without regard to case. If several windows match, the agent gets candidates to choose from. A multi-window read issues up to three requests at once and returns results in the requested order. Use `role`, `query` and `interactive` to trim large views. A missing item in a partial view may still be present in the app.
 
-Several agent clients can share one approved connection. Assign each a separate window ID. The host can run up to three desktop operations at once across distinct windows. Older hosts queue all requests. Pairkite processes one operation per window at a time. Actions that send input or change focus also wait for one another across windows. Terminal commands have their own queue. Clients share permissions, so this is not isolation between users.
+Several agent clients can share one approved connection. Use [named workers and window claims](../cli/README.md#give-each-worker-a-window) to see who owns each task. Assign each a separate window ID. The host can run up to three desktop operations at once across distinct windows. Older hosts queue all requests. Zoop processes one operation per window at a time. Actions that send input or change focus also wait for one another across windows. Terminal commands have their own queue. Clients share permissions, so this is not isolation between users.
 
 Each new snapshot replaces that window's previous refs. Verification reads the same window once after the action. Seeing expected text helps check the result, but the text might already have been there. If a dialog opens, list windows again. Never repeat a write on the assumption that a timeout means nothing happened.
 
 ### Interactive shell
 
-Only **Run commands → For this session** permits `remote_shell`. The agent keeps the ID from `open` to send lines and read new output, including partial output. A read is not a completion signal. The shell keeps its working directory and variables. It starts PowerShell without a profile on Windows and zsh without startup files on Mac. Each read drains up to 64 KiB of text. After five idle minutes, takeover, a permission reduction or a network interruption, open a new shell. No credentials, password prompts or interactive sign-in.
+Only **Run commands → For this session** permits `remote_shell`. Updated peers can keep up to four independent shells, one per worker. All use the same OS account and files. The agent keeps the ID from `open` to send lines and read new output, including partial output. A read is not a completion signal. The shell keeps its working directory and variables. It starts PowerShell without a profile on Windows and zsh without startup files on Mac. Each read drains up to 64 KiB of text. After five idle minutes, takeover, a permission reduction or a network interruption, open a new shell. No credentials, password prompts or interactive sign-in.
 
 Each `remote_terminal` request starts a **fresh noninteractive shell** in the user's home directory. Use one short command at a time. Working directory and environment changes do not persist. The default deadline is 60 seconds, with 64 KiB captured per stream. Session teardown cancels pending work and attempts to stop running processes. It cannot undo completed work or guarantee termination of processes that detach or hand work to another service.
 

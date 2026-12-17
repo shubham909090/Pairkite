@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { Recording } from './recording';
 import { History } from './history';
 import { randomUUID } from 'node:crypto';
-import { Interactive } from './interactive';
+import {worker} from '../agent/team';
+import { Terminals } from './interactive';
 import { ControlOverlay } from './controlOverlay';
 import { Visual } from './visual';
 import { receiveCapture } from './receive';
@@ -45,6 +46,7 @@ import { BANNER_SIZE, type BannerMode, type Rect, clampToArea, defaultBannerBoun
 import { CommandPrompt, commandPromptPaths, isTrustedSender } from './commandPrompt';
 import { DeviceStore, isDeviceId, isPairSecret } from './deviceStore';
 import { HostSession } from './hostSession';
+import { migrateForOwner } from './migration';
 import { launchRefusal } from './launchGuard';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
 import { type NetworkConfigResult, loadNetworkConfig } from './networkConfig';
@@ -207,7 +209,12 @@ function runDesktopApp(): void {
   // Remembered device behind the pending reconnect invite, then behind the active session.
   let hostInviteDevice: string | undefined;
   let hostSessionDevice: string | undefined;
-  const terminal = new Interactive();
+  const terminal = new Terminals();
+  // A shortcut for the current consent only. Never put a selection in saved devices.
+  let projectFolder: string | undefined;
+  let folderEpoch=0;
+  let pickingFolder=false;
+  function clearProject(){folderEpoch++;projectFolder=undefined;}
   let running='';
   let internet:Internet|undefined;
   handle('internet:start',(role:unknown,id:unknown)=>{
@@ -249,7 +256,7 @@ function runDesktopApp(): void {
     }
   });
   const hostSession:HostSession = new HostSession({
-    extra:async req=>req.op==='shell'?terminal.run(req):visual.run(req),
+    extra:async req=>req.op==='shell'?terminal.run(req,projectFolder):visual.run(req),
     resetExtra:handoff=>{
       running='';
       terminal.close();
@@ -267,7 +274,8 @@ function runDesktopApp(): void {
       Object.assign(process.env, native.env);
       // Pairkite's own windows (approval, permissions, banner) must never be driven remotely.
       const protectedPids = app.getAppMetrics().map((metric) => metric.pid);
-      return createEngine({ launchInstalled, binary: native.binary, confirmCommand, protectedPids });
+      return createEngine({ launchInstalled, project:()=>projectFolder,
+        quitHelper:process.platform==='darwin'?path.join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),'PairkitePoint'):undefined, binary: native.binary, confirmCommand, protectedPids });
     },
     onActivity: (activity) => send('host:activity', activity),
   });
@@ -309,8 +317,8 @@ function runDesktopApp(): void {
             let downloads:string;
             try{downloads=app.getPath('downloads')}catch{downloads=path.join(homedir(),'Downloads')}
             return path.join(downloads,'Zoop');
-          },(step,ok,result,elapsed)=>{
-            if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed));
+          },(step,ok,result,elapsed,agent)=>{
+            if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed,agent));
           },()=>visual.screenState);
           deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
           showBanner();
@@ -388,6 +396,7 @@ function runDesktopApp(): void {
   }
 
   function endHostSession(notifyRenderer: boolean): void {
+    clearProject();
     lifetime++;
     clearTimeout(deviceTimer);
     if(device)recording.clear();
@@ -472,6 +481,14 @@ function runDesktopApp(): void {
   // a running download stops the moment a session starts. Installs only on an explicit click.
   const updates = createAppUpdates({
     busy: sessionInProgress,
+    async confirmTransition() {
+      const win = mainWindow;
+      if (!win || win.isDestroyed() || sessionInProgress()) return false;
+      const epoch = lifetime;
+      const confirmed = await migrateForOwner(path.join(app.getPath('userData'),'devices.bin'),safeStorage,dialog,
+        () => win.webContents.executeJavaScript("({sounds:localStorage.getItem('session-sounds')!=='off',remember:localStorage.getItem('helperRemember')!=='off'})"), true);
+      return confirmed && epoch === lifetime && !win.isDestroyed() && !sessionInProgress();
+    },
     emit: (status) => send('updates:changed', status),
     customNetwork: () => {
       const result = networkConfig();
@@ -516,6 +533,7 @@ function runDesktopApp(): void {
     if (!helper.connected) throw new Error(`Pairkite is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
     if (helper.reconnecting) throw new Error(RECONNECTING_ERROR);
     if (ownerHasControl) throw new Error('The owner has control. Nothing was sent. Wait for them to give control back.');
+    const agent=worker(local.kind==='engine'?local.request.agent:undefined);
     const epoch = helperEpoch;
     const sessionId = history?.current;
     // Checked per request: a multi-step run stops the moment the session, grants or connection change.
@@ -529,7 +547,7 @@ function runDesktopApp(): void {
       const id = ++requestSeq;
       const start=performance.now();
       const stream=parsed.op==='visual' && parsed.action.endsWith('Video');
-      if(!stream)send('helper:activity', { at: Date.now(), summary: describeRequest(parsed), outcome: 'sent' });
+      if(!stream)send('helper:activity', { at: Date.now(), summary: (agent?agent+' · ':'')+describeRequest(parsed), outcome: 'sent' });
       const response = await new Promise<AgentResponse>((resolve) => {
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -539,7 +557,7 @@ function runDesktopApp(): void {
         send('helper:request', { id, request: parsed, turn: helperTurn });
       });
       if(parsed.op!=='visual'||parsed.action==='point'||!response.ok)
-        archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined,Math.round(performance.now()-start)));
+        archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined,Math.round(performance.now()-start),agent));
       if (!response.ok) throw new Error(response.error);
       return response.result;
     }
@@ -553,7 +571,7 @@ function runDesktopApp(): void {
         if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
         return result;
       },true);
-      if(request.action!=='point')archive(store=>store.record(sessionId,request,true));
+      if(request.action!=='point')archive(store=>store.record(sessionId,request,true,undefined,undefined,agent));
       if(request.action==='photo'&&raw.savePhoto!==true&&stored&&typeof stored==='object')
         Reflect.deleteProperty(stored,'path');
       return stored;
@@ -562,7 +580,7 @@ function runDesktopApp(): void {
       if(local.request.action==='record-status')return recording.status();
       if(local.request.action==='record-stop')return recording.stop();
       if(local.request.action==='record-start')return recording.start(getHistory(),false,sendEngineRequest);
-      return capture(local.request);
+      return workspace.visual(local.request,capture);
     }
     return workspace.run(local, sendEngineRequest,windowId=>{
       if(!helper.screen||helper.screen==='off')throw Error('Screen sharing is off. Use accessible controls or shortcuts.');
@@ -611,6 +629,10 @@ function runDesktopApp(): void {
   handle('app:copy', (text: unknown) => clipboard.writeText(String(text)));
   handle('app:accessibility', () => accessibility.status());
   handle('app:accessibility:open', () => accessibility.open());
+  handle('app:screenPermission',()=>process.platform==='darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted');
+  handle('app:screenSettings',()=>{
+    if(process.platform==='darwin')return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+  });
   handle('app:relaunch', () => accessibility.relaunch());
   // Agent setup: read-only status, or an explicit, natively confirmed registration via the agent's official CLI.
   // One-click registration only in the installed app, so a dev checkout never writes its own path into agent configs.
@@ -676,13 +698,31 @@ function runDesktopApp(): void {
   handle('host:cancel', () => endHostSession(false));
   handle('host:check', (transcript: string, proof: unknown) => {
     if (!hostInvite) return { ok: false, reason: 'Not sharing right now.', inviteClosed: true };
+    clearProject();
     const checked = hostInvite.checkHelper(String(transcript), proof);
     if (!checked.ok || !hostInviteDevice) return checked;
     const record = devices().get(hostInviteDevice, 'host');
     return record ? { ...checked, saved: { name: record.name, grants: parseGrants(record.grants) } } : checked;
   });
+  handle('host:project', async (clear:boolean) => {
+    const win=mainWindow;
+    const allowed=()=>!!hostInvite || (hostSession.isActive && hostSession.currentGrants.terminal);
+    if(process.platform!=='darwin' || !win || !allowed())return;
+    if(clear===true){clearProject();return;}
+    if(pickingFolder || (hostSession.isActive && !hostSession.ownerControl))throw Error('Take control to choose a folder.');
+    const token=++folderEpoch;
+    pickingFolder=true;
+    const selection=await dialog.showOpenDialog(win,{
+      title:'Choose a project for this session',properties:['openDirectory'],buttonLabel:'Use folder',
+      message:'New commands can use this path as ZOOP_PROJECT. This does not limit access to this folder.'
+    }).finally(()=>{pickingFolder=false;});
+    if(token!==folderEpoch || !allowed())return;
+    if(!selection.canceled && selection.filePaths[0])projectFolder=selection.filePaths[0];
+    return projectFolder && (path.basename(projectFolder)||'/');
+  });
   // Every connection, remembered or not, needs a verified proof and this explicit approval.
   handle('host:approve', (transcript: string, helperName: unknown, grants: unknown, remember?: unknown) => {
+    if(pickingFolder)throw Error('Finish choosing a folder first.');
     if (!hostInvite) throw new Error('Not sharing right now.');
     const proof = hostInvite.approve(String(transcript));
     const deviceId = hostInviteDevice;
@@ -692,6 +732,8 @@ function runDesktopApp(): void {
     const record = deviceId ? devices().get(deviceId, 'host') : undefined;
     const name = record ? record.name : cleanName(helperName, 'Helper');
     const granted = hostSession.start(name, grants);
+    folderEpoch++;
+    if(!granted.terminal)clearProject();
     showBanner();
     if (record) {
       hostSessionDevice = record.id;
@@ -711,6 +753,7 @@ function runDesktopApp(): void {
   handle('host:grants', (grants: unknown) => {
     const before = hostSession.currentGrants;
     const updated = hostSession.setGrants(grants);
+    if(!updated.terminal)clearProject();
     // Any withdrawn permission invalidates host work, including a command awaiting review.
     if (grantsReduced(before, updated)) { device?.reset(); commandPrompt.cancel(); }
     if (hostSessionDevice) {
@@ -752,6 +795,7 @@ function runDesktopApp(): void {
     if(action!=='start'&&action!=='stop'&&action!=='status')throw Error('Invalid recording command.');
     return handleLocalAgent({kind:'engine',request:{op:'visual',action:'record-'+action}});
   });
+  handle('visual:watchEpoch',()=>visual.watchEpoch);
   handle('visual:arm',()=>visual.arm());
   handle('visual:started',()=>visual.started());
   handle('visual:stop',()=>visual.stop(),true);
@@ -761,7 +805,7 @@ function runDesktopApp(): void {
     : {ok:false, error:'Control changed. Nothing was sent. Update both apps and check the session.'});
   function changeControl(local:unknown) {
     if (!hostSession.isActive || typeof local!=='boolean' || hostSession.ownerControl===local) return;
-    if (!local && hostSession.isPaused) return;
+    if (!local && (hostSession.isPaused || pickingFolder)) return;
     hostTurn = randomUUID();
     hostSession.takeControl(local);
     if(device){
@@ -862,7 +906,7 @@ function runDesktopApp(): void {
       // Expire pending actions even on new grants. A running video may continue
       // on the same session only when nothing has been revoked.
       if (grantsReduced(helper.grants,next)) resetHelperWork(ownerHasControl && next.view);
-      else { helperEpoch++; workspace.reset(); }
+      else { helperEpoch++; workspace.reset(true); }
     }
     helper.grants = next;
   });
@@ -1096,7 +1140,7 @@ function runDesktopApp(): void {
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
 
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (!argv.includes('--prepare-zoop-migration')) app.quit(); });
   app.on('before-quit', () => {
     endHostSession(false);
     endHelperSession();
@@ -1105,6 +1149,19 @@ function runDesktopApp(): void {
   });
 
   app.whenReady().then(async () => {
+    if(argv.includes('--prepare-zoop-migration')){
+      try {
+        await migrateForOwner(path.join(app.getPath('userData'),'devices.bin'),safeStorage,dialog,async()=>{
+          const page=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,devTools:false}});
+          try {
+            await page.loadFile(bannerPage);
+            return await page.webContents.executeJavaScript("({sounds:localStorage.getItem('session-sounds')!=='off',remember:localStorage.getItem('helperRemember')!=='off'})");
+          } finally {page.destroy();}
+        });
+      }catch{dialog.showErrorBox('Zoop migration','Migration failed. The original profile was retained. Choose a new file and check secure storage.');}
+      app.quit();
+      return;
+    }
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(visual.mayCapture(wc,permission)));
     session.defaultSession.setPermissionCheckHandler((wc,permission) => visual.mayCapture(wc,permission));
     visual.install(session.defaultSession);

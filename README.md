@@ -1,111 +1,86 @@
 # Zoop
 
-[![Desktop checks](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml/badge.svg?branch=main)](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml) [![MIT license](https://img.shields.io/badge/license-MIT-12635d)](LICENSE)
+**Peer-to-peer computer use for AI agents.** Let your agent work on another Mac or Windows PC through its apps and terminal, with the owner's permission.
 
-**Lend your agent to a friend.** Help them fix a Mac or Windows PC while they watch, choose permissions and take back control whenever they want.
+Debug a failed build on a teammate’s laptop. Reproduce a bug on a customer’s PC. Test your app on a second machine. Your agent runs on your side. The person getting help chooses what to share and can pause or end access at any time.
+
+[Download the desktop preview](#downloads) · [Start from a terminal](#for-developers) · [Agent guide](skills/pairkite/SKILL.md) · [How it works](docs/guide.md)
+
+> **Source ahead of downloads.** The latest published preview is **0.6.3**. Standalone CLI sessions, Watch live, worker assignments and the new Mac controls are in the source below. The released CLI still needs the desktop app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/zoop-home.png">
-  <img src="docs/zoop-home-light.png" alt="Zoop home showing Create invite, Join, two example saved devices and the toolbar">
+  <img src="docs/zoop-home-light.png" alt="Zoop with an invitation field, saved devices and a Create invite button">
 </picture>
-
-**Test your own apps** with the [local CLI](#test-this-computer), or use the same [fast sequences and window search](docs/fast-workflows.md) to help someone online. New MCP registrations use `zoop`. Existing `pairkite` and `windowharbor` registrations still work when they point to the installed executable. The executable path and updater keep the Pairkite name.
-
-[![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4)
-
-[**Download Zoop**](#downloads) · [**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
-
-The walkthrough shows an earlier preview and combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Zoop tries a direct connection first. If the network gets in the way, two 0.6 clients can automatically use an [encrypted fallback](docs/guide.md#networking). No relay account or file is required for the default preview.
 
 ## Pair once
 
-1. **Get help** — Create a private invite and send it to your helper. It expires in 15 minutes.
-2. **Give help** — Paste the invite and press **Join**. Compare the six digits on a trusted call.
-3. **Allow** — Choose the permissions you want. **Run commands** starts off for new helpers. Turn it on to approve commands for the session. Turn off **For this session** to review each command instead.
+1. **On the computer getting help**, choose **Create invite** and send it privately to the helper. It expires in 15 minutes.
+2. **On the helper computer**, paste it into **Give help** and choose **Join**, or run `zoop join` with the [source CLI](#for-developers). Compare the six digits on a trusted call.
+3. **The owner approves** the access needed for this session. Choose **Take control** for private steps, **Give back** to continue, or **End** to disconnect.
 
-Leave **Remember this helper** on to pair. **Next time**, select each other under **Saved**, starting with the person receiving help. Review the saved permissions. If session commands are enabled, press **Allow session commands** to grant them again. Otherwise press **Allow**. No new invite is needed. If your helper tried first, they can choose **Try again**. Either person can forget the pairing.
+The desktop apps can remember a pairing for later. The owner still approves each connection. The standalone helper uses a fresh invite each time.
 
-Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access, including screen sharing and any recording you left on. **End** disconnects.
+## Give your agent a starting point
 
-**[Background recording](docs/guide.md#record-while-you-work)** works while the agent acts. The owner chooses **Allow recording** at approval. The helper runs `zoop record start` and `zoop record stop` to save a silent video of all displays in **History**. The helper can record another video during the same share until you turn recording off. Select a timestamp in History to replay an action. Use **Take control** before entering passwords.
+Open **Agent setup → Copy for agent** and paste the instructions into your coding agent. Then give it a task like this one.
 
-**[Share screens](docs/guide.md#share-screens)** is off by default. Switch it on to allow screenshots and short silent clips of all displays. **Use your apps** also allows visible clicks and typing when screens are shared.
+> The checkout page breaks on this laptop. Compare the browser error with the dev server log. Tell me what failed before changing any files.
 
-**[History](docs/guide.md#session-history)** keeps activity summaries and captures on the helper’s computer until cleared. Open a session to review it, share it with a local agent for 30 minutes, or delete it.
+Zoop can [read several windows together](docs/guide.md#work-across-apps), target controls by name, and send a short sequence in one trip. Agents can [reserve different windows](cli/README.md#give-each-worker-a-window) and use separate shells. All apps on a desktop share its keyboard and pointer, so Zoop queues actions that change focus or send input.
+
+- **Share screens** lets the helper see all displays. **Watch live** is view-only and saves nothing. Photos and short clips are separate actions.
+- **Allow recording** lets the helper [record while working](docs/guide.md#record-while-you-work). Take control pauses access and recording. Give back resumes what remains approved.
+- **History** keeps summaries and requested media on the helper computer until cleared. You can share one past session with a local agent for 30 minutes.
+
+Zoop tries a direct connection first. On restrictive networks it can use an [encrypted fallback](docs/guide.md#networking). The helper's agent may send results to its AI provider.
+
 
 ## Downloads
 
 **Zoop 0.6.3 preview** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/Pairkite-Setup-0.6.3-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/Pairkite-0.6.3-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.3)
 
-Install the same version on both computers. End any active session, open **Settings → Check for updates** and choose **Restart to update**. In versions before 0.6.2, look beside the version on the home screen. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
+For the published desktop flow, install the same version on both computers. End any active session, open **Settings → Check for updates** and choose **Restart to update**. In versions before 0.6.2, look beside the version on the home screen. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
 This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
-<details>
-<summary>See the earlier Pairkite preview and approval controls</summary>
+## For developers
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
-  <img alt="Create an invite or paste one to join" src="docs/home.png">
-</picture>
+**With the desktop preview** you can use the built-in CLI or [download the matching Node client](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/pairkite-cli-0.6.3.tgz). Open Zoop on both devices for remote work. Once connected, run `zoop session`.
 
-![Choose which permissions to grant](docs/approval.png)
-
-![Reconnect to a saved computer without sharing another invite](docs/saved.png)
-
-For individual command review, turn off **For this session**.
-
-![Review the exact terminal command](docs/review.png)
-
-</details>
-
-## Give your agent a starting point
-
-Open **Agent setup → Copy for agent**. Paste it into a local coding agent. The same button appears after you connect. The agent starts by checking the session and permissions. It can use the app's command line immediately if MCP is unavailable.
-
-An agent can open an installed app by name, restore or minimize a specific window, send shortcuts, scroll, and [find windows by app or title, compare up to five views and check a control after a change](docs/guide.md#work-across-apps). The bundled [agent guide](skills/pairkite/SKILL.md) covers the desktop and terminal tools and what to do if pairing stalls.
-
-### For developers
-
-Use Node 22+ and open the desktop app on the computer running the [CLI](cli/README.md). For remote help install the same desktop version on both computers.
+**Without a desktop install on your side**, build the Node CLI from this checkout. The owner still uses the app to grant access. Use Node 22+ on macOS or Windows. The following commands build only the client and install its tarball.
 
 ```sh
-npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/pairkite-cli-0.6.3.tgz
-zoop open
-zoop skill install codex  # optional, or choose claude or agents
+npm ci --ignore-scripts
+npm run build:cli -- --source
+npm pack ./release/cli --pack-destination release
+npm install --global --ignore-scripts ./release/pairkite-cli-0.6.3-source.0.tgz
 ```
 
-### Test this computer
-
-Choose **View only** or **Allow control** when asked. No invite needed.
-
-```sh
-zoop local start
-zoop local windows --group
-zoop local snapshot --app Chrome --interactive
-zoop local stop
-```
-
-Keep the `local` prefix for every command on this computer. Access is shared by programs under your OS account and expires after 30 minutes. The live bar lets you pause or end access. Screens and terminal start off. See [local testing and parallel work](docs/fast-workflows.md#local-testing).
+The local tarball carries a `-source.0` suffix. The published 0.6.3 tarball predates these commands. Run `zoop help` and look for `zoop join`. To keep an existing CLI, install the tarball into an empty project without `--global` and use `npx --no-install zoop` there.
 
 ### Help another computer
 
-Once both people have connected, try these read-only commands. Replace Chrome with an app open on the other computer.
+Run `zoop join` in one terminal. Paste the invite at the hidden prompt and leave that terminal open. In a second terminal, try the following after approval.
 
 ```sh
-pairkite session
-pairkite windows --group
-pairkite snapshot --app Chrome --interactive
+zoop peer session
+zoop peer windows --group
+zoop peer snapshot --app Chrome --interactive
 ```
 
-For a project dependency, omit `-g` from the install command. Run the following from the project directory to verify the JavaScript client without touching a remote app.
+Run `zoop watch` for a private, local browser viewer if the host supports Watch live and has shared screens. Close it to stop viewing. Ctrl+C in the **join** terminal ends the session.
 
-```js
-const { run } = require('@pairkite/cli')
-run('session').then(console.log).catch(console.error)
-```
+### Test this computer
 
-Run `pairkite guide` for agent instructions, or `pairkite mcp` for stdio. The desktop app handles pairing and local approval. Build the client from source with `npm run build:cli`, then run `node release/cli/pairkite.cjs help`.
+Run `zoop here start`, choose `view` or `control`, then run `zoop here windows --group` in another terminal. Ctrl+C ends access. With the desktop app, use `zoop local start` for the full set of local controls.
+
+### Connect an agent
+
+Install the optional guide with `zoop skill install codex` or `zoop skill install claude`. For MCP, choose **one** target per registration. For example, `codex mcp add zoop-peer -- zoop peer mcp` points at the session started with `zoop join`.
+
+[All CLI modes, MCP and Node examples](cli/README.md) · [Fast workflows](docs/fast-workflows.md) · [Permissions](SECURITY.md)
+
 
 ## Before you share
 
@@ -118,6 +93,12 @@ Run `pairkite guide` for agent instructions, or `pairkite mcp` for stdio. The de
 Both people see changes to the same window. Background actions depend on app support. For independent work, use a separate test profile and database.
 
 [Examples and troubleshooting](docs/guide.md) · [Agent tools](docs/guide.md#agent-interface) · [Networking](docs/guide.md#networking) · [Report a security issue](SECURITY.md)
+
+## Review the source
+
+The default branch contains the Electron app. The repository and some install paths retain the Pairkite name for compatibility. The [Rust/Tauri candidate](https://github.com/shubham909090/Pairkite/tree/zoop/rust-release-candidate/rust) is under review. Both branches include the same [standalone Node helper](src/standalone) and [agent interface](src/agent). The native Rust console client still connects through a running desktop.
+
+For consent and command handling, start with the [host session](src/main/hostSession.ts). For pairing, read the [invite proof](src/main/auth.ts) and [connection protocol](src/shared/protocol.ts). The [standalone rehearsal](qa/session/standalone.mjs) uses a synthetic host. See the [review checklist](docs/review.md).
 
 ## Build and verify
 
@@ -152,4 +133,4 @@ Start with a reproducible test case in a disposable app. Include the OS, CPU arc
 
 ## License
 
-Pairkite is available under the [MIT License](LICENSE). It bundles [Vercel Labs agent-desktop](https://github.com/vercel-labs/agent-desktop) 1.4.1 (Apache-2.0), [PeerJS](https://github.com/peers/peerjs) and [Electron](https://www.electronjs.org/). See [third-party notices](THIRD_PARTY_NOTICES.md).
+Zoop is available under the [MIT License](LICENSE). It bundles [Vercel Labs agent-desktop](https://github.com/vercel-labs/agent-desktop) 1.4.1 (Apache-2.0), [PeerJS](https://github.com/peers/peerjs) and [Electron](https://www.electronjs.org/). See [third-party notices](THIRD_PARTY_NOTICES.md).

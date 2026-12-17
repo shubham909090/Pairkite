@@ -1,5 +1,5 @@
 import {previewUpdater} from './preview';
-import {replaceMacBundle} from './installUpdate';
+import {replaceMacBundle, verifyWindowsTransition} from './installUpdate';
 // Electron glue for updates.ts: reads the packaged facts, wires electron-updater for signed
 // release builds and Electron's net for the read-only GitHub Releases check.
 import { app, net, shell } from 'electron';
@@ -27,6 +27,7 @@ export function createAppUpdates(options: {
   busy(): boolean;
   emit(status: UpdateStatus): void;
   customNetwork(): boolean;
+  confirmTransition(): Promise<boolean>;
 }): UpdateController {
   const mode = decideMode({
     packaged: app.isPackaged,
@@ -46,17 +47,20 @@ export function createAppUpdates(options: {
       current:app.getVersion(),target:process.platform+'-'+process.arch,root:app.getPath('temp'),
       busy:options.busy,
       get:(url, signal)=>net.fetch(url,{credentials:'omit',cache:'no-store',signal}),
-      async install(file,version) {
+      // A Chromium profile must never be passed to the native app.
+      confirmTransition: app.commandLine.hasSwitch('user-data-dir') ? undefined : options.confirmTransition,
+      async install(file,version,transition) {
         if (process.platform === 'win32') {
           // Normal ShellExecute honors Windows' launch policy and the one-click installer.
+          if (transition) await verifyWindowsTransition(file);
           const error = await shell.openPath(file);
           if (error) throw new Error(error);
         } else {
           const bundle = path.resolve(process.execPath,'../../..');
-          const args = app.commandLine.hasSwitch('user-data-dir')
+          const args = !transition && app.commandLine.hasSwitch('user-data-dir')
             ? ['--user-data-dir=' + path.resolve(app.getPath('userData'))] : [];
           await replaceMacBundle(file,version,bundle,()=>app.relaunch({execPath:process.execPath,args}),
-            cleanup=>app.once('will-quit',cleanup));
+            cleanup=>app.once('will-quit',cleanup),transition ? app.getPath('userData') : undefined);
         }
         app.quit();
       }

@@ -281,3 +281,71 @@ test('only owner handoffs retain capture, and removing view while held revokes i
   session.end();
   assert.equal(sharing,false);
 });
+
+test('an older helper cannot trigger a targeted photo after a private read',async()=>{
+  let photos=0;
+  let read:Record<string,unknown>={ok:true,ownerInputRequired:true,complete:true};
+  const session=new HostSession({
+    createEngine:()=>({run:async()=>read,close(){}}),
+    extra:async()=>{photos++;return {ok:true};},onActivity:()=>{},
+  });
+  session.start('Sam',{view:true});
+  const snapshot={op:'snapshot',windowId:'w-1'};
+  const photo={op:'visual',action:'photo',windowId:'w-1'};
+  await session.handle(snapshot);
+  assert.equal((await session.handle(photo)).ok,false);
+  read={ok:true,complete:false};
+  await session.handle(snapshot);
+  assert.equal((await session.handle(photo)).ok,false);
+  session.takeControl(true);
+  session.takeControl(false);
+  assert.equal((await session.handle(photo)).ok,false,'handback cannot clear a protected window');
+  session.pause();
+  session.resume();
+  assert.equal((await session.handle(photo)).ok,false,'recovery cannot clear a protected window');
+  session.setGrants({view:false});
+  session.setGrants({view:true});
+  assert.equal((await session.handle(photo)).ok,false,'grant changes cannot clear a protected window');
+  assert.equal(photos,0);
+  assert.equal((await session.handle({...photo,windowId:'w-2'})).ok,true);
+  assert.equal((await session.handle({op:'visual',action:'photo'})).ok,true);
+  for(const incomplete of [{controls:[]},{identityUnproven:true},{omittedControls:1}]){
+    read={ok:true,complete:true,controls:[{role:'button'}],...incomplete};
+    await session.handle(snapshot);
+    assert.equal((await session.handle(photo)).ok,false);
+  }
+  read={ok:true,complete:true,controls:[{role:'button'}]};
+  await session.handle(snapshot);
+  assert.equal((await session.handle(photo)).ok,true);
+  await session.handle({...snapshot,query:'verification code'});
+  assert.equal((await session.handle(photo)).ok,false);
+  assert.equal(photos,3);
+  session.end();
+  session.start('Sam',{view:true});
+  assert.equal((await session.handle(photo)).ok,true);
+  session.end();
+});
+
+test('host preflights keyboard and focus batches even for older helpers',async()=>{
+  const calls:unknown[]=[];
+  const session=new HostSession({
+    createEngine:()=>({
+      run:async req=>{calls.push(req);return {ok:true};},
+      windowForRef:ref=>ref==='@snap:e1'?'w-1':undefined,
+      close(){},
+    }),
+    onActivity:()=>{},
+  });
+  session.start('Sam',{view:true,interact:true});
+  await session.handle({op:'snapshot',windowId:'w-1'});
+  const click={op:'click',ref:'@snap:e1'};
+  for(const step of [{op:'press',key:'ctrl+2'},{op:'window',action:'focus'}]){
+    const res=await session.handle({op:'batch',steps:[{...step,windowId:'w-1'},click]});
+    assert.equal(res.ok,false);
+    assert.match(!res.ok?res.error:'',/Nothing was sent/);
+  }
+  assert.equal(calls.length,1);
+  assert.equal((await session.handle({op:'batch',steps:[{op:'press',key:'ctrl+2',windowId:'w-2'},click]})).ok,true);
+  assert.equal(calls.length,3);
+  session.end();
+});

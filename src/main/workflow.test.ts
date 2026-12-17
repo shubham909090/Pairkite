@@ -90,3 +90,30 @@ test('MCP photos stay in memory and CLI downloads use local filenames',async t=>
   assert.match(name,/^Pairkite-[a-z0-9-]+\.jpg$/);
   assert.equal(readFileSync(join(dir,name)).toString('base64'),data.data);
 });
+
+test('four isolated PTYs, no cross-read, concurrent waits, immediate revocation',async()=>{
+  const {Terminals}=await import('./interactive');
+  let killed=0;
+  const terminals=new Terminals(()=>new Interactive(()=>({
+    onData(){},onExit(){},kill(){killed++;}
+  }) as unknown as IPty));
+  const host=new HostSession({onActivity(){},createEngine(){throw Error('Unexpected desktop');},
+    extra:async r=>r.op==='shell'?terminals.run(r):null,resetExtra:()=>terminals.close()});
+  host.start('agent',rights);
+  const shell=(lane:string,action:string,id?:string,waitMs=0)=>host.handle({op:'shell',lane,action,id,waitMs});
+  const ids=await Promise.all(['a','b','c','d'].map(async lane=>{
+    const reply=await shell(lane,'open');assert.ok(reply.ok);
+    return (reply.result as {id:string}).id;
+  }));
+  assert.equal(new Set(ids).size,4);
+  assert.equal((await shell('e','open')).ok,false);
+  assert.equal((await shell('b','read',ids[0])).ok,false);
+  const pending=shell('a','read',ids[0],5000);
+  assert.equal((await shell('a','read',ids[0])).ok,false);
+  assert.equal((await shell('b','read',ids[1])).ok,true);
+  host.takeControl(true);
+  assert.equal((await pending).ok,false);
+  assert.equal(killed,4);
+  host.takeControl(false);
+  assert.equal((await shell('a','read',ids[0])).ok,false);
+});

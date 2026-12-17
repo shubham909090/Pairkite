@@ -211,6 +211,10 @@ export class UpdateController {
       if (this.stopped || this.deps.busy()) throw new CancelledError();
       await updater.install();
     } catch (error) {
+      if (error instanceof CancelledError && !this.stopped) {
+        this.set({phase:'ready',version});
+        return this.status();
+      }
       this.deps.log?.('Update installation failed',error);
       this.set({phase:'error',version,message:/Move Pairkite/.test(String(error)) ? 'Move Pairkite to Applications first.' : 'Update failed. Your current version is unchanged.'});
       if (!this.stopped) this.schedule(this.deps.intervalMs ?? 6 * HOUR);

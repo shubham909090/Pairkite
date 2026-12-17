@@ -26,6 +26,8 @@ const api = {
     status: () => invoke('app:accessibility') as Promise<boolean>,
     /** Click only: lists the app in Settings once and opens the Accessibility pane. */
     open: () => invoke('app:accessibility:open') as Promise<boolean>,
+    screen:()=>invoke('app:screenPermission') as Promise<string>,
+    screenSettings:()=>invoke('app:screenSettings'),
     /** Refused while a session or invite is in progress. */
     relaunch: () => invoke('app:relaunch') as Promise<boolean>,
   },
@@ -47,6 +49,7 @@ const api = {
         /** The saved helper behind this session, if any: lets a lost connection offer Reconnect. */
         deviceId?: string;
       }>,
+    project: (clear=false) => invoke('host:project',clear) as Promise<string|undefined>,
     setGrants: (grants: unknown) => invoke('host:grants', grants),
     /** The approved session's connection: 'reconnecting' pauses all work, 'live' resumes it. Returns current grants. */
     connection: (state: 'reconnecting' | 'live') => invoke('host:connection', state) as Promise<Grants | undefined>,
@@ -112,6 +115,7 @@ const api = {
     onVideo:(fn:(event:{id:string;action:'start'|'start-mp4'|'stop'|'reset'|'finished'})=>void)=>on('visual:video',fn),
     command:(action:'start'|'stop'|'status')=>invoke('video:command',action) as Promise<VideoStatus>,
     onStatus:(fn:(state:VideoStatus)=>void)=>on('video:state',fn),
+    watchEpoch:()=>invoke('visual:watchEpoch') as Promise<number|null>,
     arm:()=>invoke('visual:arm') as Promise<import('../shared/screens').ScreenLayout>,
     started:()=>invoke('visual:started'),
     stop:()=>invoke('visual:stop'),

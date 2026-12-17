@@ -1,6 +1,6 @@
 ---
 name: pairkite
-description: Test apps on this Mac or Windows PC with Zoop, or help another person via an attended Pairkite session. Includes local and remote UI controls, permission checks and handoff.
+description: Test apps on this Mac or Windows PC with Zoop, or help another person via an attended Zoop session. Includes local and remote UI controls, permission checks and handoff.
 license: MIT
 ---
 
@@ -9,6 +9,15 @@ license: MIT
 ## Pick the computer first
 
 Follow the user's target. If unclear, ask which computer. Never switch from remote to local because a call failed.
+
+### Standalone Node CLI
+
+- Check `zoop help` for `join` and `here`. For another computer, the person runs `zoop join` in a private terminal. Never take their invite or comparison code. Use `zoop peer session` first. Keep the `peer` prefix in every example below, including before `--agent`. Example: `zoop peer --agent web windows --group`. The `zoop peer mcp` bridge uses `remote_session` and `remote_*`.
+- On this computer only, the person starts `zoop here start` and selects access. Check `zoop here session`. The `zoop here mcp` bridge uses `here_session`, `here_windows` and other `here_*` tools. No shell, launch, quit, screen capture or recording in this mode. The person ends access with Ctrl+C. Never approve your own access.
+- `zoop watch` is for the helper to run privately while the owner shares screens. Never request its link. For recording use `zoop peer record status` before starting or stopping a requested recording. The helper can use `zoop archive share ID` to authorize one past session for `zoop peer history`. Never select or share an archive yourself.
+- Stay on the selected bridge. If it goes away, report it. Never fall back to an installed desktop, a different profile or another target.
+
+### Desktop app
 
 **This computer** — Use the Node CLI with the desktop app open. Run `zoop local session`. For an authorized local task, use `zoop local start` once and let the user choose on the device. Confirm `target: local` and the grants. Keep the `local` prefix on **every** command. The remote MCP tools target another computer. End a session you started with `zoop local stop` when finished. A session expires after 30 minutes. No new invite, relay or network session is needed.
 
@@ -21,13 +30,21 @@ Follow the user's target. If unclear, ask which computer. Never switch from remo
 
 Start with `remote_session` or its CLI equivalent, `--cli session`. After handoff, check `screen` before requesting a capture. If off, the owner chooses **Share screens** on the top bar and enables it. Missing means unknown on older hosts. If the user just asked you to connect or check setup, report the connection state and permissions and wait for their task. A working local agent connection does not imply an approved remote session.
 
+## Parallel workers
+
+- Parent checks session permissions, lists windows once and assigns distinct names. Use `remote_session({team:"claim",agent:"web",resources:["w-1"],task:"Check layout"})` with the real ID. Give each child its exact label, target and task. Check `remote_session({team:"status"})` for the shared board. If the reply has no claims array, use one worker.
+- Pass the same `agent` on every tool call. CLI equivalents are `zoop --agent web team claim w-1 --task "Check layout"`, `zoop --agent web snapshot w-1` and `zoop --agent web team release`. On this computer use `zoop local --agent web …`. Separate MCP connections get automatic names. Siblings sharing a connection must supply distinct labels.
+- A named worker claims a window on use for 20 idle seconds. Explicit claims last 90 idle seconds. Refresh longer assignments by claiming again. On `RESOURCE_BUSY`, do other work or claim with `waitMs:15000` (CLI `--wait 15000`). Waiting acquires ownership only. Never repeat a pending action. Take fresh snapshots after handoff and discard all assignments after owner takeover, reconnect or revocation.
+- Use one input batch per operation. The desktop shares focus. Treat all tabs in one window as one assignment. Reserve `screen` for exclusive desktop work. For an approved photo, use `windowId` to verify foreground identity. It still shows all displays. Only the latest photo can drive a click.
+- With remote session commands enabled, use up to four independent shells. Keep the same worker name and handle and close each shell before releasing. For shared files agree on a `job:label` and claim it first. Labels coordinate teammates and do not restrict filesystem access. Never put private data in names or tasks.
+
 ## Work in one trip
 
 - Once assigned a task, handle routine navigation within its scope and grants yourself. Use `remote_batch` or CLI `batch` by default for known steps. One shell line containing several CLI invocations still makes several trips.
 - On Windows, `zoop batch focus w-1 press w-1 ctrl+l find w-1 Address` focuses Chrome and reads its address bar. Use the actual ID and cmd+l on Mac. To click once and check a result, use `zoop batch click @abc:e4 wait-for w-1 "Ready"` with the actual ref. Only the final read may repeat. For local targets keep the local prefix. Older CLIs use JSON batches.
 - Use existing results before requesting another snapshot. Batch independent window reads. If several terminal steps need shared state and session commands are enabled, use one interactive shell and close it when done.
 - On an ambiguous action, check any returned candidates and their parent labels. A fresh read invalidates old refs. Check the outcome before choosing another action.
-- When screen sharing is already approved and a photo of **all displays** is appropriate, use `snapshot w-1 --query Shipping --visual-fallback` or `remote_snapshot({windowId:"w-1",query:"Shipping",visualFallback:true})`. Only the foreground window can trigger a fallback. Use the returned photo to locate a visible control. Never guess coordinates.
+- When screen sharing is already approved and a photo of **all displays** is appropriate, use `snapshot w-1 --query Shipping --visual-fallback` or `remote_snapshot({windowId:"w-1",query:"Shipping",visualFallback:true})`. Only the foreground window can trigger a fallback. If `ownerInputRequired` is set, let the owner handle private input. Never replace a blocked fallback with a manual photo. Use the returned photo to locate a visible control. Never guess coordinates.
 - For a stale ref, read the window again. For ambiguous controls, narrow by role and context or inspect an already authorized photo of the intended non-sensitive window. Check focus and verify the outcome before another action. Stop at denied access, uncertain side effects or a new decision. Ask the owner to take control for private sign-in, verification codes and protected prompts. Never collect credentials or read inboxes for codes.
 - For an explicitly requested recording, keep it running across routine obstacles in the same task. Stop when asked, at task completion, or before sensitive material. Take control pauses capture. Check recording status after handback. Never assume a new task needs recording.
 
@@ -57,6 +74,10 @@ If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands fo
 
 ## Find and use controls
 
+- **Mac permissions.** An approved Zoop session still needs macOS Accessibility on the host. If AX access fails, point the owner to Open Settings beside See your windows. Screen Recording covers pixels separately. For projects, check `test -n "$ZOOP_PROJECT" && cd "$ZOOP_PROJECT" && pwd` in a new approved shell. Otherwise use the exact path provided or ask for Choose folder. Don't search Desktop, Documents and Downloads together. Never use another app's embedded runtimes or broaden privacy settings as a shortcut.
+- **Quit on Mac.** Only for an explicit request to quit the app, check the exact listed name, ID and any unsaved work. Use `window quit w-123 "Test Editor"` or `remote_window({windowId:"w-123",action:"quit",expectedApp:"Test Editor"})`. This affects all its windows. Only `confirmed:true` proves exit. Check for a save prompt on pending. Never force, use System Events, or close another app as a substitute. Closing one window does not quit an app.
+- **Window changes.** Focus, restore and minimize invalidate refs. Use a fresh ref directly, or focus then read again before a click. Never claim a change until you check it.
+- **Cleanup.** Track test processes, temporary files, simulator settings and project changes. Restore only what you changed for the test. Check whether long jobs finished before resuming an expired shell. Report anything left behind.
 - **Open apps.** Use launch with the exact installed name, then check windows. Opening apps and system panels may take focus. For a system panel, snapshot the returned windowId directly. Windows may omit it from the window list. Use control refs for precise work. Press targets a single app instance. Avoid shortcuts when it has several windows. Check the result before repeating any input. Older hosts may require an update.
 - **Fast sequences.** For a known window, use one call like `remote_batch({steps:[{op:"window",action:"focus",windowId:"w-1"},{op:"press",windowId:"w-1",key:"ctrl+2"},{op:"snapshot",windowId:"w-1"}]})`. Use actual IDs. Other steps are click, rightClick, scroll or setValue with fresh refs. Add `waitFor:"Reviewed"` alongside steps with a final snapshot to check locally for expected text. Only reads may repeat. If observed is false, inspect state before continuing. Stop before decisions, dialogs or irreversible actions. Failure skips later steps. Check state and never replay a sequence.
 - **Search a long page.** `remote_snapshot({windowId:"w-1",query:"Shipping",deep:true})` or `snapshot w-1 --query Shipping --deep`. Search runs before the control cap. Deep mode allows extra time for ambiguous or incomplete pages. Use only the new refs. If still ambiguous, use a focused shortcut for navigation or a new explicitly shared photo. Never guess a target.

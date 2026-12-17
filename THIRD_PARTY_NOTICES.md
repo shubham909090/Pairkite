@@ -1,6 +1,6 @@
 # Third-party notices
 
-Pairkite includes the following third-party software.
+Zoop includes the following third-party software.
 
 ## agent-desktop 1.4.1
 
@@ -1042,3 +1042,7 @@ The following is the agent-desktop license.
 ## @number0/iroh 1.2.0
 
 Zoop uses the target-specific Node bindings from https://github.com/n0-computer/iroh-ffi for encrypted fallback connections. The project offers these under MIT or Apache 2.0. Distributed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Copyright the iroh contributors.
+
+## Optional Node CLI transport
+
+The standalone CLI installs [@roamhq/wrtc 0.10.0](https://github.com/WonderInventions/node-webrtc) separately through npm under BSD-2-Clause. Its platform packages provide the WebRTC implementation. The native dependencies retain their upstream licenses and notices.

@@ -49,6 +49,14 @@ npm ci --prefix qa/session     # once: installs only into qa/session/node_module
 node qa/session/rehearsal.mjs  # or: npm run rehearse --prefix qa/session
 ```
 
+### Live preview and Mac permission checks
+
+After building, run `ZOOP_QA_WATCH=1 TD_QA_STOP=button PAIRKITE_QA_COTURN=direct node qa/session/rehearsal.mjs` on macOS. Use `tcp` instead of `direct` for a forced local TURN allocation. Both modes require coturn. Omit `PAIRKITE_QA_COTURN` to let the peers pick a route. On Windows set the same environment variables in PowerShell before running Node.
+
+This mode substitutes a generated desktop, a test folder picker and Mac permission readings. It checks real peer negotiation, CLI access under load, closing and reopening the viewer, handoff, revocation, and new media in the isolated History directory. The separate `node --require tsx/cjs qa/session/video-codec.cjs` check covers simultaneous recording and takeover. Neither checks macOS privacy dialogs or real desktop capture.
+
+To test an older build, set `TD_QA_STOP=button`, `ZOOP_QA_LEGACY_ROLE=helper` or `host`, and `ZOOP_QA_LEGACY_DIR` to a built 0.6.3 source directory. Leave `ZOOP_QA_WATCH` unset. That peer must still connect and the helper must have no live viewer button.
+
 Options (environment variables):
 
 | Variable | Effect |

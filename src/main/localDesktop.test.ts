@@ -60,3 +60,19 @@ test('local overload fails before dispatch',async()=>{
   for(const args of [['local'],['local','local','status'],['local','history'],['local','start','status']])
     assert.throws(()=>parseCliArgs(args));
 });
+
+test('three named workers read in parallel, share one input queue and stop together',async()=>{
+  const {run,calls,peak,host,local}=setup();
+  const names=['web','mail','editor'];
+  await Promise.all(names.map((n,i)=>run('--agent',n,'snapshot','w-'+i)));
+  assert.equal(peak(),3);
+  await assert.rejects(run('--agent','web','press','w-2','return'),/RESOURCE_BUSY/);
+  const queued=run('--agent','web','team','claim','w-2','--wait','2000');
+  host.takeControl(true);local.reset();
+  await assert.rejects(queued,/cancelled/);
+  await assert.rejects(run('--agent','editor','team','claim','w-2'),/paused/);
+  assert.deepEqual(calls,['snapshot','snapshot','snapshot']);
+  const input=setup();
+  await Promise.all(names.map((n,i)=>input.run('--agent',n,'press','w-'+i,'return')));
+  assert.equal(input.peak(),1);
+});

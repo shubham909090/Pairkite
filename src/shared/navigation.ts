@@ -1,6 +1,7 @@
 // App names are labels, never a path, URL, command or argument list.
 export type Navigation =
   | { op: 'window'; windowId: string; action: 'focus' | 'restore' | 'minimize' }
+  | { op: 'window'; windowId: string; action:'quit'; expectedApp:string }
   | { op: 'launch'; app: string }
   | { op: 'surface'; surface: string }
   | { op: 'rightClick'; ref: string }
@@ -24,6 +25,10 @@ export function navigation(r: Record<string, unknown>): Navigation {
   switch (r.op) {
     case 'window': {
       const action = field('action');
+      if(action==='quit'){
+        if(Object.keys(r).some(k=>!['op','action','windowId','expectedApp'].includes(k)))throw Error('Quit takes only a window ID and exact app name.');
+        return {op:'window',windowId:field('windowId'),action,expectedApp:field('expectedApp')};
+      }
       if (action !== 'focus' && action !== 'restore' && action !== 'minimize') throw Error('Choose focus, restore or minimize.');
       return {op:'window', windowId:field('windowId'), action};
     }
@@ -47,7 +52,9 @@ export function navigation(r: Record<string, unknown>): Navigation {
       return { op: 'scroll', ref: field('ref'), direction, amount };
     }
     case 'press': {
+      if(r.force!==undefined)throw Error('Force is not supported.');
       const key = field('key').toLowerCase().replace(/(^|\+)enter$/, '$1return');
+      if(key.endsWith('+q') && key.split('+').includes('cmd'))throw Error('For a requested Mac app quit use window quit <windowId> "<exact app name>". Never force quit.');
       if (!/^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$/.test(key))
         throw new Error('Give a single shortcut such as ctrl+f, cmd+f or escape.');
       return { op: 'press', windowId: field('windowId'), key };

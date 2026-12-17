@@ -73,6 +73,7 @@ export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridg
     if(!closed&&selected==='direct')emit('data',data);
   });
   return {
+    get bufferedAmount(){return selected==='direct'?conn.dataChannel?.bufferedAmount??0:0;},
     get open(){return !!selected&&!closed},
     get peerConnection(){return conn.peerConnection},
     get internetTranscript(){return selected==='internet'?proof:undefined},

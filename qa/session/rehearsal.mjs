@@ -14,6 +14,7 @@
 //
 // Exit codes: 0 PASS, 1 FAIL, 2 UNAVAILABLE (prerequisite missing; nothing tested).
 
+import {checkMacApproval,exerciseWatch} from './watch.mjs';
 import { isolateRelay } from './outage.mjs';
 import { localRelay } from './coturn.mjs';
 import { observeRoute, verifyRoute } from './route.mjs';
@@ -154,6 +155,8 @@ async function startNetwork() {
 const apps = [];
 const processes = new Map();
 
+const legacyRole=process.env.ZOOP_QA_LEGACY_ROLE;
+const qaRoot=role=>role===legacyRole ? path.resolve(process.env.ZOOP_QA_LEGACY_DIR) : REPO;
 async function launch(role, network) {
   const dir = path.join(root, trial && role === 'helper' ? 'pk-trial-QA helper' : role);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -161,7 +164,7 @@ async function launch(role, network) {
   const app = await _electron.launch({
     executablePath: exe,
     args: [...appArgs, `--user-data-dir=${dir}`, ...chromiumFlags],
-    cwd: REPO,
+    cwd: qaRoot(role),
     env: childEnv,
     timeout: 20_000,
   });
@@ -986,7 +989,7 @@ async function rehearse() {
   assert.ok(path.isAbsolute(entry.command));
   assert.equal(realpathSync(entry.command), realpathSync(exe));
   assert.equal(entry.args.length, 3);
-  assert.equal(realpathSync(entry.args[0]), realpathSync(REPO));
+  assert.equal(realpathSync(entry.args[0]), realpathSync(qaRoot('helper')));
   assert.ok(entry.args[1].startsWith('--user-data-dir='));
   // Electron can resolve /tmp to /private/tmp on macOS.
   assert.equal(realpathSync(entry.args[1].slice('--user-data-dir='.length)), realpathSync(helper.dir));
@@ -1029,6 +1032,7 @@ async function rehearse() {
   await host.page.locator('#approve-allow').waitFor({ timeout: 15_000 });
   await helper.page.locator('#helper-code').filter({ hasText: /\S/ }).waitFor();
   assert.equal((await host.page.textContent('#approve-code')).trim(), (await helper.page.textContent('#helper-code')).trim());
+  if(process.env.ZOOP_QA_WATCH==='1')await checkMacApproval(host,home);
   await shot(host.page, '02-approve');
   pass('invite delivered over local signaling; verification codes match');
 
@@ -1094,6 +1098,22 @@ async function rehearse() {
   await shot(helper.page, '03-connected');
   pass('host approval with view-only grants reached the helper CLI');
 
+  if(legacyRole){
+    assert.ok(['helper','host'].includes(legacyRole));
+    assert.equal(await helper.page.isVisible('#watch-live'),false);
+    assert.ok((await cli(helper,'status')).platform);
+    await host.page.click('#active-end');
+    await helper.page.waitForSelector('#notice-home');
+    pass('Older '+legacyRole+' peer can connect, run status and end without Watch live');
+    return;
+  }
+  if(process.env.ZOOP_QA_WATCH==='1'){
+    await exerciseWatch(host,helper,cli);
+    await host.page.click('#active-end');
+    await helper.page.waitForSelector('#notice-home');
+    for(const inst of [host,helper])assert.deepEqual((await qaState(inst)).blocked,[]);
+    return;
+  }
   // Real native engine on the host, read-only.
   const status = await cli(helper, 'status');
   assert.match(String(status.platform), NATIVE_PLATFORM);

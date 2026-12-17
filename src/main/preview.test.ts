@@ -80,3 +80,56 @@ test('Mac removes its preview ZIP on normal quit and after installation',async t
     assert.deepEqual(readdirSync(root),[]);
   }
 });
+
+test('compact Windows packages require explicit signed format and exact target',()=>{
+  function signedEntry(format?:string,size=6467236){
+    const payload=JSON.stringify({product:'app.windowharbor.desktop',version,files:{[file]:{format,size,sha256}}});
+    return JSON.stringify({payload,signature:sign(null,Buffer.from(payload),privateKey).toString('base64')});
+  }
+  assert.throws(()=>manifest(signedEntry(),version,'win32-x64',pem));
+  assert.throws(()=>manifest(signedEntry('other'),version,'win32-x64',pem));
+  assert.throws(()=>manifest(signedEntry('zoop-nsis-x64-v1',4999999),version,'win32-x64',pem));
+  const good=signedEntry('zoop-nsis-x64-v1');
+  assert.equal(manifest(good,version,'win32-x64',pem).size,6467236);
+  assert.throws(()=>manifest(good.replace('6467236','6467237'),version,'win32-x64',pem));
+  assert.throws(()=>manifest(good,version,'darwin-arm64',pem));
+});
+
+test('only a bridge can switch channels, with owner confirmation and a fresh digest after the dialog', async t => {
+  const root=mkdtempSync(join(tmpdir(),'zoop-transition-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const data=JSON.stringify({...JSON.parse(payload),transition:'zoop-v1'});
+  const envelope=JSON.stringify({payload:data,signature:sign(null,Buffer.from(data),privateKey).toString('base64')});
+  let approved=false, tamper=false,installed=0;
+  let tag='zoop-transition-'+version;
+  const options = {
+    current:'0.3.1',target:'win32-x64',root,busy:()=>false,
+    async get(url:string) {
+      if(url===RELEASES_API) return Response.json([{tag_name:tag},{tag_name:'zoop-transition-9.0.0',draft:true}]);
+      assert.ok(url.startsWith(RELEASES_URL+'/download/'+tag+'/'));
+      return new Response(url.endsWith('pairkite-update.json')?envelope:bytes);
+    },
+    async install(_path:string,_v:string,transition?:true) {assert.equal(transition,true); installed++;}
+  };
+  assert.equal(await previewUpdater(options,pem).check(),undefined);
+  const bridge=previewUpdater({...options,async confirmTransition(){
+    if (tamper) writeFileSync(join(root,readdirSync(root)[0],file),'changed');
+    return approved;
+  }},pem);
+  tag='v'+version;
+  await assert.rejects(bridge.check(),/channel mismatch/);
+  tag='zoop-transition-'+version;
+  assert.equal(await bridge.check(),version);
+  await bridge.download(()=>{}).done;
+  await assert.rejects(async()=>bridge.install(),CancelledError);
+  assert.equal(installed,0);
+  approved=true;
+  tamper=true;
+  await assert.rejects(async()=>bridge.install(),/checksum/);
+  assert.equal(installed,0);
+  tamper=false;
+  await bridge.check();
+  await bridge.download(()=>{}).done;
+  await bridge.install();
+  assert.equal(installed,1);
+});

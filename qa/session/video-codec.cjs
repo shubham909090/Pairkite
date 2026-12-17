@@ -20,6 +20,7 @@ async function exercise(){
   let hold,signal,ended,clip;
   let chunks=[],done;
   const begin=Zoop.initVisual({visual:{
+    watchEpoch:async()=>1,
     onStatus(){},onRunning(){},onHold(fn){hold=fn;},onVideo(fn){signal=fn;},
     onEnded(fn){ended=fn;},onTake(fn){clip=fn;},
     arm:async()=>({width:641,height:359,tiles:[{x:0,width:641,height:359}]}),
@@ -48,7 +49,11 @@ async function exercise(){
     signal({id,action});
     await delay(1400);
     if(id==='native'){
-      hold(true);colour='lime';await delay(1200);
+      const jpeg=await begin.watch(640);
+      if(!jpeg || !Zoop.watchJPEG(jpeg))throw Error('Invalid live frame');
+      hold(true);colour='lime';
+      if(await begin.watch(640))throw Error('Live frame during takeover');
+      await delay(1200);
       colour='blue';await delay(100);hold(false);await delay(1500);
     }
     signal({id,action:'stop'});
@@ -76,6 +81,7 @@ async function exercise(){
   await clip({id:'clip',action:'clip',format:'mp4',seconds:1});
   save('clip');
   ended();
+  if(await begin.watch(640))throw Error('Live frame after revocation');
   clearInterval(draw);
   return results;
 }
@@ -95,9 +101,9 @@ async function main(){
 {
   const dir=mkdtempSync(join(tmpdir(),'zoop-codec-'));
   try{
-    const ids=['a-share','a-video','a-view','video-label','video-control','video-result','owner-note','pick-status'];
+    const ids=['a-share','a-video','a-view','a-screen-settings','video-label','video-control','video-result','owner-note','pick-status'];
     writeFileSync(join(dir,'fixture.html'),ids.map(id=>'<input hidden type="checkbox" id="'+id+'">').join('')+'<script src="visual.js"></script>');
-    buildSync({entryPoints:['src/renderer/visual.ts'],bundle:true,globalName:'Zoop',outfile:join(dir,'visual.js')});
+    buildSync({stdin:{contents:"export {initVisual} from './src/renderer/visual'; export {watchJPEG} from './src/shared/watch';",resolveDir:process.cwd()},bundle:true,globalName:'Zoop',outfile:join(dir,'visual.js')});
     const script=join(dir,'probe.cjs');
     writeFileSync(script,[
       "const {writeFileSync}=require('node:fs'),{join}=require('node:path');",

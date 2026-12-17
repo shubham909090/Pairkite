@@ -143,6 +143,20 @@ export class Link {
     };
   }
 
+  // Give short commands a head start. Neither a pending review nor a burst
+  // of commands may extend one reservation indefinitely.
+  private priorityStart = -Infinity;
+
+  prioritizeCommand(): void {
+    const now = performance.now();
+    if (now - this.priorityStart >= 500) this.priorityStart = now;
+  }
+
+  get deferWatch(): boolean {
+    const bytes='bufferedAmount' in this.conn ? this.conn.bufferedAmount : this.conn.dataChannel?.bufferedAmount;
+    return (bytes ?? 0) > 65536 || performance.now() - this.priorityStart < 80;
+  }
+
   get isClosed(): boolean {
     return this.closed;
   }

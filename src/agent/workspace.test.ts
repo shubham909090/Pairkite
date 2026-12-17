@@ -488,3 +488,66 @@ test('MCP sends fallback photo as an image and never includes the jpeg in JSON',
   assert.equal(response.result.content[1].data,'data64');
   assert.ok(!response.result.content[0].text.includes('data64'));
 });
+
+test('Mac quit requires an exact app on CLI and MCP and cannot hide inside a batch',async()=>{
+  const ws=new AgentWorkspace();
+  const {sent,send}=fakeHost();
+  const request={op:'window',action:'quit',windowId:'w-123',expectedApp:'Test Editor'};
+  assert.deepEqual(parseCliArgs(['window','quit','w-123','Test Editor']),engine(request));
+  const tool=TOOLS.find(t=>t.name==='remote_window')!;
+  assert.deepEqual(tool.toRequest(request),engine(request));
+  await assert.rejects(ws.run(engine({...request,expectedApp:''}),send));
+  await assert.rejects(ws.run(engine({op:'batch',steps:[request]}),send));
+  await assert.rejects(ws.run(engine({op:'press',key:'cmd+q',windowId:'w-123'}),send));
+  for(const args of [['--force','cmd+q'],['cmd+q','--force']])
+    assert.throws(()=>parseCliArgs(['press','w-123',...args]));
+  assert.equal(sent.length,0);
+});
+test('focus then stale click is rejected before any side effect',async()=>{
+  const ws=new AgentWorkspace();
+  const {sent,send}=fakeHost();
+  await ws.run(engine({op:'snapshot',windowId:'w1'}),send);
+  await assert.rejects(ws.run(engine({op:'batch',steps:[
+    {op:'window',windowId:'w1',action:'focus'},{op:'click',ref:'@snap1:e1'}
+  ]}),send),/Nothing was sent/);
+  await assert.rejects(ws.run(engine({op:'batch',steps:[
+    {op:'press',windowId:'w1',key:'ctrl+2'},{op:'click',ref:'@snap1:e1'}
+  ]}),send),/Nothing was sent/);
+  assert.equal(sent.length,1);
+});
+
+test('protected snapshots survive filtering without any fallback capture, including older host shapes',async()=>{
+  const ws=new AgentWorkspace();
+  let photos=0;
+  const photo=async()=>{photos++;};
+  for(const snapshot of [
+    {controls:[],ownerInputRequired:true},
+    {controls:[{role:'protected',depth:1},{role:'text',value:'fixture-sensitive',depth:2}]},
+    {controls:[{role:'textfield',name:'Password',value:'fixture-sensitive',ref:'@snap:e1',depth:1}]},
+    {controls:[{role:'AXTextField',subrole:'AXSecureTextField',value:'fixture-sensitive',depth:0}]},
+  ]){
+    const {send}=fakeHost({snapshot:()=>({ok:true,windowId:'w-1',...snapshot})});
+    for(const filter of [{query:'missing'},{interactive:true},{role:'button'},{}]){
+      const out=await ws.run(engine({op:'snapshot',windowId:'w-1',visualFallback:true,...filter}),send,photo) as any;
+      assert.equal(out.ownerInputRequired,true);
+      assert.match(out.next,/owner take control/);
+      assert.doesNotMatch(JSON.stringify(out),/fixture-sensitive|@snap:e1/);
+    }
+  }
+  assert.equal(photos,0);
+});
+
+test('credential searches cannot trigger photos on empty or failed browser reads',async()=>{
+  const ws=new AgentWorkspace();
+  let photos=0;
+  const photo=async()=>{photos++;};
+  const empty=fakeHost({snapshot:()=>({ok:true,controls:[]})});
+  const thin=fakeHost({snapshot:()=>{throw engineError('Chromium tree is still thin','ACTION_FAILED');}});
+  for(const search of [{role:'securetext'},...['password','one-time code','OTP','verification code','PIN','code'].map(query=>({query}))]){
+    const req=engine({op:'snapshot',windowId:'w-1',visualFallback:true,...search});
+    assert.equal((await ws.run(req,empty.send,photo) as any).ownerInputRequired,true);
+    const failure=await refused(ws.run(req,thin.send,photo));
+    assert.equal(failure.ownerInputRequired,true);
+  }
+  assert.equal(photos,0);
+});
