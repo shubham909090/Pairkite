@@ -143,6 +143,11 @@ export class Link {
     };
   }
 
+  get congested():boolean {
+    const bytes='bufferedAmount' in this.conn ? this.conn.bufferedAmount : this.conn.dataChannel?.bufferedAmount;
+    return (bytes??0)>65536;
+  }
+
   get isClosed(): boolean {
     return this.closed;
   }

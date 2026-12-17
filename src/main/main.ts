@@ -209,6 +209,11 @@ function runDesktopApp(): void {
   let hostInviteDevice: string | undefined;
   let hostSessionDevice: string | undefined;
   const terminal = new Interactive();
+  // A shortcut for the current consent only. Never put a selection in saved devices.
+  let projectFolder: string | undefined;
+  let folderEpoch=0;
+  let pickingFolder=false;
+  function clearProject(){folderEpoch++;projectFolder=undefined;}
   let running='';
   let internet:Internet|undefined;
   handle('internet:start',(role:unknown,id:unknown)=>{
@@ -250,7 +255,7 @@ function runDesktopApp(): void {
     }
   });
   const hostSession:HostSession = new HostSession({
-    extra:async req=>req.op==='shell'?terminal.run(req):visual.run(req),
+    extra:async req=>req.op==='shell'?terminal.run(req,projectFolder):visual.run(req),
     resetExtra:handoff=>{
       running='';
       terminal.close();
@@ -268,7 +273,8 @@ function runDesktopApp(): void {
       Object.assign(process.env, native.env);
       // Pairkite's own windows (approval, permissions, banner) must never be driven remotely.
       const protectedPids = app.getAppMetrics().map((metric) => metric.pid);
-      return createEngine({ launchInstalled, binary: native.binary, confirmCommand, protectedPids });
+      return createEngine({ launchInstalled, project:()=>projectFolder,
+        quitHelper:process.platform==='darwin'?path.join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),'PairkitePoint'):undefined, binary: native.binary, confirmCommand, protectedPids });
     },
     onActivity: (activity) => send('host:activity', activity),
   });
@@ -389,6 +395,7 @@ function runDesktopApp(): void {
   }
 
   function endHostSession(notifyRenderer: boolean): void {
+    clearProject();
     lifetime++;
     clearTimeout(deviceTimer);
     if(device)recording.clear();
@@ -612,6 +619,10 @@ function runDesktopApp(): void {
   handle('app:copy', (text: unknown) => clipboard.writeText(String(text)));
   handle('app:accessibility', () => accessibility.status());
   handle('app:accessibility:open', () => accessibility.open());
+  handle('app:screenPermission',()=>process.platform==='darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted');
+  handle('app:screenSettings',()=>{
+    if(process.platform==='darwin')return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+  });
   handle('app:relaunch', () => accessibility.relaunch());
   // Agent setup: read-only status, or an explicit, natively confirmed registration via the agent's official CLI.
   // One-click registration only in the installed app, so a dev checkout never writes its own path into agent configs.
@@ -677,13 +688,31 @@ function runDesktopApp(): void {
   handle('host:cancel', () => endHostSession(false));
   handle('host:check', (transcript: string, proof: unknown) => {
     if (!hostInvite) return { ok: false, reason: 'Not sharing right now.', inviteClosed: true };
+    clearProject();
     const checked = hostInvite.checkHelper(String(transcript), proof);
     if (!checked.ok || !hostInviteDevice) return checked;
     const record = devices().get(hostInviteDevice, 'host');
     return record ? { ...checked, saved: { name: record.name, grants: parseGrants(record.grants) } } : checked;
   });
+  handle('host:project', async (clear:boolean) => {
+    const win=mainWindow;
+    const allowed=()=>!!hostInvite || (hostSession.isActive && hostSession.currentGrants.terminal);
+    if(process.platform!=='darwin' || !win || !allowed())return;
+    if(clear===true){clearProject();return;}
+    if(pickingFolder || (hostSession.isActive && !hostSession.ownerControl))throw Error('Take control to choose a folder.');
+    const token=++folderEpoch;
+    pickingFolder=true;
+    const selection=await dialog.showOpenDialog(win,{
+      title:'Choose a project for this session',properties:['openDirectory'],buttonLabel:'Use folder',
+      message:'New commands can use this path as ZOOP_PROJECT. This does not limit access to this folder.'
+    }).finally(()=>{pickingFolder=false;});
+    if(token!==folderEpoch || !allowed())return;
+    if(!selection.canceled && selection.filePaths[0])projectFolder=selection.filePaths[0];
+    return projectFolder && (path.basename(projectFolder)||'/');
+  });
   // Every connection, remembered or not, needs a verified proof and this explicit approval.
   handle('host:approve', (transcript: string, helperName: unknown, grants: unknown, remember?: unknown) => {
+    if(pickingFolder)throw Error('Finish choosing a folder first.');
     if (!hostInvite) throw new Error('Not sharing right now.');
     const proof = hostInvite.approve(String(transcript));
     const deviceId = hostInviteDevice;
@@ -693,6 +722,8 @@ function runDesktopApp(): void {
     const record = deviceId ? devices().get(deviceId, 'host') : undefined;
     const name = record ? record.name : cleanName(helperName, 'Helper');
     const granted = hostSession.start(name, grants);
+    folderEpoch++;
+    if(!granted.terminal)clearProject();
     showBanner();
     if (record) {
       hostSessionDevice = record.id;
@@ -712,6 +743,7 @@ function runDesktopApp(): void {
   handle('host:grants', (grants: unknown) => {
     const before = hostSession.currentGrants;
     const updated = hostSession.setGrants(grants);
+    if(!updated.terminal)clearProject();
     // Any withdrawn permission invalidates host work, including a command awaiting review.
     if (grantsReduced(before, updated)) { device?.reset(); commandPrompt.cancel(); }
     if (hostSessionDevice) {
@@ -753,6 +785,7 @@ function runDesktopApp(): void {
     if(action!=='start'&&action!=='stop'&&action!=='status')throw Error('Invalid recording command.');
     return handleLocalAgent({kind:'engine',request:{op:'visual',action:'record-'+action}});
   });
+  handle('visual:watchEpoch',()=>visual.watchEpoch);
   handle('visual:arm',()=>visual.arm());
   handle('visual:started',()=>visual.started());
   handle('visual:stop',()=>visual.stop(),true);
@@ -762,7 +795,7 @@ function runDesktopApp(): void {
     : {ok:false, error:'Control changed. Nothing was sent. Update both apps and check the session.'});
   function changeControl(local:unknown) {
     if (!hostSession.isActive || typeof local!=='boolean' || hostSession.ownerControl===local) return;
-    if (!local && hostSession.isPaused) return;
+    if (!local && (hostSession.isPaused || pickingFolder)) return;
     hostTurn = randomUUID();
     hostSession.takeControl(local);
     if(device){

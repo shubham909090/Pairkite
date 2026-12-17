@@ -97,6 +97,7 @@ export function initVisual(api:HarborApi) {
   }
   function reset(){
     epoch++;latest=undefined;
+    el('a-screen-settings').hidden=true;
     if(!el('owner-note').hidden)toggle.disabled=allow.disabled=true;
     held=false;
     resuming=undefined;
@@ -182,6 +183,7 @@ export function initVisual(api:HarborApi) {
     if(!view.checked){view.checked=true;view.dispatchEvent(new Event('change'));}
     allow.checked=record;
     toggle.checked=true;
+    el('a-screen-settings').hidden=true;
     message('Starting screen sharing…');
     try {
       const next=await api.visual.arm();
@@ -210,8 +212,13 @@ export function initVisual(api:HarborApi) {
       if(current!==epoch)return;
       reset();
       await api.visual.stop();
-      if(epoch===current+1||epoch===current+2)
-        message('Screen sharing unavailable. Check Screen Recording permission and try again.');
+      if(epoch===current+1||epoch===current+2){
+        const token=epoch;
+        const mac=(await api.config()).platform==='darwin';
+        if(token!==epoch)return;
+        el('a-screen-settings').hidden=!mac;
+        message(mac?'Check Screen Recording access and try again.':'Screen sharing unavailable. Check your display and try again.');
+      }
     }
   }
   function frame(c=document.createElement('canvas')){
@@ -431,5 +438,41 @@ export function initVisual(api:HarborApi) {
     }catch{result=null;}
     if(current===epoch)await api.visual.deliver(req.id,result);
   });
-  return begin;
+  // One small, disposable image from the already authorized display tracks.
+  // Never invalidate the agent's last clickable photo or use the video encoder.
+  async function watch(width:number){
+    const token=epoch;
+    const allowed=()=>token===epoch && !held && !starting && toggle.checked && view.checked && !!layout;
+    if(!allowed())return;
+    if(native){
+      const read=(api.visual as typeof api.visual & {nativeWatch:(width:number)=>Promise<string|null>}).nativeWatch;
+      const jpeg=await read(width);
+      return allowed() && jpeg ? jpeg : undefined;
+    }
+    const lease=await api.visual.watchEpoch();
+    if(lease===null || !allowed() || !layout)return;
+    const canvas=document.createElement('canvas');
+    const scale=Math.min(1,width/layout.width);
+    canvas.width=Math.max(1,Math.round(layout.width*scale));
+    canvas.height=Math.max(1,Math.round(layout.height*scale));
+    const ctx=canvas.getContext('2d',{alpha:false})!;
+    ctx.scale(scale,scale);
+    for(const [i,t] of layout.tiles.entries()){
+      const v=videos[i];
+      if(!v || v.readyState<2 || (v.srcObject as MediaStream).getVideoTracks()[0].muted)throw Error();
+      ctx.drawImage(v,t.x,0,t.width,t.height);
+    }
+    for(const quality of [0.64,0.35]){
+      const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+      if(!allowed())return;
+      if(!blob || blob.size>98304)continue;
+      const bytes=new Uint8Array(await blob.arrayBuffer());
+      let raw='';
+      for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      if(await api.visual.watchEpoch()!==lease || !allowed())return;
+      return btoa(raw);
+    }
+    throw Error('Live frame too large');
+  }
+  return Object.assign(begin,{watch});
 }

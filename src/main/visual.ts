@@ -47,6 +47,9 @@ export class Visual {
     if (!this.ready) return 'off';
     return this.video.recording ? 'recording' : this.video.allowed ? 'recording-allowed' : 'sharing';
   }
+  get watchEpoch(){
+    return this.screenState==='off' ? null : this.generation;
+  }
   get status(){return this.ready ? (this.clipActive||this.video.recording?'Capturing':'Sharing') : '';}
   mayCapture(wc: WebContents|null,permission:string){
     return permission==='display-capture' && !!wc && wc===this.deps.contents() &&

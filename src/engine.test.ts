@@ -31,11 +31,12 @@ if (mode === "huge") { process.stdout.write("x".repeat(9 * 1024 * 1024)); return
 switch (argv[0]) {
   case "batch": out({results:JSON.parse(argv[1]).map((cmd,index)=>({command:cmd.command,index,ok:true,execution:"completed",data:{}}))});break;
   case "status": out({ platform: "macos", version: "1.4.1", permissions: { accessibility: "granted" } }); break;
+  case "restore": out({disposition:{delivery:"delivered_verified"}});break;
   case "focus-window": fs.writeFileSync(home+"/focused","yes");out({disposition:{delivery:"delivered_verified"}});break;
   case "list-windows": out([
     ...(mode === "parallel" ? ["a","b","c","d"].map(id => ({id, pid: 4444, title: id, app_name: id})) : []),
     { id: "w-host", title: "WindowHarbor", app_name: "WindowHarbor", pid: Number(process.env.FAKE_HOST_PID) },
-    { id: "w-pos", title: "Register", app_name: mode==="toolbar"?"chrome.exe":"POS", pid: mode==="focus-swap"&&fs.existsSync(home+"/focused")?9000:4242, state: { is_focused: !mode.startsWith("focus-")|| (mode!=="focus-blocked" && fs.existsSync(home+"/focused")), minimized: false, accessible: true } },
+    { id: mode==="mac-quit"?"w-789":"w-pos", title: "Register", app_name: mode==="toolbar"?"chrome.exe":"POS", pid: mode==="focus-swap"&&fs.existsSync(home+"/focused")?9000:4242, state: { is_focused: !mode.startsWith("focus-")|| (mode!=="focus-blocked" && fs.existsSync(home+"/focused")), minimized: mode==="mac-restore"?undefined:false, accessible: true } },
   ]); break;
   case "snapshot": {
     if (argv.includes("--surface=notification-center")) {
@@ -85,6 +86,11 @@ switch (argv[0]) {
     }
     out({ app: "POS", snapshot_id: id, complete: true, window: { id: argv.find((a) => a.startsWith("--window-id=")).slice(12), title: "Register" },
       tree: { role: "window", name: "Register", children: [
+        ...(mode==="secure" ? [
+          {role:"textfield",subrole:"AXSecureTextField",ref_id:"@"+id+":e3",value:"fixture-secret",children:[{name:"fixture-secret"}]},
+          {role:"edit",states:["protected"],ref_id:"@"+id+":e4",description:"fixture-secret"},
+          {role:"textbox",name:"Password",value:"fixture-secret",ref_id:"@"+id+":e5"}
+        ]:[]),
         { ref_id: "@" + id + ":e1", role: "button", name: "Pay", available_actions: ["Click"] },
         { ref_id: "@" + id + ":e2", role: "textfield", name: "Amount", value: "0" },
       ] } });
@@ -116,7 +122,7 @@ const waitFor = async (check: () => boolean, ms = 3000) => {
 };
 
 const engines: Engine[] = [];
-function engine(confirm: (c: string) => Promise<boolean> = async () => false, extra: { terminalTimeoutMs?: number } = {}) {
+function engine(confirm: (c: string) => Promise<boolean> = async () => false, extra: { terminalTimeoutMs?: number; project?:()=>string|undefined; quitHelper?:string } = {}) {
   const e = createEngine({ binary: fake, confirmCommand: confirm, ...extra });
   engines.push(e);
   return e;
@@ -135,6 +141,47 @@ after(() => {
 });
 
 describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
+  test("protected controls cannot be searched, read or used by guessing their refs",async()=>{
+    process.env.FAKE_AD_MODE='secure';
+    try{
+      const e=engine();
+      const read={op:'snapshot',windowId:'w-pos'};
+      const result=await e.run(read) as any;
+      assert.equal(result.controls.filter((c:any)=>c.role==='protected').length,3);
+      assert.doesNotMatch(JSON.stringify(result),/fixture-secret/);
+      assert.equal((await e.run({op:'setValue',ref:'@'+result.snapshotId+':e3',text:'test'}) as any).ok,false);
+      const filtered=await e.run({...read,query:'fixture-secret'}) as any;
+      assert.deepEqual(filtered.controls,[]);
+      assert.equal(filtered.ownerInputRequired,true);
+      assert.equal(result.ownerInputRequired,true);
+    }finally{delete process.env.FAKE_AD_MODE;}
+  });
+  test("Mac quit rechecks the actual target and distinguishes pending from confirmed",async()=>{
+    process.env.FAKE_AD_MODE='mac-quit';
+    try{
+      const quitHelper=join(work,'quit-test');
+      const e=engine(undefined,{quitHelper});
+      const request={op:'window',windowId:'w-789',action:'quit',expectedApp:'POS'};
+      assert.equal((await e.run({...request,expectedApp:'Other'}) as any).error.code,'TARGET_MISMATCH');
+      for(const status of ['pending','confirmed']){
+        writeFileSync(quitHelper,'#!/bin/sh\n[ "$*" = "--quit 789 4242 POS" ] || exit 2\necho '+status+'\n',{mode:0o700});
+        assert.deepEqual(await e.run(request),{ok:true,windowId:'w-789',action:'quit',app:'POS',confirmed:status==='confirmed',pending:status==='pending'});
+      }
+    }finally{delete process.env.FAKE_AD_MODE;}
+  });
+  test("Mac restore accepts a focused matching window with no minimized flag",{skip:process.platform!=='darwin'},async()=>{
+    process.env.FAKE_AD_MODE='mac-restore';
+    try{assert.equal((await engine().run({op:'window',windowId:'w-pos',action:'restore'}) as any).ok,true);}
+    finally{delete process.env.FAKE_AD_MODE;}
+  });
+  test("the session project is available only for new approved commands",async()=>{
+    let project:string|undefined='/sample/project folder';
+    const e=engine(async()=>true,{project:()=>project});
+    const req={op:'terminal',command:'printf "%s" "$ZOOP_PROJECT"'};
+    assert.equal((await e.run(req) as any).stdout,project);
+    project=undefined;
+    assert.equal((await e.run(req) as any).stdout,'');
+  });
   test("host windows are hidden and cannot be observed", async () => {
     rmSync(log, { force: true });
     const e = engine();

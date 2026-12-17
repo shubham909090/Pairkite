@@ -1,6 +1,33 @@
 import Cocoa
 import ApplicationServices
 
+// Quit is an application request, never a process signal. Bind the displayed
+// name and window owner again immediately before asking the app to quit.
+if CommandLine.arguments.dropFirst().first == "--quit" {
+    let args = CommandLine.arguments
+    guard args.count == 5, let id = UInt32(args[2]), id > 0,
+          let pid = Int32(args[3]), pid > 1, pid != getppid(),
+          AXIsProcessTrusted(), let app = NSRunningApplication(processIdentifier: pid),
+          app.activationPolicy == .regular, !app.isTerminated,
+          let name = app.localizedName, name == args[4],
+          let bundle = app.bundleIdentifier?.lowercased(),
+          !["com.apple.finder","com.apple.systempreferences","com.apple.systemevents",
+            "com.apple.securityagent","com.apple.loginwindow","com.apple.keychainaccess"].contains(bundle),
+          !["zoop","pairkite","windowharbor"].contains(name.lowercased()),
+          let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id) as? [[String:Any]],
+          rows.contains(where:{ ($0[kCGWindowNumber as String] as? UInt32)==id &&
+              ($0[kCGWindowOwnerPID as String] as? Int32)==pid &&
+              ($0[kCGWindowLayer as String] as? Int)==0 }),
+          !app.isTerminated else { exit(2) }
+    guard app.terminate() else { exit(3) }
+    let deadline = Date().addingTimeInterval(2)
+    while !app.isTerminated && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    print(app.isTerminated ? "confirmed" : "pending")
+    exit(0)
+}
+
 // Observe hardware intent only. No characters, key codes or positions leave this process.
 if CommandLine.arguments.dropFirst().first == "--presence" {
     guard AXIsProcessTrusted() else { exit(1) }

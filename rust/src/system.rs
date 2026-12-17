@@ -206,3 +206,24 @@ pub fn overlay(app: &App, active: bool, refresh: bool) {
     }
     let _ = app.run_on_main_thread(move || unsafe { zoop_overlay(active.into(), refresh.into()) });
 }
+
+#[cfg(target_os = "macos")]
+pub async fn project(app: &App) -> Result<Option<PathBuf>> {
+    unsafe extern "C" {
+        fn zoop_project(buf: *mut i8, n: usize) -> i32;
+    }
+    let (tx, rx) = oneshot::channel();
+    app.run_on_main_thread(move || {
+        let mut buf = [0i8; 4096];
+        let result = match unsafe { zoop_project(buf.as_mut_ptr(), buf.len()) } {
+            0 => Ok(None),
+            1 => unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }
+                .to_str()
+                .map(|p| Some(PathBuf::from(p)))
+                .context("Invalid folder name"),
+            _ => Err(anyhow!("Could not select a folder")),
+        };
+        let _ = tx.send(result);
+    })?;
+    rx.await?
+}

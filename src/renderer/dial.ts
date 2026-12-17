@@ -10,6 +10,7 @@ export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridg
   let selected:'direct'|'internet'|undefined;
   let closed=false,started=false,failed=false,lost=false;
   let proof='',route='';
+  let queued=0;
   const timer=setTimeout(start,role==='host'?2100:3700);
   const off=bridge.listen(e=>{
     if(e.id!==id||closed||selected==='direct')return;
@@ -73,6 +74,7 @@ export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridg
     if(!closed&&selected==='direct')emit('data',data);
   });
   return {
+    get bufferedAmount(){return selected==='direct'?conn.dataChannel?.bufferedAmount??0:queued;},
     get open(){return !!selected&&!closed},
     get peerConnection(){return conn.peerConnection},
     get internetTranscript(){return selected==='internet'?proof:undefined},
@@ -80,7 +82,11 @@ export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridg
     close(options?:{flush:boolean}){finish(options?.flush)},
     send(frame:string){
       if(closed)return;
-      if(selected==='internet')void bridge.write(id,frame).catch(()=>finish());
+      if(selected==='internet'){
+        const bytes=new TextEncoder().encode(frame).length;
+        queued+=bytes;
+        void bridge.write(id,frame).catch(()=>finish()).finally(()=>{queued-=bytes;});
+      }
       else if(selected==='direct')conn.send(frame);
     }
   };

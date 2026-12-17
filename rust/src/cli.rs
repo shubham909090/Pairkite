@@ -142,7 +142,10 @@ fn parse(args: &[String]) -> Result<V> {
         "wait" | "session" | "status" | "windows" | "photo" => a.is_empty(),
         "history" | "clip" => a.len() <= 1,
         "click" | "right-click" | "record" | "surface" => a.len() == 1,
-        "window" | "press" => a.len() == 2,
+        "window" if a.first() == Some(&"quit") => {
+            a.len() == 3 && !a[2].starts_with("--") && !a[2].trim().is_empty()
+        }
+        "window" | "press" => a.len() == 2 && !a.iter().any(|arg| arg.starts_with("--")),
         "scroll" => (2..=3).contains(&a.len()),
         "snapshot" => {
             a.len() <= 5
@@ -220,11 +223,18 @@ fn parse(args: &[String]) -> Result<V> {
         }
         "window" => {
             r["action"] = json!(get(0)?);
+            if a[0] == "quit" {
+                r["expectedApp"] = json!(a[2]);
+            }
             r["windowId"] = json!(get(1)?);
             cmd
         }
         "press" => {
             r["windowId"] = json!(get(0)?);
+            ensure!(
+                !validation::quit_shortcut(&get(1)?.to_ascii_lowercase()),
+                "Use window quit with the exact app name. Never force."
+            );
             r["key"] = json!(get(1)?);
             cmd
         }
@@ -361,6 +371,12 @@ async fn rpc(p: &V, m: V) -> V {
                 })
             {
                 return err(-32602, "Invalid tool arguments");
+            }
+            if params["name"] == "remote_window"
+                && args["action"] == "quit"
+                && string(&args["expectedApp"]).trim().is_empty()
+            {
+                return err(-32602, "Quit requires the exact listed app name");
             }
             let mut req = tool["template"].clone();
             let dest = if req["kind"] == "engine" {

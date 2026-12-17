@@ -1,15 +1,19 @@
 use crate::*;
 use regex::Regex;
+pub fn quit_shortcut(key: &str) -> bool {
+    key.ends_with("+q") && key.split('+').any(|part| part == "cmd")
+}
 pub fn valid_key(key: &str) -> bool {
     static KEY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(r"^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$").unwrap()
     });
-    KEY.is_match(key)
+    !quit_shortcut(key) && KEY.is_match(key)
 }
 pub fn validate_batch(r: &V) -> Result<&Vec<V>> {
     let a = r["steps"].as_array().context("Missing steps")?;
     ensure!((1..=12).contains(&a.len()) && r.to_string().len() <= 32768);
     for (i, s) in a.iter().enumerate() {
+        ensure!(s.get("force").is_none(), "Force is not supported");
         let id = valid_id(string(&s["windowId"]));
         let reference = string(&s["ref"]);
         let valid_ref = reference

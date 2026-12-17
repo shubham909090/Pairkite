@@ -51,6 +51,17 @@ async fn views() -> Result<()> {
         let control = &result["results"][2]["controls"][0];
         assert!(string(&control["value"]).ends_with("INPUT"));
         rows.push(json!({"case":"focus-press-find","micros":elapsed,"launches":calls}));
+        let before = stats().await?["commands"].as_u64().unwrap();
+        let stale =
+            json!({"op":"batch","steps":[seq["steps"][0],{"op":"click","ref":control["ref"]}]});
+        assert!(
+            e.run(&stale)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Nothing ran")
+        );
+        assert_eq!(stats().await?["commands"], before + 1);
         let click = json!({"op":"batch","steps":[{"op":"click","ref":control["ref"]},requests[0]],"waitFor":"Ready"});
         let start = Instant::now();
         let done = e.run(&click).await?;
@@ -84,6 +95,30 @@ async fn views() -> Result<()> {
         assert!(fresh["controls"][0]["ref"].is_string());
     }
     fs::write(&mode, "")?;
+    let photo = json!({"action":"photo","windowId":"w-1"});
+    for mode_name in ["secret", "search"] {
+        let mut read = requests[0].clone();
+        fs::write(&mode, mode_name)?;
+        read["query"] = json!(if mode_name == "secret" {
+            "unrelated"
+        } else {
+            "one-time code"
+        });
+        let data = e.run(&read).await?;
+        assert_eq!(data["ownerInputRequired"], true);
+        assert!(!data.to_string().contains("fixture-secret"));
+        assert!(e.check_photo(&photo).is_err());
+        assert!(
+            e.check_photo(&json!({"action":"photo","windowId":"w-2"}))
+                .is_ok()
+        );
+        fs::write(&mode, "thin")?;
+        e.run(&requests[0]).await?;
+        assert!(e.check_photo(&photo).is_err());
+        fs::write(&mode, "")?;
+        e.run(&requests[0]).await?;
+        e.check_photo(&photo)?;
+    }
     let panel = e
         .run(&json!({"op":"surface","surface":"notification-center"}))
         .await?;

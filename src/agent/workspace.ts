@@ -7,6 +7,7 @@
 // after native ambiguity. Never cache field values, images or text between calls.
 // WorkspaceError carries structured recovery details through CLI and MCP.
 
+import {ownerHint,privateControl,privateSearch} from '../shared/privateInput';
 import {hmac} from '@noble/hashes/hmac';
 import {sha256} from '@noble/hashes/sha2';
 import {bytesToHex,randomBytes} from '@noble/hashes/utils';
@@ -96,6 +97,25 @@ function matchesText(c: Control, text: string): boolean {
   return [c.name, c.value, c.description].some(v => normalize(v).includes(needle));
 }
 
+// Older hosts may expose an unfiltered protected field or a placeholder
+// without the flag. Remove the control and its descendants before learning refs.
+function protectRead(result:unknown):unknown{
+  if(!isObj(result) || !Array.isArray(result.controls))return result;
+  if(!result.controls.some(c=>isObj(c) && privateControl(c)))return result;
+  const controls:unknown[]=[];
+  let hiddenDepth:number|undefined;
+  for(const c of result.controls){
+    if(!isObj(c))continue;
+    if(hiddenDepth!==undefined && (typeof c.depth!=='number' || c.depth>hiddenDepth))continue;
+    hiddenDepth=undefined;
+    if(privateControl(c)){
+      hiddenDepth=typeof c.depth==='number'?c.depth:0;
+      controls.push({role:'protected',name:'Owner input required',depth:hiddenDepth});
+    }else controls.push(c);
+  }
+  return {...result,controls,ownerInputRequired:true,next:ownerHint};
+}
+
 /** Compacts a snapshot result by filter and trims it to `budget` JSON characters. Failed results pass through. */
 function shape(result: unknown, filter: Filter, budget: number): unknown {
   if (!isObj(result) || result.ok !== true || !Array.isArray(result.controls)) return result;
@@ -156,10 +176,27 @@ export class AgentWorkspace {
       if (generation !== this.generation) throw new SessionChanged();
       let result: unknown;
       try {
-        result = await send(parseEngineRequest(request));
+        const parsed=parseEngineRequest(request);
+        if(parsed.op==='batch'){
+          const changed=new Set<string>();
+          for(const step of parsed.steps){
+            if(step.op==='window'||step.op==='press')changed.add(step.windowId);
+            if('ref' in step){
+              const snap=REF_SNAPSHOT.exec(step.ref)?.[1];
+              const id=snap && this.snapshotWindows.get(snap);
+              if(id && changed.has(id))throw Error('Window changes invalidate its refs. Nothing was sent. Use the fresh ref directly or focus and take a new snapshot first.');
+            }
+          }
+        }
+        result = await send(parsed);
+        if(parsed.op==='snapshot')result=protectRead(result);
+        if(parsed.op==='batch' && isObj(result) && Array.isArray(result.results))
+          result={...result,results:result.results.map(protectRead)};
       } catch (error) {
         // A pause or disconnect rejects in-flight requests: report the session change, never the step error.
         if (generation !== this.generation) throw new SessionChanged();
+        if(error instanceof Error && /--force/.test(error.message) && /POLICY_DENIED/.test(error.message))
+          throw Error('Shortcut blocked. Zoop does not support force. Check the exact target before continuing. (POLICY_DENIED)');
         const failedStep=error instanceof Error && request.op==='batch' && Array.isArray(request.steps)
           ? request.steps[Number(/^Step (\d+) failed/.exec(error.message)?.[1])-1] : request;
         if (error instanceof Error && ENGINE_CODE.exec(error.message)?.[1]==='AMBIGUOUS_TARGET'
@@ -354,7 +391,12 @@ export class AgentWorkspace {
         throw refusal('NO_MATCHING_WINDOW', 'No open window matches. Check the app names below or list windows.', { apps });
       }
       if (matched.length > 1) {
-        const candidates = matched.slice(0, WORKSPACE_LIMITS.candidates).map(({ windowId: id, app, title }) => ({ windowId: id, app, title }));
+        const candidates = matched.slice(0, WORKSPACE_LIMITS.candidates).map(({ windowId, app, title, focused, minimized, accessible }) => ({
+          windowId, app, title,
+          ...(typeof focused==='boolean'?{focused}:{}),
+          ...(typeof minimized==='boolean'?{minimized}:{}),
+          ...(typeof accessible==='boolean'?{accessible}:{})
+        }));
         throw refusal('AMBIGUOUS_WINDOW', `${matched.length} windows match. Nothing was read. Pick one windowId (ask the user if unsure), or narrow app/title.`, {
           candidates,
           ...(matched.length > candidates.length ? { moreCandidates: matched.length - candidates.length } : {}),
@@ -369,6 +411,10 @@ export class AgentWorkspace {
       read={ok:false,note:'The browser did not expose its page controls.'};
     }
     if (!visual || !photo || typeof windowId!=='string' || !isObj(read))return read;
+    if(read.ownerInputRequired===true || privateSearch(filter.query) || privateSearch(filter.role)){
+      if(read.ok===false)throw refusal('OWNER_INPUT_REQUIRED',ownerHint,{windowId,ownerInputRequired:true});
+      return {...read,ownerInputRequired:true,visualUnavailable:ownerHint,next:ownerHint};
+    }
     const thin=read.ok===false || read.toolbarOnly===true || read.contentMissing===true ||
       (Array.isArray(read.controls) && (read.controls.length===0 ||
         (read.complete===false && !read.controls.some(c=>isObj(c)&&c.ref))));

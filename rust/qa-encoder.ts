@@ -1,5 +1,7 @@
 // A nonpersistent WKWebView runs the real renderer against a synthetic source.
 // No display is enumerated. The mock supplies only blue, red and green frames.
+import {watchViewer} from '../src/renderer/watch';
+import {watchJPEG} from '../src/shared/watch';
 import { initVisual } from '../src/renderer/visual';
 import type { HarborApi } from '../src/preload/preload';
 import { Media } from './media';
@@ -8,14 +10,52 @@ const report = (s:string)=>(window as any).webkit.messageHandlers.result.postMes
 const canvas=document.querySelector('canvas')!;
 const ctx=canvas.getContext('2d')!;
 const delay=(ms:number)=>new Promise(r=>setTimeout(r,ms));
+async function viewerTest(){
+  const root=document.createElement('div');
+  root.innerHTML='<button id="watch-live" hidden></button><span id="watch-error"></span><dialog id="watch-viewer"><canvas id="watch-frame" hidden></canvas><span id="watch-note"></span><button id="watch-close"></button></dialog>';
+  document.body.append(root);
+  const view=watchViewer(), requests:any[]=[];
+  const open=root.querySelector('button')!;
+  const frame=root.querySelector('canvas')!;
+  const jpeg=canvas.toDataURL('image/jpeg').split(',')[1];
+  view.connect(m=>requests.push(m));
+  if(!open.disabled)throw Error('Enabled without share');
+  for(let i=0;i<4;i++){
+    view.enable(true);
+    // Direct handler invocation simulates user activation in the offscreen fixture.
+    open.onclick!.call(open,{isTrusted:true} as PointerEvent);
+    const request=requests.at(-1);
+    if(request?.t!=='watch'||request.width!==960)throw Error('Missing initial request');
+    if(i===0){
+      view.receive({t:'watched',id:request.id,error:'unavailable'});
+      await delay(360);
+      if(requests.at(-1).width!==640)throw Error('No fallback');
+    }
+    const id=requests.at(-1).id;
+    view.receive({t:'watched',id,jpeg});
+    if(i!==2){
+      for(let j=0;j<50&&frame.hidden;j++)await delay(10);
+      if(frame.hidden||frame.width!==960)throw Error('No decoded frame');
+    }
+    if(i===0)document.getElementById('watch-close')!.click();
+    else if(i===3)view.disconnect();
+    else view.enable(false);
+    const count=requests.length;
+    view.receive({t:'watched',id,jpeg});
+    await delay(220);
+    if(requests.length!==count||frame.width||!frame.hidden)throw Error('Late frame or request');
+  }
+  if(!open.hidden)throw Error('Viewer still available');
+}
 async function test(){
-  for(const id of ['a-share','a-video','a-view','video-label','video-control','video-result','pick-status','owner-note']){
+  await viewerTest();
+  for(const id of ['a-share','a-video','a-view','video-label','video-control','video-result','pick-status','owner-note','a-screen-settings']){
     const el=document.createElement('input');
     el.id=id;
     el.hidden=true;
     document.body.append(el);
   }
-  let sourceMs=0;
+  let sourceMs=0, pulls=0;
   let phase=0, draws=0, started=0;
   let video:(event:any)=>void, take:(event:any)=>void, hold:(value:boolean)=>void, end:()=>void;
   const bridge=new Media((channel,event:any)=>{
@@ -32,6 +72,12 @@ async function test(){
     onEnded:(fn:typeof end)=>end=fn,
     onStatus:()=>{},onRunning:()=>{},started:async()=>{},
     arm:async()=>({width:960,height:540,tiles:[{},{}]}),
+    nativeWatch:async()=>{
+      pulls++;
+      const jpeg=canvas.toDataURL('image/jpeg').split(',')[1];
+      await delay(12);
+      return jpeg;
+    },
     nativeFrame:async()=>{
       const t=performance.now();
       ctx.fillStyle=['#0000ff','#ff0000','#00ff00'][phase];
@@ -49,10 +95,14 @@ async function test(){
   }} as unknown as HarborApi);
   const handoff=(state:boolean)=>{bridge.hold(state);hold(state);};
   const start=()=>bridge.run({action:'beginVideo',format:'mp4',avcSamples:true});
+  if(await begin.watch(960)||pulls)throw Error('Watch before sharing');
   await begin(true);
+  if(!watchJPEG(await begin.watch(960)))throw Error('No live frame');
   const first=await start() as {frame:string};
   await delay(7000);
+  const pending=begin.watch(960);
   handoff(true);
+  if(await pending || await begin.watch(960) || pulls!==2)throw Error('Watch during private interval');
   const paused=performance.now(), count=draws;
   phase=1;
   await delay(1150);
@@ -61,6 +111,7 @@ async function test(){
   handoff(false);
   const resumed=performance.now();
   await delay(7000);
+  if(!watchJPEG(await begin.watch(960)))throw Error('Watch failed after handback');
   const duration=performance.now()-resumed+paused-started;
   const wall=performance.now()-started;
   await bridge.run({action:'endVideo',frame:first.frame});
@@ -84,7 +135,8 @@ async function test(){
   if(short.format!=='avc1'||short.parts!==1)throw Error('Unexpected short clip');
   report('clip:'+short.data);
   end!();
+  if(await begin.watch(960)||Number(pulls)!==3)throw Error('Watch after revoke');
   bridge.stop();
-  report('done:'+JSON.stringify({draws:firstDraws,sourceTimeMs,duration,wall,secondStart:true,revokedDuringHold:true}));
+  report('done:'+JSON.stringify({viewerCycles:4,watchPulls:pulls,draws:firstDraws,sourceTimeMs,duration,wall,secondStart:true,revokedDuringHold:true}));
 }
 void test().catch(e=>report(String(e)));

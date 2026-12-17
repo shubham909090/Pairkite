@@ -91,6 +91,10 @@ impl Invite {
             false
         }
     }
+    #[cfg(target_os = "macos")]
+    pub fn checked(&self) -> bool {
+        self.live() && self.verified.is_some()
+    }
     pub fn approve(self, t: &str) -> Result<String> {
         ensure!(self.verified.as_deref() == Some(t), "Unverified helper");
         self.proof("host", t)

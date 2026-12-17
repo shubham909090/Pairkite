@@ -1,3 +1,17 @@
+/* Watch live */
+.watch-actions, #watch-viewer > div { display: flex; justify-content: center; align-items: center; gap: 20px; }
+#watch-viewer {
+  width: 90vw; height: 82vh; min-width: min(320px, 90vw); min-height: min(220px, 80vh);
+  max-width: 96vw; max-height: 90vh; margin: auto; padding: 0; color: var(--ink);
+  background: var(--surface-solid); border: 1px solid var(--line); border-radius: 16px;
+  resize: both; overflow: hidden; -webkit-app-region: no-drag;
+}
+#watch-viewer::backdrop { background: rgb(10 12 16 / 60%); }
+#watch-viewer > div { justify-content: space-between; height: 44px; padding: 0 18px; }
+#watch-viewer canvas { width: 100%; height: calc(100% - 44px); object-fit: contain; background: black; pointer-events: none; }
+#watch-note { margin: 12vh auto; text-align: center; }
+/* End Watch live */
+
 /* Zoop. Peer names remain visually distinct from app instructions. */
 :root {
   color-scheme: light dark;
@@ -758,3 +772,9 @@ button:active:not(:disabled) { transform:scale(.985); }
 .history-video select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 
 .history-jump { flex-shrink: 0; margin-left: auto; font-variant-numeric: tabular-nums; }
+.mac-access {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 6px 16px 10px; font-size: 12px; color: var(--muted); text-align: left;
+}
+.mac-access span { overflow-wrap: anywhere; }
+.mac-access button { flex: none; font-size: inherit; }

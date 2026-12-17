@@ -4,6 +4,8 @@ import {dial} from './dial';
 import { Peer } from 'peerjs';
 import type { HarborApi } from '../preload/preload';
 import { type Grants, type ScreenState, parseScreenState, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, isInviteCode, parseGrants } from '../shared/protocol';
+import { WatchHost } from '../shared/watch';
+import { watchViewer } from './watch';
 import { initVisual } from './visual';
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { Attempt, JOIN_REFUSED_TEXT, type WaitStage, joinControl, waitTimeoutText } from './joinFlow';
@@ -203,6 +205,9 @@ function runRetry(): void {
 }
 
 function stopNetwork(): void {
+  watcher?.disconnect();
+  watchHost?.cancel();
+  watchHost = undefined;
   recovery?.end();
   recovery = undefined;
   attempt?.end();
@@ -284,7 +289,9 @@ function resetActivity(listId: string, emptyText: string): void {
 }
 
 /** terminalSession is added only when commands are on and "For this session" is chosen. */
-let beginSharing: (record?:boolean) => Promise<void>;
+let beginSharing: ReturnType<typeof initVisual>;
+let watcher: ReturnType<typeof watchViewer>;
+let watchHost: WatchHost | undefined;
 function readGrants(prefix: string): Grants {
   const grants = parseGrants({
     view: $<HTMLInputElement>(`${prefix}-view`).checked,
@@ -311,7 +318,31 @@ function writeGrants(prefix: string, raw: unknown): void {
   syncTerminalRows(prefix);
 }
 
+let selectedProject:string|undefined;
+function renderMacRows(){
+  if(config?.platform!=='darwin')return;
+  for(const prefix of ['g','a']){
+    $(prefix+'-access').hidden=accessWatch.current!=='off' || !$<HTMLInputElement>(prefix+'-view').checked;
+    $(prefix+'-folder-help').hidden=!$<HTMLInputElement>(prefix+'-terminal').checked;
+    $(prefix+'-folder').hidden=!$<HTMLInputElement>(prefix+'-terminal').checked;
+    $(prefix+'-folder-name').textContent=selectedProject?'Project · '+selectedProject:'Project folder · Optional';
+    const takeFirst=prefix==='a' && $('owner-note').hidden;
+    $(prefix+'-choose').textContent=takeFirst?'Take control to edit':selectedProject?'Clear path':'Choose folder';
+  }
+}
+let screenRead=0;
+async function checkScreenPermission(){
+  const token=++screenRead;
+  const hint=$('g-screen-permission');
+  hint.hidden=true;
+  if(config?.platform!=='darwin' || view!=='host-approve' || !$<HTMLInputElement>('g-share').checked)return;
+  const result=await api.accessibility.screen().catch(()=>'unknown');
+  if(token===screenRead && view==='host-approve' && $<HTMLInputElement>('g-share').checked)
+    hint.hidden=result==='granted';
+}
+
 function syncTerminalRows(prefix: string): void {
+  renderMacRows();
   const terminal = $<HTMLInputElement>(`${prefix}-terminal`).checked;
   const session = $<HTMLInputElement>(`${prefix}-session`).checked;
   if(prefix==='g')$('approve-allow').textContent=terminal&&session?'Allow session commands':'Allow';
@@ -325,8 +356,10 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
   const interactBox = $<HTMLInputElement>(`${prefix}-interact`);
   const terminalBox = $<HTMLInputElement>(`${prefix}-terminal`);
   const sessionBox = $<HTMLInputElement>(`${prefix}-session`);
+  for(const box of [viewBox,interactBox,terminalBox])box.addEventListener('change',()=>queueMicrotask(renderMacRows));
   viewBox.addEventListener('change', () => {
     if (!viewBox.checked) {
+      if(prefix==='g')$('g-screen-permission').hidden=true;
       interactBox.checked = false;
       $<HTMLInputElement>(`${prefix}-share`).checked = false;
       $<HTMLInputElement>(`${prefix}-video`).checked = false;
@@ -339,6 +372,10 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
   });
   terminalBox.addEventListener('change', () => {
     if (terminalBox.checked) sessionBox.checked = true;
+    else {
+      selectedProject=undefined;
+      if(config.platform==='darwin')void api.host.project(true).catch(()=>{});
+    }
     syncTerminalRows(prefix);
     onChange?.();
   });
@@ -439,6 +476,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
     let transcript = '';
     let approved = false;
     let lastRequestId = -1;
+    let runningCommands=0;
     let helperName = '';
     /** The other side said bye: an explicit end, never followed by a reconnect offer. */
     let byeSeen = false;
@@ -523,12 +561,14 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         // Least privilege by default: only "see". Using apps and running commands are opt-in.
         $<HTMLInputElement>('g-share').checked=false;
         $<HTMLInputElement>('g-video').checked=false;
+        selectedProject=undefined;
         writeGrants('g', saved ? {view:saved.grants?.view===true,interact:false,terminal:false} : { view: true, interact: false, terminal: false });
         const allow = $<HTMLButtonElement>('approve-allow');
         const deny = $<HTMLButtonElement>('approve-deny');
         allow.disabled = false;
         deny.disabled = false;
         show('host-approve');
+        void checkScreenPermission();
         allow.onclick = async () => {
           if (allow.disabled || link !== current) return;
           // One approval at a time: a second click would fail in main and tear down the first.
@@ -571,7 +611,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           const r = new Recovery({
             role: 'host',
             send: (m) => current.send(m),
-            pause: () => void api.host.connection('reconnecting').catch(() => {}),
+            pause: () => {watchHost?.cancel();void api.host.connection('reconnecting').catch(() => {});},
             resume: async () => (await api.host.connection('live')) ?? undefined,
             giveUp: () => current.close(),
             render: (state) => renderConnection('host', state),
@@ -581,20 +621,24 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
             if (recovery === r) r.linkState(state);
           });
           // The pairing secret travels only inside the verified, encrypted welcome. Never shown or logged.
-          const welcome: { t: 'welcome'; screen: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string } = {
+          const welcome: { t: 'welcome'; liveView?:1; screen: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string } = {
             t: 'welcome', screen:'off',
             name: hostName,
             grants: granted.grants,
             proof: granted.proof,
           };
           if (typeof granted.pairSecret === 'string' && granted.pairSecret) welcome.pairSecret = granted.pairSecret;
+          if(message.liveView===1){
+            watchHost=new WatchHost(beginSharing.watch,()=>runningCommands>0 || current.congested);
+            welcome.liveView=1;
+          }
           current.send(welcome);
           // Stop listening for anyone else; the direct connection stays up.
           p.disconnect();
           teardown?.();
           teardown = undefined;
           $('video-note').textContent='This share · Silent videos of all displays in their History';
-          $('share-destination').textContent='All displays · Photos and clips stay on their computer';
+          $('share-destination').textContent='Live view · Photos and clips stay on their computer';
           $('active-name').textContent = helperName;
           writeGrants('a', granted.grants);
           showOwner(false);
@@ -622,13 +666,23 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         return;
       }
       if (approved && recovery?.message(message)) return;
+      if(message.t==='watch' && approved && link===current && watchHost && recovery?.state==='live'){
+        const source=watchHost;
+        const reply=await source.answer(message);
+        if(reply && link===current && source===watchHost && recovery?.state==='live')current.send(reply);
+        return;
+      }
       if (message.t === 'req' && approved && typeof message.id === 'number') {
         // The ordered connection owns this counter through resync and handoff.
         // Advance before awaiting so two overlapping frames cannot both act.
         if (!Number.isSafeInteger(message.id) || message.id <= lastRequestId) return;
         lastRequestId = message.id;
-        const response = await api.host.request(message.request, typeof message.turn==='string'?message.turn:undefined);
-        current.send({ t: 'res', id: message.id, response: response as never });
+        const priority=(message.request as {op?:unknown}|undefined)?.op!=='visual';
+        if(priority)runningCommands++;
+        try {
+          const response = await api.host.request(message.request, typeof message.turn==='string'?message.turn:undefined);
+          current.send({ t: 'res', id: message.id, response: response as never });
+        } finally {if(priority)runningCommands--;}
         return;
       }
       if (message.t === 'bye') {
@@ -789,8 +843,10 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     let connected = false;
     // Capture can start while the authenticated welcome is still being checked.
     let screens: ScreenState | undefined;
+    let heldByOwner=false;
     function showScreens(state:ScreenState|undefined,notify=true) {
       screens=state;
+      watcher.enable(!heldByOwner && !!state && state!=='off' && recovery?.state!=='reconnecting');
       const note=$('screen-status');
       note.hidden=!state;
       note.textContent=state==='recording'?'Recording all screens':state==='recording-allowed'?'Screens shared · Recording allowed':
@@ -827,7 +883,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
       $('helper-code-panel').hidden = reconnect;
       if (reconnect) helperWaitText(`Waiting for ${savedName}`, 'They choose whether to let you in.');
       else helperWaitText('Waiting for approval', 'They choose whether to let you in.');
-      current.send({ t: 'hello', v: PROTOCOL_VERSION, name, proof, remember: !reconnect && remember });
+      current.send({ t: 'hello', liveView:1, v: PROTOCOL_VERSION, name, proof, remember: !reconnect && remember });
       reportStage('approval');
     }));
 
@@ -855,6 +911,9 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
       if (!a.active) return;
       if (connected && recovery?.message(message)) return;
       switch (message.t) {
+        case 'watched':
+          if(connected && link===current)watcher.receive(message);
+          return;
         case 'screen': {
           const state=parseScreenState(message.state);
           if(state){
@@ -880,6 +939,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
             return;
           }
           connected = true;
+          if(message.liveView===1)watcher.connect(m=>current.send(m));
           showScreens(screens ?? parseScreenState(message.screen));
           sessionDevice = reconnect ? saved.id : ok.deviceId;
           a.settle();
@@ -919,6 +979,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
         case 'control':
           if (!connected || typeof message.local !== 'boolean' || typeof message.turn !== 'string' || message.turn.length!==36) return;
           cue(!message.local);
+          heldByOwner=message.local;
           const restored=parseScreenState(message.screen);
           const update=api.helper.control(message.local,message.turn,restored);
           showScreens(message.local?'off':restored,false);
@@ -949,6 +1010,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
 
 function showOwner(local:boolean){
   $('owner-note').hidden=!local;
+  renderMacRows();
   $('active-control').textContent=local?'Give back':'Take control';
   // During a private turn the owner may still withdraw existing permission.
   for(const id of ['a-share','a-video']){
@@ -967,6 +1029,7 @@ function showHelperHold(local:boolean){
 
 function renderHelperGrants(raw: unknown): void {
   const grants = parseGrants(raw);
+  if(!grants.view)watcher.enable(false);
   const box = $('helper-grants');
   box.replaceChildren();
   // Only what is allowed, in plain words.
@@ -1348,6 +1411,7 @@ async function init(): Promise<void> {
   $('app-version').textContent = `Version ${config.version}`;
   initUpdates();
   beginSharing = initVisual(api);
+  watcher = watchViewer();
   historyPage = historyView(api);
   $('history-open').onclick = () => show('history');
   api.history.onWarning(() => { $('history-warning').hidden = false; });
@@ -1391,9 +1455,33 @@ async function init(): Promise<void> {
   $('saved-list').addEventListener('scroll', () => syncSavedScroll(), { passive: true });
   window.addEventListener('resize', () => syncSavedScroll());
   initHelperRemember();
+  for(const p of ['g','a']){
+    $(p+'-ax').onclick=event=>void openAccessibilitySettings(event);
+    const button=$<HTMLButtonElement>(p+'-choose');
+    button.onclick=async event=>{
+      if(!event.isTrusted || config.platform!=='darwin')return;
+      if(p==='a' && $('owner-note').hidden){
+        await api.host.control(true);
+        return;
+      }
+      const current=link;
+      const screen=view;
+      button.disabled=true;
+      try{
+        const folder=await api.host.project(!!selectedProject);
+        if(current!==link || view!==screen)return;
+        selectedProject=folder;
+        renderMacRows();
+      }catch{ $(p+'-folder-name').textContent='Could not open folder picker.'; }
+      finally{button.disabled=false;}
+    };
+  }
   $('ax-button').onclick = (event) => void openAccessibilitySettings(event);
   $('ax-relaunch').onclick = (event) => void relaunchForAccessibility(event);
-  window.addEventListener('focus', () => void accessWatch.check());
+  for(const id of ['g-screen-settings','a-screen-settings'])$(id).onclick=event=>{
+    if(event.isTrusted && config.platform==='darwin')void api.accessibility.screenSettings();
+  };
+  window.addEventListener('focus', () => {void accessWatch.check();void checkScreenPermission();});
   document.addEventListener('visibilitychange', () => {
     syncAccessWatch();
     void accessWatch.check();
@@ -1421,6 +1509,7 @@ async function init(): Promise<void> {
     if(joinPending||link||peer){void api.host.end();return}
     $('active-name').textContent='Local agent';
     $('yield-note').hidden=true;
+    selectedProject=undefined;
     $('share-destination').textContent='nativeFrame' in api.visual
       ? 'All displays · Photos in Downloads/Zoop, clips in History'
       : 'All displays · Photos and clips go to Downloads/Zoop';
@@ -1444,11 +1533,13 @@ async function init(): Promise<void> {
     target.closest('label')!.scrollIntoView({block:'center'});
   });
   api.host.onScreen(state=>{
+    if(state==='off')watchHost?.cancel();
     if(view==='host-active')link?.send({t:'screen',state});
   });
   api.host.onControl(({local,turn,screen})=>{
     if(view!=='host-active')return;
     cue(!local);
+    if(local)watchHost?.cancel();
     showOwner(local);
     link?.send({t:'control',local,turn,screen});
     addActivity('host-activity',{at:Date.now(),summary:local?'You took control':'Control returned to helper',outcome:'done'});
@@ -1456,10 +1547,12 @@ async function init(): Promise<void> {
   $('active-end').onclick = () => endHosting();
   api.host.onForceEnd(() => endHosting());
   $('g-share').onchange=()=>{
+    queueMicrotask(()=>{renderMacRows();void checkScreenPermission();});
     if ($<HTMLInputElement>('g-share').checked) $<HTMLInputElement>('g-view').checked=true;
     else $<HTMLInputElement>('g-video').checked=false;
   };
   $('g-video').onchange=()=>{
+    queueMicrotask(()=>{renderMacRows();void checkScreenPermission();});
     if ($<HTMLInputElement>('g-video').checked) {
       $<HTMLInputElement>('g-share').checked=true;
       $<HTMLInputElement>('g-view').checked=true;
@@ -1527,11 +1620,13 @@ let axRequested = false;
 
 /** Poll only while Settings is open on macOS; stop (and drop answers in flight) otherwise. */
 function syncAccessWatch(): void {
-  if (config?.platform === 'darwin' && view === 'home' && $('names').matches(':popover-open') && document.visibilityState === 'visible') accessWatch.start();
+  const hosting=view==='host-approve'||view==='host-active';
+  if (config?.platform === 'darwin' && (hosting || (view === 'home' && $('names').matches(':popover-open'))) && document.visibilityState === 'visible') accessWatch.start();
   else accessWatch.stop();
 }
 
 function renderAccessibility(): void {
+  renderMacRows();
   const reading: AxReading = accessWatch.current;
   if (reading === 'on') axRequested = false;
   const row = axRow(reading, axRequested);
@@ -1552,8 +1647,8 @@ function renderAccessibility(): void {
 
 /** Only a real click opens Settings; main opens one fixed pane and takes no arguments. */
 async function openAccessibilitySettings(event: MouseEvent): Promise<void> {
-  if (!event.isTrusted || view !== 'home') return;
-  const button = $<HTMLButtonElement>('ax-button');
+  if (!event.isTrusted || !['home','host-approve','host-active'].includes(view)) return;
+  const button = event.currentTarget as HTMLButtonElement;
   button.disabled = true;
   try {
     await api.accessibility.open();

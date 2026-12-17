@@ -45,7 +45,22 @@ for(const invalid of ['record start junk','history -3','local local windows','sn
 const mcp=(bin,messages,env=profile(lab))=>run(bin,['mcp'],env,true,messages.map((m,i)=>JSON.stringify({jsonrpc:'2.0',id:i+1,...m})).join('\n')+'\n').trim().split('\n').map(s=>JSON.parse(s)).sort((a,b)=>a.id-b.id);
 const tools=bin=>mcp(bin,[{method:'tools/list'}])[0].result.tools;
 const schema=tools(clients[1]);
-assert.deepEqual(tools(native),schema);
+const current=tools(clients.at(-1));
+assert.deepEqual(tools(native),current);
+const oldWindow=schema.find(t=>t.name==='remote_window');
+const newWindow=current.find(t=>t.name==='remote_window');
+assert.deepEqual(newWindow.inputSchema.properties.action.enum,[...oldWindow.inputSchema.properties.action.enum,'quit']);
+assert.equal(newWindow.inputSchema.properties.expectedApp.type,'string');
+assert.deepEqual(current.filter(t=>t.name!=='remote_window'),schema.filter(t=>t.name!=='remote_window'));
+const quit=['window','quit','w-123','Exact App'];
+const qr={kind:'engine',request:{op:'window',action:'quit',windowId:'w-123',expectedApp:'Exact App'}};
+for(const bin of [native,clients.at(-1)]){
+ assert.deepEqual(JSON.parse(run(bin,quit)),qr);
+ assert.deepEqual(JSON.parse(mcp(bin,[{method:'tools/call',params:{name:'remote_window',arguments:{action:'quit',windowId:'w-123',expectedApp:'Exact App'}}}])[0].result.content[0].text),qr);
+ run(bin,quit.slice(0,3),profile(lab),false);
+ for(const key of ['cmd+q','cmd+cmd+q','option+cmd+q'])run(bin,['press','w-123',key],profile(lab),false);
+ run(bin,[...quit,'--force'],profile(lab),false);
+}
 const calls=schema.map(t=>{
  const args={};
  for(const [key,field] of Object.entries(t.inputSchema.properties))args[key]=({boolean:true,string:'test',array:[],integer:1,number:1})[field.type]??'test';
@@ -53,7 +68,7 @@ const calls=schema.map(t=>{
 });
 const wire=bin=>mcp(bin,calls).map(m=>JSON.parse(m.result.content[0].text));
 assert.deepEqual(wire(native),wire(clients[1]));
-console.log(vectors.length,'CLI request pairs and',schema.length,'MCP schema and request pairs matched');
+console.log(vectors.length,'CLI request pairs and',schema.length,'MCP request pairs matched, current quit extension confirmed');
 for (const bin of clients) {
   for (const state of ['deny','allow','hold','offline','allow','deny']){
     mode(state);

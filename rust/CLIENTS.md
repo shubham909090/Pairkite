@@ -27,3 +27,11 @@ Normal data commands return JSON on stdout. Help, version and guide return text.
 The compatibility checks cover the 0.6.3 request vocabulary. Features depend on the connected host. Use batchVerify and screen capabilities from the live session. Older peers may return WebM. Check the returned path and format. The 0.6.2 tests cover proofs, framing, recovery and host cancellation. No complete live cross-platform session has been certified.
 
 To remove a standalone client, remove its dedicated directory and the PATH entry. Remove only registrations or skills added for that client. Removing the client preserves desktop data.
+
+## Mac host and private input
+
+With the updated app and client, use `zoop window quit w-123 'Exact App'` only when asked to quit the whole Mac app. Use the current ID and exact listed name. The equivalent MCP call is `remote_window({"action":"quit","windowId":"w-123","expectedApp":"Exact App"})`. A pending request may show a save prompt. Only `confirmed:true` proves exit. Never force, replay or substitute a different window. Quit is unavailable in a batch, on Windows, or with the 0.6.3 host. Refresh refs after focus, keyboard input or restoring a window.
+
+For a Mac project use Choose folder at approval, or Take control before changing the selection. New command processes and shells receive the optional ZOOP_PROJECT path. Check it with `test -n "$ZOOP_PROJECT" && cd "$ZOOP_PROJECT" && pwd`. A folder hint does not limit command access or grant OS permission. Avoid broad folder searches and System Events. If an interactive shell expires after five idle minutes, inspect prior work before starting another.
+
+Watch live is a helper UI feature only. Both peers must support v1 and the owner must share screens. Close the viewer to stop pulls. Recording needs separate permission and a separate stop. Take control before entering any private information and handle OS prompts locally. Never request a photo of a password or a verification code.

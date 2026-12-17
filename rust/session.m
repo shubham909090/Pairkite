@@ -96,3 +96,16 @@ void zoop_overlay(int active, int refresh) {
         [panels addObject:p];
     }
 }
+
+int zoop_project(char *buffer, size_t capacity) {
+    if (![NSThread isMainThread]) return -1;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.allowsMultipleSelection = NO;
+    panel.canCreateDirectories = NO;
+    panel.prompt = @"Use folder";
+    panel.message = @"New commands and shells will receive this path as ZOOP_PROJECT for this session. This does not restrict access to this folder.";
+    if ([panel runModal] != NSModalResponseOK) return 0;
+    return [panel.URL getFileSystemRepresentation:buffer maxLength:capacity] ? 1 : -1;
+}

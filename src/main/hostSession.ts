@@ -4,6 +4,7 @@
 // operations per window. Ending a session or withdrawing a permission cancels
 // older work before it can reach a later session.
 
+import { ownerHint, privateSearch } from '../shared/privateInput';
 import { isTabNavigation } from '../shared/navigation';
 import {
   type AgentResponse,
@@ -72,6 +73,10 @@ export class HostSession {
   // The connection to the helper is interrupted: nothing runs until it is proven live again.
   private paused = false;
   private local = false;
+  // Older helpers may ignore ownerInputRequired and request a targeted
+  // fallback photo anyway. Keep only window ids, never the private content.
+  private readonly privateWindows = new Set<string>();
+  private blockAllFallbacks = false;
   private inputQueue: Promise<unknown> = Promise.resolve();
 
   get ownerControl(): boolean { return this.active && this.local; }
@@ -157,6 +162,8 @@ export class HostSession {
   /** Starts a new generation: cancels queued and running requests and closes the engine. */
   private invalidate(handoff?:'hold'|'return'|'held'): void {
     this.generation += 1;
+    this.privateWindows.clear();
+    this.blockAllFallbacks = false;
     this.deps.resetExtra?.(handoff);
     const engine = this.engine;
     this.engine = undefined;
@@ -273,6 +280,8 @@ export class HostSession {
       return {ok:true,result:{ok:true, results, hostMs:Math.round(performance.now()-started)}};
     }
 
+    if (request.op==='visual' && request.action==='photo' && request.windowId &&
+        (this.blockAllFallbacks || this.privateWindows.has(request.windowId))) return refuse(ownerHint);
     if (request.op==='shell' && !this.grants.terminalSession) return refuse('An interactive terminal needs Run commands for this session.');
     if (request.op==='visual' && request.action==='point' && !this.grants.interact) return refuse('Visual clicks require Use your apps.');
     const terminal=request.op==='terminal'||request.op==='shell';
@@ -295,6 +304,15 @@ export class HostSession {
         );
       }
       const failure = engineFailure(outcome);
+      if (request.op === 'snapshot') {
+        const read = outcome as { ownerInputRequired?: boolean; complete?: boolean };
+        if (privateSearch(request.query) || read?.ownerInputRequired === true) {
+          if (this.privateWindows.size < 128) this.privateWindows.add(request.windowId);
+          else if (!this.privateWindows.has(request.windowId)) this.blockAllFallbacks = true;
+        } else if (!failure && read?.complete === true) {
+          this.privateWindows.delete(request.windowId);
+        }
+      }
       if (failure !== undefined) {
         this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: failure });
         return { ok: false, error: failure };

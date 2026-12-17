@@ -12,8 +12,24 @@ pub struct Capture {
     stopping: bool,
     pub frame: Option<(String, u64, V)>,
     pub generation: u64,
+    watch_at: Option<std::time::Instant>,
+    watch_busy: Option<(u64, u64)>,
 }
 impl Capture {
+    pub fn watching(&self) -> bool {
+        self.watch_at.is_some() && self.ready
+    }
+    pub fn expire_watch(&mut self) -> bool {
+        if self
+            .watch_at
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(1500))
+            && self.watch_busy.is_none()
+        {
+            self.watch_at = None;
+            return true;
+        }
+        false
+    }
     pub fn state(&self) -> &'static str {
         if !self.ready {
             "off"
@@ -37,6 +53,7 @@ impl Capture {
         emit(app, "host:screen", json!("off"))
     }
     pub fn handoff(&mut self, app: &App, held: bool) {
+        self.watch_at = None;
         self.generation += 1;
         self.frame = None;
         if self.ready {
@@ -142,10 +159,78 @@ fn draw_tile(img: &mut RgbImage, src: &RgbaImage, t: &V) -> Result<()> {
     Ok(())
 }
 pub async fn pixels(app: &App) -> Result<V> {
+    render(app, None).await
+}
+fn encode_watch(img: &RgbImage, width: u32) -> Result<Vec<u8>> {
+    ensure!(matches!(width, 640 | 960 | 1280));
+    for (size, quality) in [(width, 64), (width, 36), (640, 28), (480, 22)] {
+        let w = size.min(img.width());
+        let h = (img.height() * w / img.width()).clamp(1, 1080);
+        let small = image::imageops::resize(img, w, h, image::imageops::FilterType::Nearest);
+        let mut data = vec![];
+        JpegEncoder::new_with_quality(&mut data, quality).encode_image(&small)?;
+        if data.len() <= 98304 {
+            return Ok(data);
+        }
+    }
+    bail!("Live frame too large")
+}
+fn watch_allowed(session: &Session, capture: &Capture, visible: bool) -> bool {
+    session.authorize(Role::Host, "windows").is_ok() && capture.ready && visible
+}
+pub async fn watch(app: &App, width: u32) -> Result<V> {
+    ensure!(matches!(width, 640 | 960 | 1280));
+    let state = app.state::<State>();
+    let key = {
+        let mut c = state.lock().unwrap();
+        if !watch_allowed(&c.s, &c.capture, c.banner_ready) {
+            return Ok(V::Null);
+        }
+        ensure!(
+            c.s.running.is_empty()
+                && c.capture.watch_busy.is_none()
+                && !c
+                    .capture
+                    .watch_at
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
+        );
+        if !app
+            .get_webview_window("banner")
+            .is_some_and(|b| b.is_visible().unwrap_or(false))
+        {
+            return Ok(V::Null);
+        }
+        let new = !c.capture.watching();
+        c.capture.watch_at = Some(std::time::Instant::now());
+        if new && c.banner(app).is_err() {
+            c.capture.watch_at = None;
+            return Ok(V::Null);
+        }
+        c.capture.watch_busy = Some((c.epoch, c.capture.generation));
+        (c.epoch, c.capture.generation)
+    };
+    let frame = render(app, Some((key, width))).await;
+    let mut c = state.lock().unwrap();
+    if c.capture.watch_busy != Some(key) {
+        return Ok(V::Null);
+    }
+    c.capture.watch_busy = None;
+    if !watch_allowed(&c.s, &c.capture, c.banner_ready) || key != (c.epoch, c.capture.generation) {
+        return Ok(V::Null);
+    }
+    frame
+}
+async fn render(app: &App, watch: Option<((u64, u64), u32)>) -> Result<V> {
     let state = app.state::<State>();
     let (layout, generation, epoch) = {
         let c = state.lock().unwrap();
         c.s.authorize(c.s.role, "windows")?;
+        if let Some((key, _)) = watch {
+            ensure!(
+                watch_allowed(&c.s, &c.capture, c.banner_ready)
+                    && (c.epoch, c.capture.generation) == key
+            )
+        }
         ensure!(!c.capture.layout.is_null() && matches!(c.s.role, Role::Local | Role::Host));
         (c.capture.layout.clone(), c.capture.generation, c.epoch)
     };
@@ -168,6 +253,9 @@ pub async fn pixels(app: &App) -> Result<V> {
         }
         ensure!(arm()? == layout);
         let mut data = vec![];
+        if let Some((_, width)) = watch {
+            return encode_watch(&img, width);
+        }
         JpegEncoder::new_with_quality(&mut data, 86).encode_image(&img)?;
         Ok(data)
     })
@@ -215,6 +303,7 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
         let c = state.lock().unwrap();
         ensure!(c.epoch == epoch && c.capture.ready, "Share screens first");
     }
+    engine.check_photo(r)?;
     let win = if matches!(action, "point" | "photo") {
         foreground(&engine.live_windows().await?, r.get("windowId"))?
     } else {
@@ -334,6 +423,53 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
         return Ok(json!({"ok":true,"typed":!text.is_empty()}));
     }
     Ok(v)
+}
+#[test]
+fn live_view_needs_host_consent_and_status() {
+    let mut session = Session {
+        role: Role::Host,
+        grants: json!({"view":true}),
+        ..Default::default()
+    };
+    let mut cap = Capture::default();
+    assert!(!watch_allowed(&session, &cap, true));
+    cap.ready = true;
+    assert!(watch_allowed(&session, &cap, true));
+    assert!(!watch_allowed(&session, &cap, false));
+    cap.recording = true;
+    cap.watch_at = Some(std::time::Instant::now() - Duration::from_secs(2));
+    assert!(cap.expire_watch() && !cap.watching() && cap.recording);
+    session.owner = true;
+    assert!(!watch_allowed(&session, &cap, true));
+    session.owner = false;
+    session.paused = true;
+    assert!(!watch_allowed(&session, &cap, true));
+    session.paused = false;
+    for role in [Role::Local, Role::Inviting, Role::Helper, Role::Idle] {
+        session.role = role;
+        assert!(!watch_allowed(&session, &cap, true));
+    }
+    session.role = Role::Host;
+    session.grants = json!({"view":false});
+    assert!(!watch_allowed(&session, &cap, true));
+}
+#[test]
+fn bounded_live_jpeg() -> Result<()> {
+    let mut seed = 19u32;
+    let img = RgbImage::from_fn(1920, 1080, |_, _| {
+        image::Rgb(std::array::from_fn(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        }))
+    });
+    assert!(encode_watch(&img, 4096).is_err());
+    for width in [640, 960, 1280] {
+        let data = encode_watch(&img, width)?;
+        assert!(STANDARD.encode(&data).len() <= 131072);
+        let decoded = image::load_from_memory(&data)?;
+        assert!(decoded.width() <= width && decoded.height() <= 1080);
+    }
+    Ok(())
 }
 #[test]
 fn permissions() {

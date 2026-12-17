@@ -105,6 +105,8 @@ enum Role {
 }
 #[derive(Default)]
 struct Session {
+    fallback: Arc<Mutex<engine::PhotoGuard>>,
+    project: Option<PathBuf>,
     saved: V,
     role: Role,
     name: String,
@@ -181,6 +183,7 @@ struct Core {
     network: Result<V, String>,
     ready: bool,
     banner_ready: bool,
+    picking_folder: bool,
     endpoint: Option<ipc::Endpoint>,
     update: V,
 }
@@ -192,7 +195,10 @@ impl Core {
         self.epoch += 1;
         self.pending.clear();
         self.engine.revoke();
-        self.engine = Arc::new(engine::Engine::new(self.binary.clone()));
+        let mut next = engine::Engine::new(self.binary.clone());
+        next.project = self.s.project.clone();
+        next.fallback = self.s.fallback.clone();
+        self.engine = Arc::new(next);
         emit(app, "reset", V::Null)
     }
     fn sync_screen(&mut self, app: &App) -> Result<()> {
@@ -213,6 +219,7 @@ impl Core {
         self.recorder = Default::default();
         self.capture.stop(app);
         system::presence(app, false);
+        self.s.project = None;
         self.reset(app);
         system::overlay(app, false, false);
         self.s = Session::default();
@@ -265,7 +272,7 @@ impl Core {
         self.overlay(app, false);
         let running = s.running.values().next_back().copied().unwrap_or("");
         emit(app, "host:running", json!(running));
-        b.emit_to("banner","zoop",json!({"channel":"banner:state","data":{"activity":running,"helperName":s.name,"grants":s.grants,"collapsed":s.collapsed,"local":s.owner,"reconnecting":s.paused,"capture":if self.capture.recording{"Capturing"}else if self.capture.ready{"Sharing"}else{""},"resumeScreen":self.capture.state()}}))?;
+        b.emit_to("banner","zoop",json!({"channel":"banner:state","data":{"watching":self.capture.watching(),"activity":running,"helperName":s.name,"grants":s.grants,"collapsed":s.collapsed,"local":s.owner,"reconnecting":s.paused,"capture":if self.capture.recording{"Capturing"}else if self.capture.ready{"Sharing"}else{""},"resumeScreen":self.capture.state()}}))?;
         Ok(())
     }
     fn ask(
@@ -322,7 +329,7 @@ async fn agent(app: App, raw: &V) -> Result<V> {
                 return Ok(c.s.status(true));
             }
             ensure!(
-                c.s.role == Role::Idle && c.banner_ready,
+                c.s.role == Role::Idle && c.banner_ready && !c.picking_folder,
                 "Finish the active session or wait for startup"
             );
             let pending = c.ask(&app, "review", json!({}))?;
@@ -653,6 +660,52 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         let role = app.state::<State>().lock().unwrap().s.role;
         return recording::command(app, role, string(&a[0])).await;
     }
+    #[cfg(target_os = "macos")]
+    if ch == "host:project" {
+        let state = app.state::<State>();
+        let allowed = |c: &Core| {
+            system::safe()
+                && ((c.s.role == Role::Inviting
+                    && c.s.invite.as_ref().is_some_and(auth::Invite::checked))
+                    || (matches!(c.s.role, Role::Host | Role::Local)
+                        && c.s.grants["terminal"] == true
+                        && c.s.owner
+                        && !c.s.paused))
+        };
+        let epoch = {
+            let mut c = state.lock().unwrap();
+            ensure!(
+                allowed(&c) && !c.picking_folder,
+                "Take control and allow commands before choosing a folder."
+            );
+            if a[0] == true {
+                c.s.project = None;
+                return Ok(V::Null);
+            }
+            ensure!(a[0] == false, "Invalid picker request");
+            c.picking_folder = true;
+            c.epoch
+        };
+        let selected = system::project(app).await;
+        let mut c = state.lock().unwrap();
+        c.picking_folder = false;
+        ensure!(
+            c.epoch == epoch && allowed(&c),
+            "Session changed. Folder was not shared."
+        );
+        if let Some(path) = selected? {
+            ensure!(path.is_absolute() && !path.to_string_lossy().chars().any(char::is_control));
+            c.s.project = Some(path);
+        }
+        return Ok(json!(c.s.project.as_ref().map(|p| {
+            p.file_name()
+                .map_or_else(|| "/".into(), |n| n.to_string_lossy())
+        })));
+    }
+    if ch == "visual:watch" {
+        ensure!(a.as_array().is_some_and(|args| args.len() == 1));
+        return capture::watch(app, u32::try_from(a[0].as_u64().context("Invalid width")?)?).await;
+    }
     if ch == "visual:pixels" {
         return capture::pixels(app).await;
     }
@@ -663,6 +716,12 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
     let mut c = state.lock().unwrap();
     let text = string(&a[0]);
     let role = c.s.role;
+    if c.picking_folder
+        && (matches!(ch, "host:invite" | "host:approve" | "helper:join")
+            || (ch == "host:control" && a[0] == false))
+    {
+        bail!("Finish choosing a folder first.")
+    }
     match ch {
         "visual:arm" => {
             ensure!(matches!(role, Role::Local | Role::Host) && c.capture.layout.is_null());
@@ -713,6 +772,26 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             return Ok(
                 json!({"prefs":{"sounds":prefs["sounds"]!=false,"remember":prefs["remember"]!=false},"platform":if cfg!(windows){"win32"}else{"darwin"},"version":VERSION,"network":c.network.as_ref().ok().cloned().unwrap_or(json!({})),"networkError":c.network.as_ref().err(),"agentCommand":command()?}),
             );
+        }
+        #[cfg(target_os = "macos")]
+        "app:screenPermission" => {
+            #[link(name = "CoreGraphics", kind = "framework")]
+            unsafe extern "C" {
+                fn CGPreflightScreenCaptureAccess() -> bool;
+            }
+            return Ok(json!(if unsafe { CGPreflightScreenCaptureAccess() } {
+                "granted"
+            } else {
+                "unknown"
+            }));
+        }
+        #[cfg(target_os = "macos")]
+        "app:screenSettings" => {
+            std::process::Command::new("/usr/bin/open")
+                .arg(
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                )
+                .spawn()?;
         }
         "app:accessibility" => return Ok(json!(accessible())),
         "app:accessibility:open" => {
@@ -815,6 +894,9 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                     return Err(e);
                 }
             };
+            if grants(&a[2])["terminal"] != true {
+                c.s.project = None;
+            }
             c.reset(app);
             c.s.role = Role::Host;
             system::presence(app, true);
@@ -931,6 +1013,9 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             if ch.ends_with(":grants") {
                 let before = c.s.grants.clone();
                 c.s.grants = grants(&a[0]);
+                if c.s.grants["terminal"] != true {
+                    c.s.project = None;
+                }
                 let reduced = ["view", "interact", "terminal", "terminalSession"]
                     .iter()
                     .any(|k| before[*k] == true && c.s.grants[*k] != true);
@@ -1183,6 +1268,7 @@ fn start() -> Result<()> {
         history: Default::default(),
         ready: false,
         banner_ready: false,
+        picking_folder: false,
         endpoint: None,
         update: json!({"phase":"idle"}),
     };
@@ -1258,6 +1344,9 @@ fn start() -> Result<()> {
                     let mut c = state.lock().unwrap();
                     system::poll(&a, &mut c);
                     c.engine.tick();
+                    if c.capture.expire_watch() && c.s.role == Role::Host {
+                        let _ = c.banner(&a);
+                    }
                     if c.s.expires > 0 && now() >= c.s.expires {
                         c.end(&a);
                         emit(&a, "host:forceEnd", V::Null)

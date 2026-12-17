@@ -124,6 +124,9 @@ async fn pinned_loopback_disconnect() -> Result<()> {
         }
         previous = Some((host.id(), host.addr()));
         let helper = make(seed, "helper").await?;
+        // The same two-byte transport envelope carries commands and Watch.
+        let request = format!("m{}", json!({"t":"watch","id":1,"width":960}));
+        let reply = format!("m{}", json!({"t":"watched","id":1,"error":"busy"}));
         let payload = if round == 0 {
             b"\0\x03one"
         } else {
@@ -138,6 +141,14 @@ async fn pinned_loopback_disconnect() -> Result<()> {
                 rx.read_exact(&mut data).await?;
                 ensure!(&data == payload);
                 tx.write_all(b"\0\x03ack").await?;
+                let mut size = [0; 2];
+                rx.read_exact(&mut size).await?;
+                ensure!(u16::from_be_bytes(size) as usize == request.len());
+                let mut watch = vec![0; request.len()];
+                rx.read_exact(&mut watch).await?;
+                ensure!(watch == request.as_bytes());
+                tx.write_all(&(reply.len() as u16).to_be_bytes()).await?;
+                tx.write_all(reply.as_bytes()).await?;
                 let mut next = [0; 1];
                 ensure!(rx.read_exact(&mut next).await.is_err());
                 Ok::<_, anyhow::Error>(())
@@ -150,6 +161,14 @@ async fn pinned_loopback_disconnect() -> Result<()> {
                 let mut data = [0; 5];
                 rx.read_exact(&mut data).await?;
                 ensure!(&data == b"\0\x03ack");
+                tx.write_all(&(request.len() as u16).to_be_bytes()).await?;
+                tx.write_all(request.as_bytes()).await?;
+                let mut size = [0; 2];
+                rx.read_exact(&mut size).await?;
+                ensure!(u16::from_be_bytes(size) as usize == reply.len());
+                let mut watch = vec![0; reply.len()];
+                rx.read_exact(&mut watch).await?;
+                ensure!(watch == reply.as_bytes());
                 c.close(0u32.into(), b"outage");
                 Ok::<_, anyhow::Error>(())
             };

@@ -84,7 +84,7 @@ export function bannerSentence(helper: string, grants: Partial<Grants> | undefin
 
 let owner=false;
 let sharing=false;
-function render(state: { local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; resumeScreen?: string; running?: boolean; activity?: string }): void {
+function render(state: { watching?:boolean; local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; resumeScreen?: string; running?: boolean; activity?: string }): void {
   const helper = oneLineName(state.helperName);
   const allowed = grantChips(state.grants);
   const reconnecting = state.reconnecting === true;
@@ -111,7 +111,7 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
   // "<name> can [See] [Use apps]": the live dot already says someone is connected.
   // Paused: "<name> is reconnecting…" with no chips, so nothing claims access is live.
   const activity=status.chips && state.activity ? oneLineName(state.activity) : '';
-  $('verb').textContent = activity || (state.running && status.chips ? '· Shell' : status.verb);
+  $('verb').textContent = (state.watching && status.chips ? 'Watching · ' : '') + (activity || (state.running && status.chips ? '· Shell' : status.verb));
   $('grants').hidden = !status.chips || !!activity;
   $('name').hidden=!!activity;
   $('verb').setAttribute('aria-live','polite');

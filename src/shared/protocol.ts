@@ -68,7 +68,7 @@ export function parseEngineRequest(input: unknown): EngineRequest {
       if (!Array.isArray(steps) || !steps.length || steps.length > 12) throw new ProtocolError('Use 1–12 steps.');
       const clean = steps.map((step,i) => {
         // Check the allowlist before parsing to exclude recursion and privileged operations.
-        if (!step || !batchOps.includes(step.op)) throw new ProtocolError('Unsupported batch action.');
+        if (!step || !batchOps.includes(step.op) || (step.op==='window' && step.action==='quit')) throw new ProtocolError('Unsupported batch action.');
         if ((step.op === 'snapshot' || step.op === 'windows') && i !== steps.length-1)
           throw new ProtocolError('Only the final step can read windows or take a snapshot.');
         return parseEngineRequest(step) as BatchStep;
@@ -150,7 +150,7 @@ export function describeRequest(r: EngineRequest): string {
     case 'shell': return r.action==='line' ? commandSummary('Interactive',r.line??'') : 'Interactive terminal · ' + r.action;
     case 'launch': return 'Open ' + r.app;
     case 'batch': return 'Sequence · ' + r.steps.map(step => step.op).join(' → ');
-    case 'window': return 'Window · ' + r.action + ' ' + r.windowId;
+    case 'window': return r.action==='quit'?'Request quit · '+r.expectedApp:'Window · ' + r.action + ' ' + r.windowId;
     case 'surface': return 'Open ' + r.surface;
     case 'press': return 'Sent a key to window ' + r.windowId;
     case 'rightClick': return 'Opened context menu for ' + r.ref;
@@ -181,9 +181,10 @@ export function parseScreenState(raw: unknown): ScreenState | undefined {
 }
 
 export type PeerMessage =
+  | import('./watch').WatchMessage
   | { t: 'screen'; state: ScreenState }
-  | { t: 'hello'; v: number; name: string; proof: string; remember?: boolean }
-  | { t: 'welcome'; screen?: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string }
+  | { t: 'hello'; liveView?:1; v: number; name: string; proof: string; remember?: boolean }
+  | { t: 'welcome'; liveView?:1; screen?: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string }
   | { t: 'deny'; reason: string }
   // `sync` marks the host's answer to a helper's `sync`: the current grants after a recovery.
   | { t: 'grants'; grants: Grants; sync?: true }

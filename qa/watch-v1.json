@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "maxEncodedBytes": 131072,
+  "widths": [640, 960, 1280],
+  "valid": [
+    {"t":"watch","id":1,"width":640},
+    {"t":"watch","id":2,"width":960},
+    {"t":"watch","id":2147483647,"width":1280}
+  ],
+  "invalid": [
+    {"t":"watch","id":0,"width":640},
+    {"t":"watch","id":1.5,"width":640},
+    {"t":"watch","id":2147483648,"width":640},
+    {"t":"watch","id":1,"width":1920},
+    {"t":"watch","id":"1","width":960},
+    {"t":"watch","id":1,"width":640,"save":true},
+    {"t":"req","id":1,"width":640}
+  ],
+  "errors":["off","busy","unavailable"]
+}

@@ -36,7 +36,7 @@ impl Shell {
     pub fn expired(&self) -> bool {
         self.last.elapsed() >= Duration::from_secs(300)
     }
-    fn open() -> Result<Self> {
+    fn open(project: Option<&Path>) -> Result<Self> {
         let pair = native_pty_system().openpty(PtySize {
             rows: 36,
             cols: 120,
@@ -52,7 +52,7 @@ impl Shell {
         #[cfg(unix)]
         cmd.arg("-f");
         cmd.env_clear();
-        for (k, v) in engine::environment() {
+        for (k, v) in engine::command_environment(project) {
             cmd.env(k, v)
         }
         cmd.cwd(dirs::home_dir().context("No home")?);
@@ -109,7 +109,12 @@ impl Shell {
         })
     }
 }
-pub async fn run(shell: &Mutex<Option<Shell>>, r: &V, cancel: &watch::Sender<bool>) -> Result<V> {
+pub async fn run(
+    shell: &Mutex<Option<Shell>>,
+    r: &V,
+    cancel: &watch::Sender<bool>,
+    project: Option<&Path>,
+) -> Result<V> {
     let mut watch = cancel.subscribe();
     let action = string(&r["action"]);
     let id = {
@@ -120,11 +125,10 @@ pub async fn run(shell: &Mutex<Option<Shell>>, r: &V, cancel: &watch::Sender<boo
         }
         if action == "open" {
             ensure!(state.is_none(), "Shell already open");
-            *state = Some(Shell::open()?)
+            *state = Some(Shell::open(project)?)
         }
-        let s = state.as_mut().context("Shell closed")?;
-        ensure!(action == "open" || r["id"] == s.id);
-        s.last = std::time::Instant::now();
+        let s=state.as_mut().filter(|s|action=="open" || r["id"]==s.id)
+            .context("Interactive terminal expired or closed. Inspect previous work before opening another. Do not replay commands.")?;
         match action {
             "close" => {
                 state.take();
@@ -145,6 +149,7 @@ pub async fn run(shell: &Mutex<Option<Shell>>, r: &V, cancel: &watch::Sender<boo
             "read" | "open" => {}
             _ => bail!("Invalid shell action"),
         };
+        s.last = std::time::Instant::now();
         s.id.clone()
     };
     tokio::select! {_=watch.changed()=>bail!("Shell revoked"),_=tokio::time::sleep(Duration::from_millis(r["waitMs"].as_u64().unwrap_or(400).min(5000)))=>{}}
@@ -164,5 +169,7 @@ pub async fn run(shell: &Mutex<Option<Shell>>, r: &V, cancel: &watch::Sender<boo
     if exit.is_some() {
         state.take();
     }
-    Ok(json!({"ok":true,"id":id,"exitCode":exit,"output":text,"truncated":output.truncated}))
+    Ok(
+        json!({"ok":true,"id":id,"idleTimeoutMs":300000,"exitCode":exit,"output":text,"truncated":output.truncated}),
+    )
 }

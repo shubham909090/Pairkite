@@ -249,14 +249,22 @@
             <span class="grant-text"><strong>See your windows</strong><small>Includes windows in the background</small></span>
             <input type="checkbox" class="switch" id="g-view" checked />
           </label>
+          <div class="mac-access" id="g-access" hidden>
+            <span>macOS needs Accessibility to read apps.</span>
+            <button type="button" class="link" id="g-ax">Open Settings</button>
+          </div>
           <label class="grant risk">
             <span class="grant-text"><strong>Use your apps</strong><small>Can click, type or delete, including in Terminal</small></span>
             <input type="checkbox" class="switch" id="g-interact" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Share screens</strong><small>All displays · Photos and silent clips up to 15 seconds</small></span>
+            <span class="grant-text"><strong>Share screens</strong><small>All displays · Live view, photos and short clips</small></span>
             <input type="checkbox" class="switch" id="g-share" />
           </label>
+          <div class="mac-access" id="g-screen-permission" hidden>
+            <span>macOS needs Screen Recording to show your screen.</span>
+            <button class="link" id="g-screen-settings" type="button">Open Settings</button>
+          </div>
           <label class="grant sub risk">
             <span class="grant-text"><strong>Allow recording</strong><small>During this share · Silent videos of all displays</small></span>
             <input type="checkbox" class="switch" id="g-video" />
@@ -269,6 +277,11 @@
             <span class="grant-text"><strong>For this session</strong><small id="g-session-note">No prompts until the session ends</small></span>
             <input type="checkbox" class="switch" id="g-session" checked />
           </label>
+          <p class="quiet-line" id="g-folder-help" hidden>New commands get this path in ZOOP_PROJECT. macOS may ask separately for Files &amp; Folders or Automation. Only approve intended access.</p>
+          <div class="mac-access" id="g-folder" hidden>
+            <span id="g-folder-name">Project folder · Optional</span>
+            <button type="button" class="link" id="g-choose">Choose folder</button>
+          </div>
         </fieldset>
         <label class="grant remember" id="g-remember-row">
           <span class="grant-text"><strong>Remember this helper</strong></span>
@@ -301,12 +314,16 @@
             <span class="grant-text"><strong>See your windows</strong></span>
             <input type="checkbox" class="switch" id="a-view" />
           </label>
+          <div class="mac-access" id="a-access" hidden>
+            <span>macOS needs Accessibility to read apps.</span>
+            <button type="button" class="link" id="a-ax">Open Settings</button>
+          </div>
           <label class="grant risk">
             <span class="grant-text"><strong>Use your apps</strong><small>Can click, type or delete, including in Terminal</small></span>
             <input type="checkbox" class="switch" id="a-interact" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Share screens</strong><small id="share-destination">All displays · Photos and clips stay on their computer</small></span>
+            <span class="grant-text"><strong>Share screens</strong><small id="share-destination">Live view · Photos and clips stay on their computer</small></span>
             <input type="checkbox" class="switch" id="a-share" />
           </label>
           <label class="grant sub risk" id="video-permission">
@@ -321,9 +338,15 @@
             <span class="grant-text"><strong>For this session</strong><small id="a-session-note">No prompts until the session ends</small></span>
             <input type="checkbox" class="switch" id="a-session" checked />
           </label>
+          <p class="quiet-line" id="a-folder-help" hidden>New commands get this path in ZOOP_PROJECT. macOS may ask separately for Files &amp; Folders or Automation. Only approve intended access.</p>
+          <div class="mac-access" id="a-folder" hidden>
+            <span id="a-folder-name">Project folder · Optional</span>
+            <button type="button" class="link" id="a-choose">Choose folder</button>
+          </div>
         </fieldset>
         <p id="run-now" class="quiet-line" role="status" hidden></p>
         <p class="quiet-line" role="status" id="pick-status" hidden></p>
+        <button type="button" id="a-screen-settings" class="link" hidden>Screen Recording settings</button>
         <p class="quiet-line" id="active-saved-note" hidden></p>
         <details class="log card" open>
           <summary>Activity</summary>
@@ -364,7 +387,16 @@
           </div>
         </details>
         <p id="screen-status" class="quiet-line" role="status" hidden></p>
-        <button class="link" id="video-control">Record session</button>
+        <div class="watch-actions">
+          <button class="secondary small-btn" id="watch-live" hidden disabled>Watch live</button>
+          <button class="link" id="video-control">Record session</button>
+        </div>
+        <p class="quiet-line" id="watch-error" role="status" hidden></p>
+        <dialog id="watch-viewer" aria-label="Live screen">
+          <div><strong>Live · View only</strong><button class="link" id="watch-close" autofocus>Close</button></div>
+          <p id="watch-note" role="status">Connecting…</p>
+          <canvas id="watch-frame" hidden></canvas>
+        </dialog>
         <p id="video-result" class="quiet-line" role="status" hidden></p>
         <button class="secondary big" id="helper-end">Disconnect</button>
         <p class="quiet-line" id="history-warning" hidden>History could not be saved. Check your storage.</p>

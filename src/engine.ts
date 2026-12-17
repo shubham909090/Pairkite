@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { privateControl, ownerHint } from './shared/privateInput';
 import { isTabNavigation, navigation, type Navigation } from './shared/navigation';
 // Host-side engine for attended remote support.
 //
@@ -48,6 +49,8 @@ export type EngineRequest = Navigation
 export interface EngineOptions {
   /** Absolute path to the bundled agent-desktop executable. */
   binary: string;
+  project?:()=>string|undefined;
+  quitHelper?:string;
   launchInstalled?: (name: string) => Promise<string>;
   /** Local approval of the exact command text. Anything but `true` denies. */
   confirmCommand: (command: string) => Promise<boolean>;
@@ -363,6 +366,10 @@ function pickError(env: Record<string, unknown>): Result {
     code: typeof e.code === "string" ? e.code : "DESKTOP_ERROR",
     message: clip(e.message, 1000) ?? "agent-desktop reported an error.",
   };
+  if(error.code==='POLICY_DENIED' && /--force/.test(error.message))
+    error.message='This shortcut is blocked. Zoop does not support force. Check the target and use a supported action.';
+  if(error.code==='PERM_DENIED' && /AXFrontmost|Accessibility/i.test(error.message))
+    error.message+=' On the Mac being helped, open Settings from Zoop and enable Accessibility for the running app. Recheck before continuing.';
   if (error.code === 'AMBIGUOUS_TARGET') {
     error.message += ' Do not retry the same ref. For scrolling use PageDown or PageUp in the focused window. For a visible control use a fresh shared photo and confirm its position first.';
   }
@@ -371,7 +378,7 @@ function pickError(env: Record<string, unknown>): Result {
   if (error.code === 'ACTION_FAILED' && /does not hold keyboard focus.*no key was sent/i.test(error.message))
     error.message += ' Check the target, then batch focus and press on that window.';
   const suggestion = clip(e.suggestion, 1000);
-  if (suggestion) error.suggestion = suggestion;
+  if (suggestion && !suggestion.includes('--force')) error.suggestion = suggestion;
   if (typeof disposition.delivery === "string") error.delivery = disposition.delivery;
   // Only "safe" means nothing was sent; anything else must be re-observed first.
   error.retry = disposition.retry === "safe" ? "safe" : "unsafe";
@@ -413,7 +420,8 @@ interface Control {
   depth: number;
 }
 
-function flattenTree(tree: unknown, refs: Set<string>, query?:string): { controls: Control[]; omitted: number } {
+function flattenTree(tree: unknown, refs: Set<string>, query?:string): { controls: Control[]; omitted: number; ownerInputRequired:boolean } {
+  let ownerInputRequired=false;
   const controls: Control[] = [];
   const normalized = (v:string) => v.toLowerCase().replace(/\r\n?/g,"\n");
   const needle = query && normalized(query);
@@ -422,6 +430,13 @@ function flattenTree(tree: unknown, refs: Set<string>, query?:string): { control
   const walk = (node: unknown, depth: number) => {
     if (node === null || typeof node !== "object") return;
     const n = node as Record<string, unknown>;
+    // Do not expose flagged password fields, even through search, child text
+    // or a guessed ref. Unmarked fields and shared pixels still require care.
+    if(privateControl(n)){
+      ownerInputRequired=true;
+      if(!needle && controls.length<LIMITS.controls)controls.push({role:'protected',name:'Owner input required',depth});
+      return;
+    }
     const ref = typeof n.ref_id === "string" && REF_RE.test(n.ref_id) ? n.ref_id : undefined;
     const excerpt = (v:unknown, limit:number=LIMITS.stringChars) => {
       if (needle && typeof v==="string" && v.length>limit) {
@@ -456,7 +471,7 @@ function flattenTree(tree: unknown, refs: Set<string>, query?:string): { control
     if (Array.isArray(n.children)) for (const child of n.children) walk(child, depth + 1);
   };
   walk(tree, 0);
-  return { controls, omitted };
+  return { controls, omitted, ownerInputRequired };
 }
 
 // ---------- engine ----------
@@ -814,6 +829,28 @@ export function createEngine(options: EngineOptions): Engine {
           const previous = currentSnapshot.get(windowId);
           if (previous) snapshotRefs.delete(previous);
           currentSnapshot.delete(windowId);
+          if(action==='quit'){
+            if(!options.quitHelper)refuse('UNSUPPORTED','App quit requires an updated Mac host.');
+            if(win.app!==req.expectedApp || !/^w-[1-9][0-9]*$/.test(windowId) ||
+               listed.visible.some(w=>w.app===win.app && w.pid!==win.pid))
+              refuse('TARGET_MISMATCH','Check the exact app and window. No quit request was sent.');
+            for(const w of listed.visible){
+              if(w.pid!==win.pid)continue;
+              const id=String(w.windowId);
+              const snapshot=currentSnapshot.get(id);
+              if(snapshot)snapshotRefs.delete(snapshot);
+              currentSnapshot.delete(id);
+            }
+            if(closed)refuse('ENGINE_CLOSED','Session ended.');
+            const outcome=await runBounded(options.quitHelper,['--quit',windowId.slice(2),String(win.pid),req.expectedApp],
+              {env:desktopEnv,cwd:home,timeoutMs:4000,maxBytes:128,track:children});
+            const status=outcome.stdout.toString().trim();
+            if(outcome.exitCode!==0 || (status!=='confirmed' && status!=='pending')){
+              if(outcome.exitCode===2)refuse('TARGET_MISMATCH','Check the window, exact app and Accessibility. No quit request was sent.');
+              refuse('STATE_UNCONFIRMED','Quit not confirmed. Check for a save dialog or changed target before continuing.');
+            }
+            return {ok:true,action,windowId,app:win.app,confirmed:status==='confirmed',pending:status==='pending'};
+          }
           if ((action === "focus" && win.focused===true) ||
               (action === "minimize" && win.minimized===true) ||
               (action === "restore" && win.minimized===false)) {
@@ -842,6 +879,9 @@ export function createEngine(options: EngineOptions): Engine {
               break;
             }
             if (!result.ok) continue;
+            if(process.platform==='darwin' && action==='restore' && state && state.app===win.app &&
+               state.focused===true && state.minimized===undefined)
+              return {ok:true,action,windowId,window:state,next:"Window is focused. Take a new snapshot."};
             if (state && (action === "focus" ? state.focused === true : state.minimized === (action === "minimize")))
               return { ok:true, action, windowId, window:state, next:"Take a fresh snapshot before using controls." };
           }
@@ -992,7 +1032,7 @@ export function createEngine(options: EngineOptions): Engine {
           if (panel && (panels.get(windowId) !== panel || d.app !== panel.app || d.identity_unproven === true))
             refuse("WINDOW_NOT_AVAILABLE", "The system panel changed. Open it again before acting.");
           const refs = new Set<string>();
-          const { controls, omitted } = flattenTree(d.tree, refs, req.query);
+          const { controls, omitted, ownerInputRequired } = flattenTree(d.tree, refs, req.query);
           for (const r of refs) if (!r.startsWith(`@${snapshotId}:`)) refs.delete(r);
           if (snapshotRefs.has(snapshotId)) refuse("DESKTOP_BAD_OUTPUT", "The native snapshot ID is already in use.");
           const previous = currentSnapshot.get(windowId);
@@ -1034,6 +1074,11 @@ export function createEngine(options: EngineOptions): Engine {
             out.complete = false;
             out.toolbarOnly = true;
             out.note = "Browser controls only. Wait for the tab or use a shared photo. Do not reload unsaved work.";
+          }
+          if(ownerInputRequired){
+            out.ownerInputRequired=true;
+            out.next=ownerHint;
+            if(toolbarOnly)out.note='Browser controls only.';
           }
           return out;
         });
@@ -1079,8 +1124,13 @@ export function createEngine(options: EngineOptions): Engine {
       if (closed) refuse("ENGINE_CLOSED", "The support session ended. The command did not run.");
       if (!approved) return { ok: false, error: { code: "COMMAND_DENIED", message: "The person at this computer did not approve the command. It did not run." } };
       const { file, args, input } = userShell(command);
+      const env=cleanEnv({});
+      delete env.ZOOP_PROJECT;
+      const project=options.project?.();
+      if(project)env.ZOOP_PROJECT=project;
+      if(process.platform==='darwin')env.PATH=[env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin','/opt/homebrew/bin','/usr/local/bin'].join(':');
       const outcome = await runBounded(file, args, {
-        env: cleanEnv({}),
+        env,
         cwd: homedir(),
         input,
         timeoutMs: terminalTimeoutMs,
@@ -1102,6 +1152,8 @@ export function createEngine(options: EngineOptions): Engine {
           notes.push("Windows could not place this command in a job object, so processes it started in the background may still be running.");
         }
       }
+      if(process.platform==='darwin' && /operation not permitted|permission denied/i.test(stderr))
+        notes.push("Check the exact path and file permissions. For protected Mac folders, ask the owner to choose the project in Zoop or check Files & Folders in Privacy & Security. Avoid scanning other folders.");
       if (outcome.timedOut) notes.push(`The command did not finish within ${Math.round(terminalTimeoutMs / 1000)} s and was stopped; it may have partly run.`);
       if (outcome.leftovers) notes.push("The command left background processes running; they were stopped when it ended.");
       if (outcome.pipesHeld) notes.push("A process the command started is outside its process group or job and may still be running; output it writes from now on is not collected.");

@@ -22,7 +22,35 @@ impl std::fmt::Display for BatchFailure {
     }
 }
 impl std::error::Error for BatchFailure {}
+// Independent of the 16-window ref cache. Eviction, partial reads, handoff
+// and resync must never turn a protected read into an automatic photo.
+#[derive(Default)]
+pub struct PhotoGuard {
+    blocked: HashSet<String>,
+    full: bool,
+}
+impl PhotoGuard {
+    fn observe(&mut self, id: &str, private: bool, complete: bool) {
+        if private {
+            if self.blocked.len() < 128 {
+                self.blocked.insert(id.to_owned());
+            } else if !self.blocked.contains(id) {
+                self.full = true;
+            }
+        } else if complete {
+            self.blocked.remove(id);
+        }
+    }
+}
+fn private_search(value: &str) -> bool {
+    static SECRET: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?i)\b(pass(word|phrase|code)s?|verification[ _-]?code|security[ _-]?code|one[ _-]?time[ _-]?(code|password)|(2fa|mfa|auth(entication)?)[ _-]?code|otp|pin)\b|^(code|(ax)?(protected|secure[ _-]?text([ _-]?field)?|password([ _-]?(field|text|box))?))$").unwrap()
+    });
+    SECRET.is_match(value.trim())
+}
 pub struct Engine {
+    pub fallback: Arc<Mutex<PhotoGuard>>,
+    pub project: Option<PathBuf>,
     binary: PathBuf,
     pool: Semaphore,
     panels: Mutex<HashMap<String, V>>,
@@ -47,6 +75,8 @@ struct Window {
 impl Engine {
     pub fn new(binary: PathBuf) -> Self {
         Self {
+            project: None,
+            fallback: Default::default(),
             binary,
             pool: Semaphore::new(3),
             panels: Default::default(),
@@ -62,6 +92,18 @@ impl Engine {
             cancel: watch::channel(false).0,
             shell: Mutex::default(),
         }
+    }
+    pub fn check_photo(&self, request: &V) -> Result<()> {
+        if request["action"] == "photo"
+            && let Some(target) = request.get("windowId")
+        {
+            let guard = self.fallback.lock().unwrap();
+            ensure!(
+                !guard.full && !guard.blocked.contains(string(target)),
+                "Owner input required. Take control before private entry. No photo taken."
+            );
+        }
+        Ok(())
     }
     pub fn tick(&self) {
         let Ok(mut s) = self.shell.try_lock() else {
@@ -171,12 +213,36 @@ impl Engine {
         };
         self.check()?;
         if terminal {
-            return Ok(
-                json!({"ok":true,"exitCode":status.code(),"stdout":stdout,"stderr":stderr,"stdoutTruncated":trunc,"stderrTruncated":errtrunc,"timedOut":false,"durationMs":start.elapsed().as_millis()}),
-            );
+            let denied = cfg!(target_os = "macos")
+                && ["operation not permitted", "permission denied"]
+                    .iter()
+                    .any(|p| stderr.to_lowercase().contains(p));
+            let mut result = json!({"ok":true,"exitCode":status.code(),"stdout":stdout,"stderr":stderr,"stdoutTruncated":trunc,"stderrTruncated":errtrunc,"timedOut":false,"durationMs":start.elapsed().as_millis()});
+            if denied {
+                result["next"] = json!(
+                    "Check the exact path and file permissions. Ask the owner to choose the project or review Files & Folders. Do not scan other folders or request broad access."
+                );
+            }
+            return Ok(result);
         }
         ensure!(!trunc, "Desktop output limit exceeded");
         let reply: V = serde_json::from_str(&stdout).context("Invalid desktop response")?;
+        if reply["ok"] != true {
+            let message = string(&reply["error"]["message"]);
+            let code = string(&reply["error"]["code"]);
+            if cfg!(target_os = "macos")
+                && (code == "PERM_DENIED" || message.contains("AXFrontmost"))
+            {
+                bail!(
+                    "macOS denied Accessibility for this action ({code}). Session grants are separate. Check Zoop in Privacy & Security → Accessibility, dismiss protected prompts locally, then inspect the exact window again. A transient denial can occur even with permission. Do not replay or use --force."
+                )
+            }
+            if message.contains("--force") {
+                bail!(
+                    "Action blocked by the desktop safety check. Do not force or substitute a shortcut. Inspect the target and ask the owner if needed."
+                )
+            }
+        }
         ensure!(
             reply["ok"] == true,
             "{} ({})",
@@ -277,6 +343,13 @@ impl Engine {
     async fn one(&self, r: &V) -> Result<V> {
         self.check()?;
         let op = string(&r["op"]);
+        ensure!(r.get("force").is_none(), "Force is not supported");
+        if op == "press" {
+            ensure!(
+                !crate::validation::quit_shortcut(string(&r["key"])),
+                "Use window quit with the exact Mac app name for a requested app quit. Never force."
+            );
+        }
         if op == "launch" {
             let app = string(&r["app"]);
             ensure!(
@@ -417,6 +490,10 @@ impl Engine {
             }
         };
         let mut w = slot.lock().await;
+        let sensitive_search = op == "snapshot" && private_search(string(&r["query"]));
+        if sensitive_search {
+            self.fallback.lock().unwrap().observe(&id, true, false);
+        }
         if by_ref {
             ensure!(
                 w.refs.contains(reference),
@@ -548,7 +625,7 @@ impl Engine {
                     scopes.insert(sid.into(), id.clone());
                 }
                 let mut controls = vec![];
-                flatten(
+                let owner_input = flatten(
                     &d["tree"],
                     0,
                     &mut controls,
@@ -560,6 +637,17 @@ impl Engine {
                     },
                     &string(&r["query"]).to_lowercase(),
                 );
+                let owner_input = owner_input || sensitive_search;
+                let complete = !owner_input
+                    && d["complete"] == true
+                    && d["identity_unproven"] != true
+                    && !controls.is_empty()
+                    && controls.len() < 600;
+                {
+                    let mut guard = self.fallback.lock().unwrap();
+                    self.check()?;
+                    guard.observe(&id, owner_input, complete);
+                }
                 // A backend may reuse a ref for two accessible items. Never dispatch
                 // an action to either, even if the caller filtered out one label.
                 for rf in duplicate_refs(&d["tree"]) {
@@ -610,7 +698,7 @@ impl Engine {
                     }
                 }
                 return Ok(
-                    json!({"ok":true,"batchVerify":true,"contentMissing":thin,"readRetried":retried,"next":if thin{"Check the exact window and refresh a scoped snapshot. Only use a fresh photo with approved screen sharing. Never guess a target."}else{"Use only refs from this snapshot."},"windowId":id,"snapshotId":sid,"title":win["title"],"app":win["app"],"complete":!thin&&d["complete"]==true&&controls.len()<600,"identityUnproven":d["identity_unproven"]==true,"controls":controls}),
+                    json!({"ok":true,"batchVerify":true,"ownerInputRequired":owner_input,"contentMissing":thin,"readRetried":retried,"next":if owner_input{"Let the owner take control for private input. Do not capture or type credentials."}else if thin{"Check the exact window and refresh a scoped snapshot. Only use a fresh photo with approved screen sharing. Never guess a target."}else{"Use only refs from this snapshot."},"windowId":id,"snapshotId":sid,"title":win["title"],"app":win["app"],"complete":!thin&&d["complete"]==true&&controls.len()<600,"identityUnproven":d["identity_unproven"]==true,"controls":controls}),
                 );
             }
         }
@@ -618,6 +706,40 @@ impl Engine {
             "window" => {
                 w.refs.clear();
                 let act = string(&r["action"]);
+                if act == "quit" {
+                    #[cfg(windows)]
+                    bail!("Normal app quit requires an updated macOS host.");
+                    #[cfg(target_os = "macos")]
+                    {
+                        let expected = quit_target(r, &wins, win)?;
+                        // Invalidate every known ref for the process even on pending quit.
+                        for (_, other) in self.windows.lock().unwrap().iter() {
+                            if let Ok(mut s) = other.try_lock()
+                                && s.owner.as_ref().is_some_and(|o| o.0 == owner.0)
+                            {
+                                s.refs.clear()
+                            }
+                        }
+                        self.check()?;
+                        let mut cmd = Command::new(self.binary.with_file_name("PairkitePoint"));
+                        cmd.args(["--quit", &id[2..], &owner.0.to_string(), expected])
+                            .env_clear()
+                            .envs(environment())
+                            .current_dir(&home);
+                        let outcome = tokio::time::timeout(
+                            Duration::from_secs(5),
+                            self.process(cmd, "", true),
+                        )
+                        .await
+                        .context(
+                            "Quit status unknown. Inspect before continuing. Do not repeat.",
+                        )??;
+                        let confirmed = quit_confirmed(&outcome)?;
+                        return Ok(
+                            json!({"ok":true,"action":act,"windowId":id,"app":expected,"confirmed":confirmed,"pending":!confirmed}),
+                        );
+                    }
+                }
                 let command = match act {
                     "focus" => "focus-window",
                     "restore" | "minimize" => act,
@@ -638,6 +760,16 @@ impl Engine {
                         state["pid"] == owner.0 && state["app"] == owner.1,
                         "Window changed"
                     );
+                    if cfg!(target_os = "macos")
+                        && act == "restore"
+                        && state["minimized"].is_null()
+                        && focused(&after, state)
+                        && !protected(state)
+                    {
+                        return Ok(
+                            json!({"ok":true,"window":state,"windowId":id,"action":act,"next":"Window is focused. Minimize state unavailable. Inspect again."}),
+                        );
+                    }
                     if (act == "focus" && focused(&after, state))
                         || (act != "focus" && state["minimized"] == (act == "minimize"))
                     {
@@ -761,12 +893,12 @@ impl Engine {
                 cmd.args(["-f", "-s"])
                     .current_dir(dirs::home_dir().context("Home unavailable")?)
                     .env_clear()
-                    .envs(environment());
+                    .envs(command_environment(self.project.as_deref()));
                 return self.process(cmd, command, true).await;
             }
         }
         if op == "shell" {
-            return crate::shell::run(&self.shell, r, &self.cancel).await;
+            return crate::shell::run(&self.shell, r, &self.cancel, self.project.as_deref()).await;
         }
         if matches!(op, "status" | "windows" | "snapshot") {
             let _reads = self.inventory.read().await;
@@ -780,6 +912,27 @@ impl Engine {
         }
         let start = Instant::now();
         let steps = validate_batch(r)?;
+        // Reject known invalidation before dispatching even the first step.
+        // Never bind a pre-focus ref to a refreshed tree by position.
+        {
+            let scopes = self.scopes.lock().unwrap();
+            let mut changed = HashSet::new();
+            for step in steps {
+                if matches!(string(&step["op"]), "window" | "press") {
+                    changed.insert(string(&step["windowId"]));
+                } else if let Some((sid, _)) = string(&step["ref"])
+                    .strip_prefix('@')
+                    .and_then(|s| s.split_once(":e"))
+                {
+                    ensure!(
+                        !scopes
+                            .get(sid)
+                            .is_some_and(|id| changed.contains(id.as_str())),
+                        "Focus or keyboard input invalidates this reference (STALE_REF). Nothing ran. End the batch with a fresh snapshot."
+                    );
+                }
+            }
+        }
         let mut results: Vec<V> = vec![];
         for (i, step) in steps.iter().enumerate() {
             let mut s = step.clone();
@@ -840,6 +993,36 @@ impl Engine {
         Ok(result)
     }
 }
+pub fn command_environment(project: Option<&Path>) -> Vec<(String, String)> {
+    let mut env: Vec<_> = environment().collect();
+    #[cfg(target_os = "macos")]
+    {
+        let mut paths = Vec::new();
+        if let Some((_, path)) = env.iter().find(|(k, _)| k == "PATH") {
+            for part in path.split(':').filter(|p| p.starts_with('/')) {
+                paths.push(part.to_owned());
+            }
+        }
+        for path in [
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        ] {
+            if !paths.iter().any(|s| s == path) {
+                paths.push(path.to_owned());
+            }
+        }
+        env.retain(|(k, _)| k != "PATH");
+        env.push(("PATH".into(), paths.join(":")));
+    }
+    if let Some(path) = project {
+        env.push(("ZOOP_PROJECT".into(), path.to_string_lossy().into_owned()))
+    }
+    env
+}
 pub fn environment() -> impl Iterator<Item = (String, String)> {
     std::env::vars().filter(|(k, _)| {
         matches!(
@@ -871,6 +1054,50 @@ pub fn validate_command(s: &str) -> Result<()> {
         "Unsafe command text"
     );
     Ok(())
+}
+#[cfg(any(test, target_os = "macos"))]
+fn quit_target<'a>(r: &'a V, wins: &[V], win: &V) -> Result<&'a str> {
+    let app = string(&r["expectedApp"]);
+    let id = string(&r["windowId"]);
+    ensure!(
+        r.as_object().is_some_and(|o| o.len() == 4)
+            && r["op"] == "window"
+            && r["action"] == "quit"
+            && id
+                .strip_prefix("w-")
+                .is_some_and(|n| n.parse::<u32>().is_ok_and(|v| v > 0 && v.to_string() == n))
+            && !app.trim().is_empty()
+            && app.chars().count() <= 256
+            && !app.chars().any(char::is_control)
+            && !protected(win)
+            && win["app"] == app
+            && win["windowId"] == id
+            && win["pid"]
+                .as_u64()
+                .is_some_and(|pid| pid > 1 && pid <= i32::MAX as u64)
+            && wins.iter().filter(|w| w["windowId"] == id).count() == 1
+            && !wins
+                .iter()
+                .any(|w| w["app"] == app && w["pid"] != win["pid"]),
+        "Quit refused. Inspect the exact app, window ID and owner. No quit request sent."
+    );
+    Ok(app)
+}
+#[cfg(any(test, target_os = "macos"))]
+fn quit_confirmed(result: &V) -> Result<bool> {
+    match (
+        result["exitCode"].as_i64(),
+        string(&result["stdout"]).trim(),
+    ) {
+        (Some(0), "confirmed") => Ok(true),
+        (Some(0), "pending") => Ok(false),
+        (Some(2), _) => bail!(
+            "Quit refused. Check the exact window, owner and Accessibility. No quit request sent."
+        ),
+        _ => bail!(
+            "Quit unconfirmed. Check the application and possible save prompts. Never repeat automatically."
+        ),
+    }
 }
 fn focused(wins: &[V], target: &V) -> bool {
     target["focused"] == true
@@ -919,8 +1146,11 @@ fn browser(app: &str) -> bool {
 use crate::validation::{valid_id, valid_key, validate_batch};
 fn unique<'a>(wins: &'a [V], id: &str) -> Result<&'a V> {
     let mut m = wins.iter().filter(|v| v["windowId"] == id);
-    let w = m.next().context("Window unavailable")?;
-    ensure!(m.next().is_none(), "Ambiguous window");
+    let w = m.next().context("Window unavailable. List windows again and inspect the intended app. Never substitute another window.")?;
+    ensure!(
+        m.next().is_none(),
+        "Ambiguous window ID. List windows and match app, title and PID. No input sent."
+    );
     Ok(w)
 }
 fn clip(v: &V) -> String {
@@ -980,11 +1210,16 @@ fn flatten(
     refs: &mut HashSet<String>,
     sid: &str,
     query: &str,
-) {
+) -> bool {
     if depth > 32 || out.len() >= 600 {
-        return;
+        return false;
     }
     let role = clip(&n["role"]);
+    let input = role.to_ascii_lowercase().replace([' ', '_', '-'], "");
+    let private_label = matches!(
+        input.trim_start_matches("ax"),
+        "textfield" | "edit" | "textbox" | "input"
+    ) && private_search(string(&n["name"]));
     if [
         "protected",
         "is_protected",
@@ -995,12 +1230,16 @@ fn flatten(
     .iter()
     .any(|k| n[*k] == true)
         || ["password", "secure", "protected"].iter().any(|k| {
-            format!("{}{}{}", role, n["subrole"], n["states"])
+            format!("{}{}{}{}", role, n["subrole"], n["sub_role"], n["states"])
                 .to_lowercase()
                 .contains(k)
         })
+        || private_label
     {
-        return;
+        if query.is_empty() {
+            out.push(json!({"depth":depth,"role":"protected","name":"Owner input required"}));
+        }
+        return true;
     }
     let mut c = json!({"depth":depth,"role":role});
     for k in ["name", "value", "description"] {
@@ -1031,11 +1270,13 @@ fn flatten(
         }
         out.push(c)
     }
+    let mut owner_input = false;
     if let Some(children) = n["children"].as_array() {
         for child in children {
-            flatten(child, depth + 1, out, refs, sid, query)
+            owner_input |= flatten(child, depth + 1, out, refs, sid, query);
         }
     }
+    owner_input
 }
 #[cfg(test)]
 mod tests {
@@ -1048,6 +1289,107 @@ mod tests {
         assert!(validate_batch(&json!({"steps":vec![json!({"op":"press"});13]})).is_err());
         assert!(validate_command("echo \u{202e}").is_err());
         assert!(unique(&[json!({"windowId":"w"}), json!({"windowId":"w"})], "w").is_err())
+    }
+    #[test]
+    fn protected_fallback_lifetime() {
+        let e = Engine::new("".into());
+        let photo = json!({"action":"photo","windowId":"w-1"});
+        for q in [
+            "Password",
+            "One-time code",
+            "OTP",
+            "verification code",
+            "PIN",
+            "code",
+            "AXSecureTextField",
+            "mfa code",
+        ] {
+            assert!(private_search(q));
+        }
+        assert!(!private_search("Code editor"));
+        for i in 1..=128 {
+            e.fallback
+                .lock()
+                .unwrap()
+                .observe(&format!("w-{i}"), true, false);
+        }
+        assert!(e.check_photo(&photo).is_err());
+        assert!(e.check_photo(&json!({"action":"photo"})).is_ok());
+        e.fallback.lock().unwrap().observe("w-1", false, false);
+        assert!(e.check_photo(&photo).is_err());
+        e.fallback.lock().unwrap().observe("w-1", false, true);
+        assert!(e.check_photo(&photo).is_ok());
+        for id in ["w-129", "w-130"] {
+            e.fallback.lock().unwrap().observe(id, true, false);
+        }
+        assert!(e.check_photo(&photo).is_err());
+        assert!(Engine::new("".into()).check_photo(&photo).is_ok());
+    }
+    #[test]
+    fn normal_quit_must_be_unambiguous() {
+        let win = json!({"windowId":"w-42","app":"Fixture","pid":87});
+        let request =
+            json!({"op":"window","action":"quit","windowId":"w-42","expectedApp":"Fixture"});
+        assert_eq!(
+            quit_target(&request, std::slice::from_ref(&win), &win).unwrap(),
+            "Fixture"
+        );
+        for (key, value) in [
+            ("force", json!(false)),
+            ("windowId", json!("w-43")),
+            ("expectedApp", json!("fixture")),
+        ] {
+            let mut invalid = request.clone();
+            invalid[key] = value;
+            assert!(quit_target(&invalid, std::slice::from_ref(&win), &win).is_err());
+        }
+        assert!(
+            quit_target(
+                &request,
+                &[
+                    win.clone(),
+                    json!({"app":"Fixture","pid":88,"windowId":"w-43"})
+                ],
+                &win
+            )
+            .is_err()
+        );
+        assert!(validate_batch(&json!({"steps":[request]})).is_err());
+        for (state, confirmed) in [("pending", false), ("confirmed", true)] {
+            assert_eq!(
+                quit_confirmed(&json!({"exitCode":0,"stdout":state})).unwrap(),
+                confirmed
+            );
+        }
+        assert!(quit_confirmed(&json!({"exitCode":1,"stdout":"confirmed"})).is_err());
+    }
+    #[test]
+    fn explicit_project_only() {
+        assert!(
+            !command_environment(None)
+                .iter()
+                .any(|(k, _)| k == "ZOOP_PROJECT")
+        );
+        let path = Path::new("/fixture/Space Here");
+        let vars = command_environment(Some(path));
+        assert!(
+            vars.iter()
+                .any(|(k, v)| k == "ZOOP_PROJECT" && v == "/fixture/Space Here")
+        );
+        #[cfg(target_os = "macos")]
+        assert!(vars.iter().any(|(k, v)| k == "PATH"
+            && v.split(':').all(|p| p.starts_with('/'))
+            && v.contains("/opt/homebrew/bin")));
+    }
+    #[tokio::test]
+    async fn stale_shell_id_never_reopens() {
+        let e = Engine::new("".into());
+        let err = e
+            .run(&json!({"op":"shell","action":"line","id":"expired","line":"echo fixture"}))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Do not replay"));
+        assert!(e.shell.lock().unwrap().is_none());
     }
     #[test]
     fn query_in_long_text() {
@@ -1067,8 +1409,26 @@ mod tests {
             "abc",
             "",
         );
-        assert_eq!(out.len(), 1);
-        assert_eq!(refs, HashSet::from(["@abc:e2".into()]))
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[0],
+            json!({"depth":1,"role":"protected","name":"Owner input required"})
+        );
+        assert_eq!(refs, HashSet::from(["@abc:e2".into()]));
+        for label in [
+            "One-time code",
+            "Password",
+            "Verification code",
+            "Passphrase",
+        ] {
+            let node = json!({"role":"AXTextField","name":label,"value":"secret","ref_id":"@abc:e3","children":[{"name":"secret","ref_id":"@abc:e4"}]});
+            for query in ["", "secret", "code"] {
+                let (mut out, mut refs) = (vec![], HashSet::new());
+                assert!(flatten(&node, 0, &mut out, &mut refs, "abc", query));
+                assert_eq!(out.len(), usize::from(query.is_empty()));
+                assert!(!json!(out).to_string().contains("secret") && refs.is_empty());
+            }
+        }
     }
     #[cfg(unix)]
     #[tokio::test]
@@ -1083,6 +1443,33 @@ mod tests {
         assert!(result.is_err());
         assert!(e.run(&r).await.is_err())
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn project_reaches_only_new_session_processes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("fixture project");
+    fs::create_dir(&path)?;
+    let mut e = Engine::new("".into());
+    e.project = Some(path.clone());
+    let line = r#"printf '%s' "$ZOOP_PROJECT""#;
+    let once = e.run(&json!({"op":"terminal","command":line})).await?;
+    assert_eq!(once["stdout"], path.to_str().unwrap());
+    let shell = e
+        .run(&json!({"op":"shell","action":"open","waitMs":20}))
+        .await?;
+    assert_eq!(shell["idleTimeoutMs"], 300000);
+    let result = e
+        .run(&json!({"op":"shell","action":"line","id":shell["id"],"line":line,"waitMs":300}))
+        .await?;
+    assert!(string(&result["output"]).contains(path.to_str().unwrap()));
+    e.revoke();
+    assert!(e.shell.lock().unwrap().is_none());
+    let next = Engine::new("".into());
+    let clean = next.run(&json!({"op":"terminal","command":line})).await?;
+    assert_eq!(clean["stdout"], "");
+    Ok(())
 }
 
 #[cfg(unix)]

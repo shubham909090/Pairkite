@@ -6,6 +6,7 @@ import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
 import { parseEngineRequest, FrameReader, frameMessage, sdpFingerprint, transcriptFor } from '../src/shared/protocol';
 import { Recovery } from '../src/renderer/recovery';
 
+import { WatchHost, watchJPEG } from '../src/shared/watch';
 const host = window.isHost;
 // Test-only key in the isolated harness. Real keys stay in their native process.
 const proof=role=>bytesToHex(hmac(sha256,hexToBytes(window.fixtureKey),'proof:'+role+'\n'+transcript));
@@ -52,11 +53,20 @@ function wire(channel) {
       if (!host && state === 'live') write({ t: 'ping' });
     },
   });
+  let frames = 0, negotiated = false;
+  const source = new WatchHost(async width => {
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = 320;
+    c.getContext('2d').fillRect(0, 0, width, 320);
+    return c.toDataURL('image/jpeg').split(',')[1];
+  });
+  const inspect = () => write({ t: 'req', id: 3, request: { op: 'windows' } });
   let approved = false, started = false, held = false, inspected = false;
   function opened() {
     if (started) return;
     started = true;
-    if (!host) write({ t:'hello', v:1, proof:proof('helper'), name:'Fixture' });
+    if (!host) write({ t:'hello', v:1, liveView:window.canWatch?1:undefined, proof:proof('helper'), name:'Fixture' });
   }
   channel.onopen = opened;
   if (channel.readyState === 'open') opened();
@@ -66,11 +76,24 @@ function wire(channel) {
     if (!approved) {
       if (host && msg.t === 'hello' && msg.v === 1 && msg.proof === proof('helper')) {
         approved=true;
-        write({t:'welcome',proof:proof('host'),name:'Fixture',grants:{view:true,interact:true,terminal:false}});
+        negotiated = window.canWatch && msg.liveView === 1;
+        write({t:'welcome', liveView:negotiated?1:undefined, proof:proof('host'),name:'Fixture',grants:{view:true,interact:true,terminal:false}});
       } else if (!host && msg.t === 'welcome' && msg.proof === proof('host') && msg.grants.view && !msg.grants.terminal) {
         approved=true;
-        write({ t: 'req', id: 3, request: { op: 'windows' } });
+        negotiated = window.canWatch && msg.liveView === 1;
+        if (negotiated) write({ t: 'watch', id: 1, width: 960 });
+        else inspect();
       } else fail('unapproved');
+      return;
+    }
+    if (negotiated && !held && !frames && host && msg.t === 'watch') {
+      frames++;
+      source.answer(msg).then(write);
+      return;
+    }
+    if (negotiated && !held && !frames && !host && msg.t === 'watched' && msg.id === 1 && watchJPEG(msg.jpeg)) {
+      frames++;
+      inspect();
       return;
     }
     if (host && msg.t === 'req') {
@@ -112,9 +135,9 @@ function wire(channel) {
       write({ t: 'res', id: 2, response: { ok: true, result: 'é'.repeat(100000) } });
     } else if (!host && msg.t === 'res' && msg.id === 2 && msg.response.result === 'é'.repeat(100000)) {
       write({ t: 'pong' });
-      send({ done: true, transcript, pauses, actions });
+      send({ done: true, transcript, pauses, actions, frames });
     } else if (host && msg.t === 'pong') {
-      send({ done: true, transcript, pauses, actions });
+      send({ done: true, transcript, pauses, actions, frames });
     } else fail('unexpected message');
   };
 }

@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import electron from 'electron';
 
+const modern = !!(process.env.ZOOP_BOTH_RUST || process.env.ZOOP_ELECTRON_SOURCE);
 const tmp = mkdtempSync(join(tmpdir(), 'zoop-rtc-'));
 try {
   const swift = join(tmp, 'wk');
@@ -71,7 +72,7 @@ try {
           outfile: join(root, peer + '.js'),
           banner: {
             js:
-              'window.fixtureKey=' + JSON.stringify(fixtureKey) + ';window.isHost=' + String(peer === host) + ';window.rtcConfig=' + JSON.stringify(config) + ';',
+              'window.canWatch=' + String(modern || peer === 'wk') + ';window.fixtureKey=' + JSON.stringify(fixtureKey) + ';window.isHost=' + String(peer === host) + ';window.rtcConfig=' + JSON.stringify(config) + ';',
           },
           plugins:
             peer === 'wk' || process.env.ZOOP_BOTH_RUST
@@ -83,7 +84,10 @@ try {
                       b.onLoad({ filter: /\.ts$/ }, ({ path }) => ({
                         loader: 'ts',
                         resolveDir: resolve(path, '..'),
-                        contents: execFileSync('git', [
+                        contents: process.env.ZOOP_ELECTRON_SOURCE
+                          ? readFileSync(join(process.env.ZOOP_ELECTRON_SOURCE, relative(process.cwd(), path)), 'utf8')
+                          : path.endsWith('/shared/watch.ts') ? 'export class WatchHost {} export const watchJPEG=()=>false'
+                          : execFileSync('git', [
                           'show',
                           (process.env.ZOOP_062 ? 'efdfb1a:' : '3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3:') + relative(process.cwd(), path),
                         ]).toString(),
@@ -119,6 +123,7 @@ try {
           assert.equal(a.pauses, 1);
           assert.equal(b.pauses, 1);
           assert.equal(a.actions + b.actions, 1);
+          for (const result of [a,b]) assert.equal(result.frames, Number(modern));
           for (const side of ['wk', 'electron']) {
             const candidates = response(side + '.sdp')
               .description.sdp.split(/\r?\n/)
@@ -128,7 +133,7 @@ try {
           }
           console.log(
             host,
-            'host passed',
+            'host passed', modern ? 'Watch JPEG' : 'legacy without Watch',
             relay ? 'relay-only with 2 s outage' : 'direct',
             'RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync',
           );

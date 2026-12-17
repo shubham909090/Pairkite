@@ -281,3 +281,33 @@ test('only owner handoffs retain capture, and removing view while held revokes i
   session.end();
   assert.equal(sharing,false);
 });
+
+test('an older helper cannot trigger a targeted photo after a private read',async()=>{
+  let photos=0;
+  let read:Record<string,unknown>={ok:true,ownerInputRequired:true,complete:true};
+  const session=new HostSession({
+    createEngine:()=>({run:async()=>read,close(){}}),
+    extra:async()=>{photos++;return {ok:true};},onActivity:()=>{},
+  });
+  session.start('Sam',{view:true});
+  const snapshot={op:'snapshot',windowId:'w-1'};
+  const photo={op:'visual',action:'photo',windowId:'w-1'};
+  await session.handle(snapshot);
+  assert.equal((await session.handle(photo)).ok,false);
+  read={ok:true,complete:false};
+  await session.handle(snapshot);
+  assert.equal((await session.handle(photo)).ok,false);
+  assert.equal(photos,0);
+  assert.equal((await session.handle({...photo,windowId:'w-2'})).ok,true);
+  assert.equal((await session.handle({op:'visual',action:'photo'})).ok,true);
+  read={ok:true,complete:true};
+  await session.handle(snapshot);
+  assert.equal((await session.handle(photo)).ok,true);
+  await session.handle({...snapshot,query:'verification code'});
+  assert.equal((await session.handle(photo)).ok,false);
+  assert.equal(photos,3);
+  session.end();
+  session.start('Sam',{view:true});
+  assert.equal((await session.handle(photo)).ok,true);
+  session.end();
+});

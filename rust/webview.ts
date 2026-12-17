@@ -91,6 +91,7 @@ if (document.querySelector('.bar')) {
 }
 export const contextBridge = {
   exposeInMainWorld: (name: string, api: unknown) => {
+    (api as any).visual.nativeWatch = (width:number) => call('visual:watch',width);
     (api as any).visual.nativeFrame = () => call('visual:pixels');
     Object.defineProperty(window, name, { value: api });
   },

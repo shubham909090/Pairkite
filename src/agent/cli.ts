@@ -17,6 +17,7 @@ export const CLI_USAGE = `Zoop agent CLI
   --cli photo | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
   --cli launch <installed app name>  open an app, then list windows
+  --cli window quit <windowId> "<exact app name>"  Mac only, check confirmed before reporting success
   --cli window <action> <windowId>  focus, minimize or restore one window
   --cli surface <name>              open start-menu, taskbar or notification-center
   --cli batch focus w-1 press w-1 ctrl+l find w-1 Address   one trip, up to 12 steps
@@ -165,6 +166,11 @@ export function parseCliArgs(args: string[]): CliCommand {
       return {kind:'engine',request:{op:'launch',app:rest.join(' ')}};
     case 'window':
       need(2);
+      if(rest[0]==='quit'){
+        if(rest.length!==3 || rest[2].startsWith('--'))throw Error('Use window quit <windowId> "<exact app name>" on Mac.');
+        return {kind:'engine',request:{op:'window',action:'quit',windowId:rest[1],expectedApp:rest[2]}};
+      }
+      if(rest.length!==2)throw Error('Use window <action> <windowId>.');
       return {kind:'engine',request:{op:'window',action:rest[0],windowId:rest[1]}};
     case 'surface':
       need(1);
@@ -176,6 +182,9 @@ export function parseCliArgs(args: string[]): CliCommand {
       return {kind:'engine', request:{op:'batch',steps:JSON.parse(rest[0]),waitFor:rest[2]}};
     case 'press':
       need(2);
+      if(rest.length!==2 || rest.some(a=>a.startsWith('--')))throw Error('Use press <windowId> <combo>. Force is not supported.');
+      if(rest[1].toLowerCase().endsWith('+q') && rest[1].toLowerCase().split('+').includes('cmd'))
+        throw Error('Use window quit with the exact app name. Never force.');
       return {kind:'engine',request:{op:'press',windowId:rest[0],key:rest[1]}};
     case 'right-click':
       need(1);
