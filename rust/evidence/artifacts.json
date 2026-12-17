@@ -1,33 +1,37 @@
 {
   "electron": {
     "dmg": {
-      "bytes": 115169236,
-      "sha256": "70e10de9715def0cfa70702697bdaa7f38b450d5d15df3262cf34c9bafa61e88"
+      "bytes": 115166428,
+      "sha256": "b22631f2121551be8e8732764f27c88c9e90851dcd7d7233d19647725856a4e3"
     },
     "nsis": {
-      "bytes": 108830527,
-      "sha256": "b8ef7ea5142715214a692546f65319c3c4d40e378b10f80fed114de24d337749"
+      "bytes": 108835816,
+      "sha256": "acbabb3fe680dfd3963923cec64c4793bc3fbd6c014bae6eda820a39b3392390"
     },
-    "windowsArchiveFilesBytes": 348201270
+    "windowsArchiveFilesBytes": 348216837
   },
   "rust": {
     "dmg": {
-      "bytes": 11295074,
-      "sha256": "5519a33090a75e1510a25ac5a95d0a42ddcfe85711498d2b07e7ff5a2179ecde"
+      "bytes": 12493196,
+      "sha256": "9d110740556f8806a9b60c0d8c9e6cd64e81a27f65b18f399464c3e6091515b2"
     },
     "nsis": {
-      "bytes": 6512790,
-      "sha256": "306ae8d27ab5c1567081ae94191b99e750a55d124e0456124b93e79d34cbb25a"
+      "bytes": 7228057,
+      "sha256": "3946a0ce667518e94aeb3f5f21f5b2b7e9be56f05688930bda9d9b8c4c1debce"
     },
-    "windowsArchiveFilesBytes": 21903975,
+    "windowsArchiveFilesBytes": 25313886,
     "windowsFiles": {
+      "cli/zoop.exe": {
+        "bytes": 2287616,
+        "sha256": "696cc633f07026ffa99a9210e8d7fe6ae78d060e01f269a0212b4f48fedaef06"
+      },
       "zoop.exe": {
-        "bytes": 17186816,
-        "sha256": "663eb791667f9433c31d84362ae03c584d3804575f949a26001ce4dc6ac18161"
+        "bytes": 17332224,
+        "sha256": "f8548e58c5dc4e10ac5b95bfc5abf2257f419c5e237100fd7ef29610e48bd28e"
       },
       "PairkitePoint.exe": {
-        "bytes": 7680,
-        "sha256": "fb2b431be26a4ddab789b103d10247b35a978acafc2a1b4cf22bb69b7b33c6c4"
+        "bytes": 78336,
+        "sha256": "2580651f50a30ea731ce9615b1da762d532c46709e8d5b5d2efca4a6cf8a9258"
       },
       "agent-desktop-win32-x64.exe": {
         "bytes": 4483584,
@@ -36,6 +40,10 @@
       "WebView2Loader.dll": {
         "bytes": 160880,
         "sha256": "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5"
+      },
+      "RUST-NOTICES.txt": {
+        "bytes": 906231,
+        "sha256": "99a6389d39374a4c94e63a1e33b778dbb5aeef38647cad1a50071162fe57fff2"
       },
       "LICENSE": {
         "bytes": 1070,

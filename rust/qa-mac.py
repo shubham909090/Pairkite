@@ -1,16 +1,16 @@
-"""Run on macOS arm64 with the directory holding the signed 0.6.2 files as argv[1]."""
+"""Run on macOS arm64 with the directory holding the signed 0.6.3 files as argv[1]."""
 import hashlib, json, os, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 base=Path(sys.argv[1]).resolve()
 out=Path("release/zoop-lab").resolve()
 lab=out/"Zoop-Lab-arm64.zip"
-old=base/"Pairkite-0.6.2-arm64-mac.zip"
+old=base/"Pairkite-0.6.3-arm64-mac.zip"
 if not __debug__:
     raise SystemExit("Run with assertions enabled")
-assert hashlib.sha256(old.read_bytes()).hexdigest() == "57a77a1eb4f274ffef3ddf8ffc49c784bd547c59842e740980be47c8d633a9d2"
-tarball = base / "pairkite-cli-0.6.2.tgz"
-assert hashlib.sha256(tarball.read_bytes()).hexdigest() == "007c25849fb288eb309d4caef1b8ce15cb4a6d3e1d147267cd86a6884d5716c2"
+assert hashlib.sha256(old.read_bytes()).hexdigest() == "034075cfad6ad814e4d81707e4a6dbc8540013e5b2735dc2975ddef9ada9717c"
+tarball = base / "pairkite-cli-0.6.3.tgz"
+assert hashlib.sha256(tarball.read_bytes()).hexdigest() == "50c5cc3c6ef39fe8a082c68f2eb56210d96414f56160eb2d4b8e724457840b7b"
 clock=time.monotonic
 def size(root):
     return sum(f.stat().st_size for f in root.rglob('*') if f.is_file() and not f.is_symlink())
@@ -58,6 +58,11 @@ def measure(exe,client,rust):
             assert not json.loads(run(exe,"--cli","session"))["connected"]
             times.append(round((clock()-then)*1000,2))
         assert not json.loads(run(client,"--cli","session"))["connected"]
+        for alias in ("zoop","pairkite","windowharbor"):
+            console = root / "native" / alias
+            assert not json.loads(run(console,"session"))["connected"]
+            run(console,"local","windows",ok=False)
+            run(console,"history",ok=False)
         sdk_env = {**env, "PAIRKITE_PROFILE": str(profile)}
         for alias in ("zoop", "pairkite"):
             output = subprocess.check_output(
@@ -72,6 +77,16 @@ def measure(exe,client,rust):
         })().catch(()=>process.exit(1));
         """
         subprocess.run(["node", "-e", script], env=sdk_env, cwd=root, timeout=10, check=True)
+        subprocess.run(["node", "-e", script], env=sdk_env, cwd=root/"current", timeout=10, check=True)
+        lines = [
+            {"jsonrpc":"2.0","id":1,"method":"tools/list"},
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"remote_windows","arguments":{}}},
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"local_history","arguments":{}}}
+        ]
+        for bridge in [root/"native/zoop",root/"node_modules/.bin/zoop",root/"current/node_modules/.bin/zoop"]:
+            text = subprocess.check_output([bridge,"mcp"],env=sdk_env,input="".join(json.dumps(m)+"\n" for m in lines),text=True,timeout=10)
+            results = {v["id"]:v["result"] for v in map(json.loads,text.splitlines())}
+            assert len(results[1]["tools"])==17 and results[2]["isError"] and results[3]["isError"]
         run(exe,"--cli","local","windows",ok=False)
         run(exe,"--cli","history",ok=False)
         if rust:
@@ -114,6 +129,10 @@ with tempfile.TemporaryDirectory(prefix="zoop-test-") as d:
          "--prefix", root, "--cache", root / ".npm", tarball],
         env=env, cwd=root, check=True, timeout=30, capture_output=True
     )
+    subprocess.run(["ditto","-x","-k",out / "zoop-cli-darwin-arm64.zip",root / "native"],check=True)
+    subprocess.run(["npm","install","--offline","--ignore-scripts","--no-audit","--no-fund",
+        "--prefix",root/"current","--cache",root/".npm",out/"pairkite-cli-0.7.0-dev.1.tgz"],
+        env=env,cwd=root,check=True,timeout=30,capture_output=True)
     bins=[]
     report={}
     for name,z,app,binary in [("rust",lab,"Zoop Lab.app","zoop"),("electron",old,"Pairkite.app","Pairkite")]:
@@ -122,14 +141,14 @@ with tempfile.TemporaryDirectory(prefix="zoop-test-") as d:
         bins.append(exe)
         report[name]=dict(zipBytes=z.stat().st_size,filesBytes=size(root/app),sha256=hashlib.sha256(z.read_bytes()).hexdigest(),samples=[])
     subprocess.run(["codesign","--verify","--deep","--strict",root/"Zoop Lab.app"],check=True)
-    for pkg in [old,base/"Pairkite-Setup-0.6.2-x64.exe"]:
-        run(bins[0],"verify-package",base/"pairkite-update.json","0.6.2",pkg)
+    for pkg in [old,base/"Pairkite-Setup-0.6.3-x64.exe"]:
+        run(bins[0],"verify-package",base/"pairkite-update.json","0.6.3",pkg)
     bad=root/"tampered.json"
-    bad.write_text((base/"pairkite-update.json").read_text().replace("0.6.2","0.6.3"))
-    run(bins[0],"verify-package",bad,"0.6.3",old,ok=False)
+    bad.write_text((base/"pairkite-update.json").read_text().replace("0.6.3","0.6.4"))
+    run(bins[0],"verify-package",bad,"0.6.4",old,ok=False)
     fake=root/old.name
     with fake.open("wb") as f:f.truncate(old.stat().st_size)
-    run(bins[0],"verify-package",base/"pairkite-update.json","0.6.2",fake,ok=False)
+    run(bins[0],"verify-package",base/"pairkite-update.json","0.6.3",fake,ok=False)
     for target in ["agents","claude","codex"]:
         run(bins[0],"skill","install",target)
         run(bins[0],"skill","install",target)
@@ -140,10 +159,14 @@ with tempfile.TemporaryDirectory(prefix="zoop-test-") as d:
     tree=updates/"9.9.9"
     tree.mkdir(parents=True)
     (tree/"zoop-release.json").write_text('{"payload":"bad","signature":"bad"}')
+    abandoned=updates/".fetch-abc123"
+    abandoned.mkdir()
+    (abandoned/"partial").write_bytes(b"incomplete")
     pending=updates/"pending.json"
     pending.write_text('"9.9.9"')
     pending.chmod(0o600)
     measure(bins[0],bins[1],True)
+    assert not abandoned.exists()
     assert not pending.exists() and json.loads((updates/"failed.json").read_text())=="9.9.9"
     assert not (updates/"active.json").exists()
     for i in range(3):

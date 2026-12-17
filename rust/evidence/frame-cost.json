@@ -1,146 +1,146 @@
 [
   {
-    "drawUs": 1962,
+    "drawUs": 1727,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9957
+    "totalUs": 9685
   },
   {
-    "drawUs": 24966,
+    "drawUs": 23913,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 33013
+    "totalUs": 31956
   },
   {
-    "drawUs": 24363,
+    "drawUs": 24098,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 32493
+    "totalUs": 32142
   },
   {
-    "drawUs": 2105,
+    "drawUs": 1845,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 10167
+    "totalUs": 9823
   },
   {
-    "drawUs": 1787,
+    "drawUs": 1729,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9807
+    "totalUs": 9710
   },
   {
-    "drawUs": 24206,
+    "drawUs": 24355,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 32234
+    "totalUs": 32455
   },
   {
-    "drawUs": 25034,
+    "drawUs": 24499,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 33100
+    "totalUs": 32500
   },
   {
-    "drawUs": 1869,
+    "drawUs": 1797,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9874
+    "totalUs": 9768
   },
   {
-    "drawUs": 1766,
+    "drawUs": 1721,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9829
+    "totalUs": 9667
   },
   {
-    "drawUs": 23917,
+    "drawUs": 25097,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 32030
+    "totalUs": 33111
   },
   {
-    "drawUs": 24268,
+    "drawUs": 23449,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 32333
+    "totalUs": 31465
   },
   {
-    "drawUs": 2064,
+    "drawUs": 1812,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 10060
+    "totalUs": 9778
   },
   {
-    "drawUs": 1732,
+    "drawUs": 1765,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9733
+    "totalUs": 9734
   },
   {
-    "drawUs": 23909,
+    "drawUs": 23999,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 31927
+    "totalUs": 32019
   },
   {
-    "drawUs": 23500,
+    "drawUs": 23529,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 31629
+    "totalUs": 31510
   },
   {
-    "drawUs": 3199,
+    "drawUs": 1822,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 11298
+    "totalUs": 9827
   },
   {
-    "drawUs": 1730,
+    "drawUs": 1819,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9743
+    "totalUs": 9837
   },
   {
-    "drawUs": 23569,
+    "drawUs": 24635,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 31576
+    "totalUs": 32624
   },
   {
-    "drawUs": 23372,
+    "drawUs": 23596,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 31330
+    "totalUs": 31959
   },
   {
-    "drawUs": 2038,
+    "drawUs": 2055,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 10008
+    "totalUs": 10227
   },
   {
-    "drawUs": 1730,
+    "drawUs": 2124,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9682
+    "totalUs": 10268
   },
   {
-    "drawUs": 23372,
+    "drawUs": 25906,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 31366
+    "totalUs": 33954
   },
   {
-    "drawUs": 23826,
+    "drawUs": 24673,
     "fused": false,
     "jpegBytes": 110254,
-    "totalUs": 31838
+    "totalUs": 32770
   },
   {
-    "drawUs": 1813,
+    "drawUs": 1811,
     "fused": true,
     "jpegBytes": 110254,
-    "totalUs": 9786
+    "totalUs": 9871
   }
 ]

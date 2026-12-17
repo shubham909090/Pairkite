@@ -1,92 +1,92 @@
 {
   "rust": {
-    "zipBytes": 10185042,
-    "filesBytes": 29759115,
-    "sha256": "d7afcab2cf89274c65084bfe83b230dccdfe73c7041667a765e4fe7f8542886c",
+    "zipBytes": 11269579,
+    "filesBytes": 33411562,
+    "sha256": "15d7970bbd5a47a594436f8f6ebaf6f4ff8dcdbb3a0a361ef5bf1b53f1f677a9",
     "samples": [
       {
-        "firstStatusMs": 177.23,
+        "firstStatusMs": 176.18,
         "cliSessionMs": [
-          10.96,
-          7.53,
-          6.98,
+          11.83,
+          8.67,
+          6.29,
+          5.51,
+          5.29
+        ],
+        "processes": 1,
+        "rssKiB": 117200,
+        "cpuPercent": 0.0
+      },
+      {
+        "firstStatusMs": 183.15,
+        "cliSessionMs": [
           5.84,
-          5.55
+          5.31,
+          5.39,
+          5.31,
+          5.57
         ],
         "processes": 1,
-        "rssKiB": 119008,
+        "rssKiB": 116432,
         "cpuPercent": 0.0
       },
       {
-        "firstStatusMs": 175.91,
+        "firstStatusMs": 181.33,
         "cliSessionMs": [
-          11.48,
-          8.13,
-          6.3,
-          5.68,
-          5.16
+          11.81,
+          8.19,
+          6.2,
+          5.56,
+          5.31
         ],
         "processes": 1,
-        "rssKiB": 118960,
-        "cpuPercent": 0.0
-      },
-      {
-        "firstStatusMs": 183.3,
-        "cliSessionMs": [
-          11.5,
-          7.48,
-          6.15,
-          5.98,
-          5.36
-        ],
-        "processes": 1,
-        "rssKiB": 118928,
-        "cpuPercent": 0.0
+        "rssKiB": 117600,
+        "cpuPercent": 0.1
       }
     ]
   },
   "electron": {
-    "zipBytes": 121229382,
-    "filesBytes": 278903193,
-    "sha256": "57a77a1eb4f274ffef3ddf8ffc49c784bd547c59842e740980be47c8d633a9d2",
+    "zipBytes": 121234593,
+    "filesBytes": 278918729,
+    "sha256": "034075cfad6ad814e4d81707e4a6dbc8540013e5b2735dc2975ddef9ada9717c",
     "samples": [
       {
-        "firstStatusMs": 194.08,
+        "firstStatusMs": 197.43,
         "cliSessionMs": [
-          157.65,
-          140.3,
-          136.89,
-          140.71,
-          138.74
+          164.81,
+          143.64,
+          140.54,
+          139.61,
+          145.0
         ],
         "processes": 4,
-        "rssKiB": 450336,
+        "rssKiB": 457904,
+        "cpuPercent": 5.8999999999999995
+      },
+      {
+        "firstStatusMs": 191.14,
+        "cliSessionMs": [
+          157.2,
+          137.98,
+          143.9,
+          138.78,
+          142.32
+        ],
+        "processes": 4,
+        "rssKiB": 454608,
         "cpuPercent": 0.0
       },
       {
-        "firstStatusMs": 193.28,
+        "firstStatusMs": 186.71,
         "cliSessionMs": [
-          146.08,
-          139.46,
-          136.25,
-          141.46,
-          145.94
+          148.19,
+          149.98,
+          144.98,
+          145.05,
+          148.42
         ],
         "processes": 4,
-        "rssKiB": 458496,
-        "cpuPercent": 0.0
-      },
-      {
-        "firstStatusMs": 187.56,
-        "cliSessionMs": [
-          151.08,
-          136.39,
-          136.48,
-          136.98,
-          135.35
-        ],
-        "processes": 4,
-        "rssKiB": 457248,
+        "rssKiB": 458016,
         "cpuPercent": 0.0
       }
     ]

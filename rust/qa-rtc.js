@@ -1,9 +1,16 @@
 // Both WebKit and Chromium run this with their own build of the wire protocol.
 // SDP travels through files in a private fixture directory. No public signaling or ICE servers.
-import { FrameReader, frameMessage, sdpFingerprint, transcriptFor } from '../src/shared/protocol';
+import { hmac } from '@noble/hashes/hmac';
+import { sha256 } from '@noble/hashes/sha2';
+import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
+import { parseEngineRequest, FrameReader, frameMessage, sdpFingerprint, transcriptFor } from '../src/shared/protocol';
 import { Recovery } from '../src/renderer/recovery';
 
 const host = window.isHost;
+// Test-only key in the isolated harness. Real keys stay in their native process.
+const proof=role=>bytesToHex(hmac(sha256,hexToBytes(window.fixtureKey),'proof:'+role+'\n'+transcript));
+const ownerTurn='cef30c19-1240-4d9e-bd63-0635668283ce';
+const nextTurn='c810e253-b52d-433e-93cb-41c636aa5075';
 const pc = new RTCPeerConnection(window.rtcConfig);
 const send = (value) => window.webkit.messageHandlers.result.postMessage(JSON.stringify(value));
 const fail = (error) => send({ error: String(error?.name || error).slice(0, 60) });
@@ -45,20 +52,54 @@ function wire(channel) {
       if (!host && state === 'live') write({ t: 'ping' });
     },
   });
-  let started = false;
+  let approved = false, started = false, held = false, inspected = false;
   function opened() {
     if (started) return;
     started = true;
-    if (!host) write({ t: 'req', id: 1, request: { op: 'click', ref: '@abc:e1' } });
+    if (!host) write({ t:'hello', v:1, proof:proof('helper'), name:'Fixture' });
   }
   channel.onopen = opened;
   if (channel.readyState === 'open') opened();
   channel.onmessage = ({ data }) => {
     const msg = reader.push(data);
     if (!msg) return;
+    if (!approved) {
+      if (host && msg.t === 'hello' && msg.v === 1 && msg.proof === proof('helper')) {
+        approved=true;
+        write({t:'welcome',proof:proof('host'),name:'Fixture',grants:{view:true,interact:true,terminal:false}});
+      } else if (!host && msg.t === 'welcome' && msg.proof === proof('host') && msg.grants.view && !msg.grants.terminal) {
+        approved=true;
+        write({ t: 'req', id: 3, request: { op: 'windows' } });
+      } else fail('unapproved');
+      return;
+    }
+    if (host && msg.t === 'req') {
+      if (held || (inspected && msg.turn !== nextTurn)) return fail('stale turn');
+      msg.request=parseEngineRequest(msg.request);
+    }
     if (msg.t === 'grants' && (msg.grants.interact || !msg.grants.view)) return fail('escalation');
     if (recovery.message(msg)) return;
-    if (host && msg.t === 'req' && ++actions === 1) {
+    if (host && msg.t === 'req' && msg.id === 3 && msg.request.op === 'windows') {
+      write({ t: 'res', id: 3, response: { ok: true, result: [{ windowId: 'w-1' }] } });
+      write({ t: 'control', local: true, turn: ownerTurn, screen:'off' });
+      held = true;
+    } else if (!host && msg.t === 'res' && msg.id === 3 && msg.response.result[0].windowId === 'w-1') {
+      inspected = true;
+    } else if (!host && msg.t === 'control' && msg.local && msg.turn === ownerTurn && inspected) {
+      held = true;
+      write({ t: 'ping' });
+    } else if (host && msg.t === 'ping' && held) {
+      held = false;
+      write({ t: 'control', local: false, turn: nextTurn });
+    } else if (!host && msg.t === 'control' && !msg.local && held && msg.turn === nextTurn) {
+      held = false;
+      write({ t: 'req', id: 4, turn: msg.turn, request: { op: 'snapshot', windowId: 'w-1' } });
+    } else if (host && !held && msg.t === 'req' && msg.id === 4 && msg.turn === nextTurn && msg.request.op === 'snapshot') {
+      write({ t: 'res', id: 4, response: { ok: true, result: { ref: '@abc:e1' } } });
+      inspected = true;
+    } else if (!host && msg.t === 'res' && msg.id === 4 && !held) {
+      write({ t: 'req', id: 1, turn: nextTurn, request: { op: 'click', ref: msg.response.result.ref } });
+    } else if (host && inspected && !held && msg.t === 'req' && msg.turn === nextTurn && msg.request.ref === '@abc:e1' && ++actions === 1) {
       // Suppress the response and force resync over the actual DTLS channel.
       recovery.linkState('reconnecting');
       if (window.rtcConfig.iceTransportPolicy === 'relay') {

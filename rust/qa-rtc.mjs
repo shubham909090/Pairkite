@@ -63,6 +63,7 @@ try {
           ],
         };
       }
+      const fixtureKey = randomBytes(32).toString('hex');
       for (const peer of ['wk', 'electron']) {
         await build({
           entryPoints: ['rust/qa-rtc.js'],
@@ -70,10 +71,10 @@ try {
           outfile: join(root, peer + '.js'),
           banner: {
             js:
-              'window.isHost=' + String(peer === host) + ';window.rtcConfig=' + JSON.stringify(config) + ';',
+              'window.fixtureKey=' + JSON.stringify(fixtureKey) + ';window.isHost=' + String(peer === host) + ';window.rtcConfig=' + JSON.stringify(config) + ';',
           },
           plugins:
-            peer === 'wk'
+            peer === 'wk' || process.env.ZOOP_BOTH_RUST
               ? []
               : [
                   {
@@ -84,7 +85,7 @@ try {
                         resolveDir: resolve(path, '..'),
                         contents: execFileSync('git', [
                           'show',
-                          'efdfb1a:' + relative(process.cwd(), path),
+                          (process.env.ZOOP_062 ? 'efdfb1a:' : '3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3:') + relative(process.cwd(), path),
                         ]).toString(),
                       }));
                     },
@@ -129,7 +130,7 @@ try {
             host,
             'host passed',
             relay ? 'relay-only with 2 s outage' : 'direct',
-            'RTC, matching transcript, 200 kB framing and single counted request across forced resync',
+            'RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync',
           );
           break;
         }

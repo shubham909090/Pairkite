@@ -55,6 +55,17 @@ func serve(_ f:URL){
         answer(rows)
         return
     }
+    if req[0]=="open-system-surface" {
+        answer(["window":["id":"w-4","pid":pid,"app_name":"FixturePanel"]])
+        return
+    }
+    if req.contains("--surface=notification-center") {
+        precondition(req[0]=="snapshot")
+        let panel:[String:Any]=["id":"w-4","pid":mode=="changed" ? pid+1 : pid]
+        let data:[String:Any]=["snapshot_id":"panel_4","window":panel,"app":"FixturePanel","complete":true,"tree":["role":"button","name":"Expand","ref_id":"@panel_4:e1"]]
+        answer(data)
+        return
+    }
     if req[0]=="stats" {answer(["commands":commands+number("commands"),"clicks":clicks]);return}
     let target = req.last(where:{$0.hasPrefix("--window-id=")}) ?? "w-1"
     let n = Int(target.suffix(1))!

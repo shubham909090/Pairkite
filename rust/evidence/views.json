@@ -2,115 +2,115 @@
   {
     "case": "parallel",
     "launches": 5,
-    "micros": 17877
+    "micros": 18781
   },
   {
     "case": "serial",
     "launches": 9,
-    "micros": 38085
+    "micros": 45906
   },
   {
     "case": "focus-press-find",
     "launches": 6,
-    "micros": 33694
+    "micros": 37877
   },
   {
     "case": "click-wait",
-    "micros": 20020
+    "micros": 19743
   },
   {
     "case": "serial",
     "launches": 9,
-    "micros": 38812
+    "micros": 35692
   },
   {
     "case": "parallel",
     "launches": 5,
-    "micros": 13856
+    "micros": 12431
   },
   {
     "case": "focus-press-find",
     "launches": 6,
-    "micros": 24467
+    "micros": 21021
   },
   {
     "case": "click-wait",
-    "micros": 20819
+    "micros": 17469
   },
   {
     "case": "parallel",
     "launches": 5,
-    "micros": 11472
+    "micros": 13343
   },
   {
     "case": "serial",
     "launches": 9,
-    "micros": 33790
+    "micros": 35630
   },
   {
     "case": "focus-press-find",
     "launches": 6,
-    "micros": 24079
+    "micros": 24577
   },
   {
     "case": "click-wait",
-    "micros": 20480
+    "micros": 19719
   },
   {
     "case": "serial",
     "launches": 9,
-    "micros": 40741
+    "micros": 43574
   },
   {
     "case": "parallel",
     "launches": 5,
-    "micros": 12009
+    "micros": 12832
   },
   {
     "case": "focus-press-find",
     "launches": 6,
-    "micros": 24388
+    "micros": 24404
   },
   {
     "case": "click-wait",
-    "micros": 19286
+    "micros": 21188
   },
   {
     "case": "parallel",
     "launches": 5,
-    "micros": 14180
+    "micros": 12391
   },
   {
     "case": "serial",
     "launches": 9,
-    "micros": 41830
+    "micros": 39512
   },
   {
     "case": "focus-press-find",
     "launches": 6,
-    "micros": 23206
+    "micros": 24955
   },
   {
     "case": "click-wait",
-    "micros": 20194
+    "micros": 20946
   },
   {
     "case": "serial",
     "launches": 9,
-    "micros": 40265
+    "micros": 34912
   },
   {
     "case": "parallel",
     "launches": 5,
-    "micros": 12849
+    "micros": 11828
   },
   {
     "case": "focus-press-find",
     "launches": 6,
-    "micros": 24316
+    "micros": 23019
   },
   {
     "case": "click-wait",
-    "micros": 20137
+    "micros": 19827
   }
 ]

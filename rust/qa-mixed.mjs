@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { strict as assert } from 'node:assert';
 import { resolve, relative } from 'node:path';
 
-const baseline = 'efdfb1a2838b54b1dc17b55005d8001530b1ac38';
+const baseline = process.env.ZOOP_062 ? 'efdfb1a2838b54b1dc17b55005d8001530b1ac38' : '3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3';
 async function peer(old) {
   const out = await build({
     bundle: true,
@@ -88,7 +88,7 @@ for (const [host, helper] of [
   h.end();
   p.end();
   console.log(
-    host === legacy ? '0.6.2 host, Lab helper' : 'Lab host, 0.6.2 helper',
+    baseline.slice(0,7), host === legacy ? 'Electron host, Rust helper' : 'Rust host, Electron helper',
     'passed framing and simulated loss, pause, narrower grants and resume',
   );
 }

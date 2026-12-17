@@ -1,30 +1,29 @@
 Zoop Lab 0.7.0-dev.1 | 17 December 2026 | macOS arm64
-npm run check including TypeScript
-1..279
-# tests 306
-# suites 8
-# pass 306
+Reference 0.6.3 3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3. All five original SHA256SUMS entries passed.
+No publishing or production signing. Isolated profiles only.
+
+npm run check
+# tests 309
+# pass 309
 # fail 0
-# cancelled 0
 # skipped 0
-# todo 0
-# duration_ms 5422.449042
-node --test scripts/relay/*.test.mjs qa/packaged/native-resources.test.cjs
-1..22
+# duration_ms 6212.783542
+
+Relay and resource tests
 # tests 22
-# suites 0
 # pass 22
 # fail 0
-# cancelled 0
 # skipped 0
-# todo 0
-# duration_ms 175.276042
-Rust release profile with locked dependencies, rustfmt check passed
-Clippy all targets, warnings denied, Mac arm64 then Windows x64
-    Finished `release` profile [optimized] target(s) in 1.24s
-    Finished `release` profile [optimized] target(s) in 1.63s
-cargo test --release --locked with FFmpeg-generated VP8 fixture
-running 35 tests
+# duration_ms 161.726792
+
+cargo fmt --all -- --check passed. Clippy --all-targets -- -D warnings on macOS arm64
+Finished `release` profile [optimized] target(s) in 1.59s
+
+Clippy --all-targets -- -D warnings on Windows x64 cross target
+Finished `release` profile [optimized] target(s) in 1.66s
+
+Locked release tests with a generated WebM
+test auth::mixed_peer ... ignored, requires Node, esbuild and the Electron baseline Git objects
 test capture::frame_cost ... ignored, synthetic frame cost in the optimized binary
 test capture::permissions ... ok
 test cli::verbatim ... ok
@@ -33,72 +32,125 @@ test capture::tile_boundaries ... ok
 test devices::edits_replace_permissions ... ok
 test engine::fixture::views ... ignored, run through qa-views.sh on Mac
 test capture::fallback_target ... ok
-test auth::tests::vectors ... ok
 test devices::sealed ... ok
+test auth::tests::vectors ... ok
 test engine::duplicated_targets ... ok
-test engine::tests::privacy ... ok
 test auth::tests::electron_contract ... ok
 test engine::tests::query_in_long_text ... ok
+test ipc::client_contracts ... ignored, run with qa-clients.mjs and packaged clients
+test engine::tests::privacy ... ok
 test movie::tests::native_fixture ... ignored, run with rust/qa-movie.sh
 test devices::migration_contract ... ok
 test engine::tests::boundaries ... ok
 test cli::shorthand ... ok
-test movie::tests::reject_invalid ... ok
+test recording::legacy_transfer ... ignored, run via qa-transfer.mjs with synthetic Electron packets
 test redacted_activity ... ok
+test movie::tests::reject_invalid ... ok
 test recording::actual_container_and_hold_clock ... ok
 test ipc::reject_link_and_loose_file ... ok
 test tests::origins ... ok
 test tests::peer_names ... ok
 test tests::scopes ... ok
-test setup::config_guard ... ok
 test migration::backup ... ok
+test setup::config_guard ... ok
 test relay::pinned_loopback_disconnect ... ok
 test tests::history_lifetime ... ok
-test upgrade::signed_inventory_and_rollback ... ok
 test engine::tests::stop_running ... ok
-test history::paired_sessions ... ok
 test recording::ordered_transfer ... ok
+test history::paired_sessions ... ok
+test upgrade::signed_inventory_and_rollback ... ok
+test upgrade::loopback_feed ... ok
 test engine::shell_backpressure ... ok
 test engine::snapshot_scoping_and_single_delivery ... ok
-test result: ok. 32 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.34s
-Separate runs of all three ignored tests
+test result: ok. 33 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test cli::verbatim ... ok
+test cli::scoped_visual_option ... ok
+test cli::shorthand ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Ignored tests run separately. 0.6.3 and 0.6.2 mixed peers respectively
+test auth::mixed_peer ... ok
+test auth::mixed_peer ... ok
+
+Native and npm client fixtures
+35 CLI request pairs and 17 MCP schema and request pairs matched
+Native aliases, npm aliases, SDK, MCP, default and explicit profiles, denial, hold, reconnect and revocation passed
+test ipc::client_contracts ... ok
+
+Transfer from 0.6.3 and current stream queues
+Electron mp4 4 packets, hold, resume, drain, restart and revocation passed
+Lab mp4 4 packets, hold, resume, drain, restart and revocation passed
+Electron webm 4 packets, hold, resume, drain, restart and revocation passed
+Lab webm 4 packets, hold, resume, drain, restart and revocation passed
+test recording::legacy_transfer ... ok
+
+Three-window offscreen fixture
+test engine::fixture::views ... ok
+
+Overlapping fixture
+test engine::fixture::views ... ok
+
+Synthetic composition
 test capture::frame_cost ... ok
-test engine::fixture::views ... ok
-test engine::fixture::views ... ok
-test movie::tests::native_fixture ... ok
+
+Synthetic media, Rust mux and native seek
+Transferred 447 fragments, duration 14105 ms
 test movie::tests::native_fixture ... ok
 AVFoundation decoded three random seeks including the last 50 ms
-{"draws": 172, "sourceTimeMs": 776, "duration": 14112, "wall": 15263, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "fps": 11.98, "bytes": 50309, "seconds": 14.104, "decoded": 169, "privateFrames": 0, "seek": true}
-Mixed-source framing and recovery
-0.6.2 host, Lab helper passed framing and simulated loss, pause, narrower grants and resume
-Lab host, 0.6.2 helper passed framing and simulated loss, pause, narrower grants and resume
-Chromium and WKWebView, disposable signaling files, local test relay
-wk host passed direct RTC, matching transcript, 200 kB framing and single counted request across forced resync
-electron host passed direct RTC, matching transcript, 200 kB framing and single counted request across forced resync
-wk host passed relay-only with 2 s outage RTC, matching transcript, 200 kB framing and single counted request across forced resync
-electron host passed relay-only with 2 s outage RTC, matching transcript, 200 kB framing and single counted request across forced resync
-Mac arm64 internal archive and image, ad hoc only
-hdiutil: verify: checksum of Lab.dmg is VALID
-Windows x64 cross-build, unsigned
-Everything is Ok
-Files: 8
-Size:       21903975
-Compressed: 6512790
-python3 rust/qa-artifacts.py including deterministic inventory of both packages
+Transferred 60 fragments, duration 2000 ms
+test movie::tests::native_fixture ... ok
+{"draws": 173, "sourceTimeMs": 827, "duration": 14116, "wall": 15266, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "fps": 12.05, "bytes": 50552, "seconds": 14.105, "decoded": 170, "privateFrames": 0, "seek": true}
+
+0.6.3 mixed then 0.6.2 mixed frames. RTC order is mixed direct, current direct, mixed relay, current relay, legacy mixed direct. Engine labels identify the WebView implementation.
+3d3e76c Electron host, Rust helper passed framing and simulated loss, pause, narrower grants and resume
+3d3e76c Rust host, Electron helper passed framing and simulated loss, pause, narrower grants and resume
+efdfb1a Electron host, Rust helper passed framing and simulated loss, pause, narrower grants and resume
+efdfb1a Rust host, Electron helper passed framing and simulated loss, pause, narrower grants and resume
+wk host passed direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+wk host passed direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+wk host passed relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+wk host passed relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+wk host passed direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+
+Image copy, offline staging, migration, feed inventory and archive checks
+Console archives, all aliases and bundled client bytes match on both targets
+Windows PE subsystem inspection showed GUI for the desktop and CUI for the standalone client.
 Mac image copy, signature, import, Windows package contents passed
-rust/qa-bridge.ts with a disposable Ed25519 key
+
+Fixture-key installer bridge
 win32-x64 fixture signature, size, digest and production key rejection passed
 darwin-arm64 fixture signature, size, digest and production key rejection passed
-python3 rust/qa-mac.py with a failed pending update trial before comparison
-Alternating runs with temporary profiles. 0 = Rust and 1 = Electron 0.6.2
-0 {'firstStatusMs': 177.23, 'cliSessionMs': [10.96, 7.53, 6.98, 5.84, 5.55], 'processes': 1, 'rssKiB': 119008, 'cpuPercent': 0.0}
-1 {'firstStatusMs': 194.08, 'cliSessionMs': [157.65, 140.3, 136.89, 140.71, 138.74], 'processes': 4, 'rssKiB': 450336, 'cpuPercent': 0.0}
-1 {'firstStatusMs': 193.28, 'cliSessionMs': [146.08, 139.46, 136.25, 141.46, 145.94], 'processes': 4, 'rssKiB': 458496, 'cpuPercent': 0.0}
-0 {'firstStatusMs': 175.91, 'cliSessionMs': [11.48, 8.13, 6.3, 5.68, 5.16], 'processes': 1, 'rssKiB': 118960, 'cpuPercent': 0.0}
-0 {'firstStatusMs': 183.3, 'cliSessionMs': [11.5, 7.48, 6.15, 5.98, 5.36], 'processes': 1, 'rssKiB': 118928, 'cpuPercent': 0.0}
-1 {'firstStatusMs': 187.56, 'cliSessionMs': [151.08, 136.39, 136.48, 136.98, 135.35], 'processes': 4, 'rssKiB': 457248, 'cpuPercent': 0.0}
+
+Ad-hoc macOS distribution layout in a temporary directory
+Disposable macOS transition passed metadata denial, rollback on relaunch error, executable continuity and stage cleanup
+
+Unsigned identity layouts compiled for both targets. NSIS production branch, inert finalizer and prerequisite placeholder, never executed
+Everything is Ok
+
+Mac alternating fresh profiles. 0 means Rust and 1 means Electron 0.6.3. See measurements.json.
+0 {'firstStatusMs': 176.18, 'cliSessionMs': [11.83, 8.67, 6.29, 5.51, 5.29], 'processes': 1, 'rssKiB': 117200, 'cpuPercent': 0.0}
+1 {'firstStatusMs': 197.43, 'cliSessionMs': [164.81, 143.64, 140.54, 139.61, 145.0], 'processes': 4, 'rssKiB': 457904, 'cpuPercent': 5.8999999999999995}
+1 {'firstStatusMs': 191.14, 'cliSessionMs': [157.2, 137.98, 143.9, 138.78, 142.32], 'processes': 4, 'rssKiB': 454608, 'cpuPercent': 0.0}
+0 {'firstStatusMs': 183.15, 'cliSessionMs': [5.84, 5.31, 5.39, 5.31, 5.57], 'processes': 1, 'rssKiB': 116432, 'cpuPercent': 0.0}
+0 {'firstStatusMs': 181.33, 'cliSessionMs': [11.81, 8.19, 6.2, 5.56, 5.31], 'processes': 1, 'rssKiB': 117600, 'cpuPercent': 0.1}
+1 {'firstStatusMs': 186.71, 'cliSessionMs': [148.19, 149.98, 144.98, 145.05, 148.42], 'processes': 4, 'rssKiB': 458016, 'cpuPercent': 0.0}
+
+Local checksums
 Zoop-Lab-arm64.dmg: OK
 Zoop-Lab-arm64.zip: OK
 Zoop-Lab-Setup-x64.exe: OK
-No Windows runtime, live desktop access, real profile migration or production signing.
-Optional NSIS WebView2 embedding branch compiled and archive-tested with inert test input. No redistributable installed or run.
+zoop-cli-darwin-arm64.zip: OK
+zoop-cli-win32-x64.zip: OK
+pairkite-cli-0.7.0-dev.1.tgz: OK
+zoop-client-rust.tar.gz: OK
+
+Two Windows point helper builds matched 2580651f50a30ea731ce9615b1da762d532c46709e8d5b5d2efca4a6cf8a9258.
+Local build tool hashes, recorded for provenance
+makensis ceb998636b322e9b7d5a146ea0dce32dbbb299b988b5a8c54341dd57da4f14bf
+7zz bd5765978a541323758d82ad1d30df76a2e3c86341f12d6b0524d837411e9b4a
+No Windows execution, public update service, signer, live vault, device or physical desktop session. See MATRIX.md.

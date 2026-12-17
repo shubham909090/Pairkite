@@ -1,4 +1,4 @@
-"""Inspect both packages on macOS. Requires 7zz and a local 0.6.2 directory."""
+"""Inspect both packages on macOS. Requires 7zz and a local 0.6.3 directory."""
 import hashlib
 import json
 import os
@@ -71,23 +71,43 @@ with tempfile.TemporaryDirectory(prefix="zoop-check-") as name:
             return subprocess.check_output(["node", "rust/release-inventory.mjs", tree, target, "1.0.0"])
         payload = inventory()
         assert inventory() == payload
+        feed = root / target
+        command = ["node","rust/prepare-feed.mjs",tree,target,"1.0.0"]
+        run(*command,feed)
+        assert (feed/"inventory.payload").read_bytes()==payload
+        assert not list(feed.glob("*.json"))
+        bad = root / "invalid-signature"
+        bad.write_text("YWJj")
+        assert subprocess.run([*command,root/"invalid","--signature-file="+str(bad)],capture_output=True).returncode!=0
+        assert not (root/"invalid").exists()
         for name, entry in json.loads(payload)["files"].items():
             assert entry["sha256"] == info(tree / name)["sha256"]
+            assert info(feed / ("zoop-"+entry["sha256"]+".bin"))["sha256"] == entry["sha256"]
             assert entry["size"] == (tree / name).stat().st_size
     files = {}
-    for file in ["zoop.exe", "PairkitePoint.exe", "agent-desktop-win32-x64.exe", "WebView2Loader.dll",
-                 "LICENSE", "THIRD_PARTY_NOTICES.md", "SKILL.md"]:
+    for file in ["cli/zoop.exe", "zoop.exe", "PairkitePoint.exe", "agent-desktop-win32-x64.exe", "WebView2Loader.dll",
+                 "RUST-NOTICES.txt", "LICENSE", "THIRD_PARTY_NOTICES.md", "SKILL.md"]:
         files[file] = info(extracted / file)
-    for file in ["zoop.exe", "agent-desktop-win32-x64.exe", "WebView2Loader.dll"]:
+    for file in ["cli/zoop.exe", "PairkitePoint.exe", "zoop.exe", "agent-desktop-win32-x64.exe", "WebView2Loader.dll"]:
         assert "x86-64" in run("file", extracted / file)
+    for target, suffix, packaged in [
+            ("win32-x64", ".exe", extracted / "cli/zoop.exe"),
+            ("darwin-arm64", "", root / "mac-release/Zoop Lab.app/Contents/MacOS/zoop-cli")]:
+        directory=root / ("clients-"+target)
+        run("ditto","-x","-k",out / ("zoop-cli-"+target+".zip"),directory)
+        for alias in ["zoop","pairkite","windowharbor"]:
+            assert info(directory / (alias+suffix)) == info(packaged)
+        for notice in ["CLIENTS.md","RUST-NOTICES.txt","SKILL.md","LICENSE","THIRD_PARTY_NOTICES.md"]:
+            assert (directory / notice).stat().st_size
+    print("Console archives, all aliases and bundled client bytes match on both targets")
     assert files["PairkitePoint.exe"] == info(Path("rust/bin/PairkitePoint.exe"))
     assert files["agent-desktop-win32-x64.exe"] == info(Path("rust/bin/agent-desktop-win32-x64.exe"))
-    electron = base / "Pairkite-Setup-0.6.2-x64.exe"
-    assert info(electron)["sha256"] == "b8ef7ea5142715214a692546f65319c3c4d40e378b10f80fed114de24d337749"
+    electron = base / "Pairkite-Setup-0.6.3-x64.exe"
+    assert info(electron)["sha256"] == "acbabb3fe680dfd3963923cec64c4793bc3fbd6c014bae6eda820a39b3392390"
     run(seven, "e", "-o" + str(root), electron, "$PLUGINSDIR/app-64.7z")
     run(seven, "x", "-o" + str(root / "old"), root / "app-64.7z")
     report = {
-        "electron": {"dmg": info(base / "Pairkite-0.6.2-arm64.dmg"), "nsis": info(electron),
+        "electron": {"dmg": info(base / "Pairkite-0.6.3-arm64.dmg"), "nsis": info(electron),
                      "windowsArchiveFilesBytes": total(root / "old")},
         "rust": {"dmg": info(dmg), "nsis": info(installer),
                  "windowsArchiveFilesBytes": sum(v["bytes"] for v in files.values()),

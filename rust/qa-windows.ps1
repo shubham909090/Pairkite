@@ -19,11 +19,12 @@ foreach ($item in @($install, $reg, $shortcut)) {
 }
 $root = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 $exe = Join-Path $install "zoop.exe"
+$cli = Join-Path $install "cli\zoop.exe"
 $arg = '"--user-data-dir=' + $root.FullName + '"'
 function Invoke-ZoopCheck([string]$Command, [bool]$ShouldPass) {
     $stdout = Join-Path $root.FullName "stdout"
     $stderr = Join-Path $root.FullName "stderr"
-    $client = Start-Process -FilePath $exe -ArgumentList "$arg --cli $Command" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $client = Start-Process -FilePath $cli -ArgumentList "$arg $Command" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $timeout = if ($Command -eq "local start") { 95000 } else { 30000 }
     if (!$client.WaitForExit($timeout)) {
         $client.Kill()
@@ -39,7 +40,7 @@ try {
     $setup = Start-Process -FilePath $Installer -ArgumentList "/S" -Wait -PassThru
     if ($setup.ExitCode -ne 0) { throw "Install failed" }
     $installed = $true
-    foreach ($item in @($exe, $reg, $shortcut, "$install\WebView2Loader.dll", "$install\PairkitePoint.exe", "$install\agent-desktop-win32-x64.exe")) {
+    foreach ($item in @($exe, $cli, $reg, $shortcut, "$install\WebView2Loader.dll", "$install\PairkitePoint.exe", "$install\agent-desktop-win32-x64.exe")) {
         if (!(Test-Path -LiteralPath $item)) { throw "Missing $item" }
     }
     $bytes = (Get-ChildItem -File -Recurse -LiteralPath $install | Measure-Object -Property Length -Sum).Sum
@@ -56,6 +57,9 @@ try {
         if ($timer.Elapsed.TotalSeconds -gt 30 -or $state.connected) { throw "Unexpected session state" }
         Start-Sleep -Milliseconds 200
     } until ($state.uiReady -and $state.barReady)
+    $bundled = & $exe "--user-data-dir=$($root.FullName)" --cli session | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$bundled.uiReady) { throw "Bundled legacy client failed" }
+    if ((& $cli --version) -ne "0.7.0-dev.1") { throw "Standalone client version mismatch" }
     Invoke-ZoopCheck "local windows" $false
     Invoke-ZoopCheck "history" $false
     Invoke-ZoopCheck "snapshot w-1 --visual-fallback" $false
