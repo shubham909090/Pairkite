@@ -27,7 +27,7 @@ Leave **Remember this helper** on to pair. **Next time**, select each other unde
 
 Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access, including screen sharing and any recording you left on. **End** disconnects.
 
-**[Background recording](docs/guide.md#record-while-you-work)** works while the agent acts. The owner chooses **Allow recording** at approval. The helper runs `zoop record start` and `zoop record stop` to save a silent video of all displays in **History**. Use **Take control** before entering passwords.
+**[Background recording](docs/guide.md#record-while-you-work)** works while the agent acts. The owner chooses **Allow recording** at approval. The helper runs `zoop record start` and `zoop record stop` to save a silent video of all displays in **History**. The helper can record another video during the same share until you turn recording off. Select a timestamp in History to replay an action. Use **Take control** before entering passwords.
 
 **[Share screens](docs/guide.md#share-screens)** is off by default. Switch it on to allow screenshots and short silent clips of all displays. **Use your apps** also allows visible clicks and typing when screens are shared.
 
@@ -35,9 +35,9 @@ Drag or shrink the live bar. Press **Take control** to pause the agent while you
 
 ## Downloads
 
-**Zoop 0.6.2 preview** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.6.2/Pairkite-Setup-0.6.2-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.6.2/Pairkite-0.6.2-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.2)
+**Zoop 0.6.3 preview** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/Pairkite-Setup-0.6.3-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/Pairkite-0.6.3-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.3)
 
-Install the same version on both computers. Existing users can end the session and select **Check for updates** beside the version, then **Restart to update**. In 0.6.2, use the **Settings** gear for manual checks. Once an update is ready, you can restart directly from the top bar. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
+Install the same version on both computers. End any active session, open **Settings → Check for updates** and choose **Restart to update**. In versions before 0.6.2, look beside the version on the home screen. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
 This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
@@ -70,7 +70,7 @@ An agent can open an installed app by name, restore or minimize a specific windo
 Use Node 22+ and open the desktop app on the computer running the [CLI](cli/README.md). For remote help install the same desktop version on both computers.
 
 ```sh
-npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.6.2/pairkite-cli-0.6.2.tgz
+npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.6.3/pairkite-cli-0.6.3.tgz
 zoop open
 zoop skill install codex  # optional, or choose claude or agents
 ```

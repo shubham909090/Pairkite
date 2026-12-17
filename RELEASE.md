@@ -1,5 +1,19 @@
 # Zoop verification
 
+## Zoop 0.6.3 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.3) · [Windows x64 verification](https://github.com/shubham909090/Pairkite/actions/runs/50040367994) · [Source](https://github.com/shubham909090/Pairkite/commit/3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3)
+
+With recording enabled, a helper can save separate videos during the same screen share. Turn off **Allow recording** to revoke it. In **History**, select an action timestamp to play from just before that step. Both computers should update for [recording and playback](docs/guide.md#record-while-you-work) and [faster verified actions](docs/fast-workflows.md#recover-a-missing-control).
+
+The Windows runner installed and removed the app, checked CLI and MCP, and exercised desktop controls in Chrome, Explorer and Notepad. The two-instance rehearsal recorded two videos under one grant, checked that revocation blocked another recording and verified playback in History. Separate runs tested packet loss, reconnection and unexpected disconnects.
+
+On this runner, a four-action Chrome batch took 189 ms and 183 ms. A combined read of Chrome, Explorer and Notepad took 1,736 ms. The two apps used a loopback connection. These timings exclude internet latency and model reasoning.
+
+On Apple silicon, 305 app tests and 22 packaging and relay checks passed. The local session rehearsal covered handoff and saved reconnects. A synthetic video test verified MP4 seeking, WebM compatibility and exclusion of paused frames. The Mac updater replaced a disposable 0.6.2 bundle and restored it on simulated relaunch failure. The DMG and ZIP contained the same application archive.
+
+The preview updater found 0.6.3 from 0.6.2, verified the signed manifest and downloaded both public packages. This check stopped at the installer handoff. Apple notarization and Windows publisher signing remain pending.
+
 ## Zoop 0.6.2 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.2) · [Windows x64 verification](https://github.com/shubham909090/Pairkite/actions/runs/50015341687) · [Source](https://github.com/shubham909090/Pairkite/commit/8c8881de5cfc96e967741d87ed20ac88b0eb8b4d)
