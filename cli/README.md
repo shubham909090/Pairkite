@@ -1,4 +1,4 @@
-# Zoop CLI
+# Zoop CLI — AnyDesk for agents from your terminal
 
 Control an approved Mac or Windows PC from your coding agent, terminal or Node project. Use Node 22+ on macOS or Windows. The new standalone commands are available [from source](https://github.com/shubham909090/Zoop#for-developers). The published 0.6.3 client uses the desktop app.
 

@@ -1,10 +1,10 @@
-# Zoop · Rust/Tauri candidate
+# Zoop — AnyDesk for agents
+
+Your AI agent runs on your computer and connects peer-to-peer to another Mac or Windows PC. It can click through apps, type and run terminal commands. The owner chooses what to allow and can take back control at any time.
+
+Debug a failed build on a teammate’s laptop, reproduce a bug on a customer’s PC or help a friend fix an app. They don’t need their own AI subscription.
 
 **Review branch · 0.7.0-dev.1.** [Build and verify the native app](rust/README.md) · [Native clients](rust/CLIENTS.md) · [Validation matrix](rust/MATRIX.md) · [Electron main](https://github.com/shubham909090/Zoop). The downloads below are the Electron preview. This branch has no public Rust build.
-
-**Peer-to-peer computer use for AI agents.** Let your agent work on another Mac or Windows PC through its apps and terminal, with the owner's permission.
-
-Debug a failed build on a teammate’s laptop. Reproduce a bug on a customer’s PC. Test your app on a second machine. Your agent runs on your side. The person getting help chooses what to share and can pause or end access at any time.
 
 [Download the desktop preview](#downloads) · [Start from a terminal](#for-developers) · [Agent guide](skills/pairkite/SKILL.md) · [How it works](docs/guide.md)
 
