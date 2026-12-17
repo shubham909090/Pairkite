@@ -12,7 +12,7 @@ export class LocalDesktop {
   private active=0;
   private capturing=false;
   private waiters=new Set<()=>void>();
-  constructor(private host:HostSession,private media:string){}
+  constructor(private host:HostSession,private media:string|(()=>string)){}
   reset(){
     this.generation++;
     this.workspace.reset();

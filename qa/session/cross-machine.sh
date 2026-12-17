@@ -30,11 +30,14 @@ fetch_artifact() {
     if [[ -n "$helper" ]] && ! kill -0 "$helper" 2>/dev/null; then return 1; fi
     artifact=$(gh api "repos/$repo/actions/runs/$id/artifacts" --jq ".artifacts[]|select(.name==\"$1\")|.id" 2>/dev/null) || artifact=
     if [[ "$artifact" =~ ^[0-9]+$ ]]; then
-      gh api "repos/$repo/actions/artifacts/$artifact/zip" > "$dir/$1.zip"
-      unzip -p "$dir/$1.zip" "$2" > "$dir/partial"
-      test -s "$dir/partial"
-      mv "$dir/partial" "$dir/$2"
-      return 0
+      # The list can expose an artifact before the ZIP endpoint serves it.
+      # Retry within the same deadline. Never restart pairing or log its bytes.
+      if gh api "repos/$repo/actions/artifacts/$artifact/zip" > "$dir/$1.zip" 2>/dev/null &&
+         unzip -p "$dir/$1.zip" "$2" > "$dir/partial" 2>/dev/null &&
+         test -s "$dir/partial"; then
+        mv "$dir/partial" "$dir/$2"
+        return 0
+      fi
     fi
     sleep 3
   done

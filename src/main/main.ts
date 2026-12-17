@@ -16,6 +16,7 @@ import { BrowserWindow, dialog, app, clipboard, ipcMain, powerMonitor, safeStora
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { type CliCommand, type DeviceRequest, parseCliArgs } from '../agent/cli';
 import { GUIDE_URI, guideMarkdown } from '../agent/guide';
 import { serveStdio } from '../agent/mcpServer';
@@ -281,13 +282,24 @@ function runDesktopApp(): void {
         });
         if(![1,2].includes(answer.response)||generation!==lifetime||win.isDestroyed()||sessionInProgress()||updates.installing)
           throw Error('Local access was not started.');
-        const grants=hostSession.start('Local agent',{view:true,interact:answer.response===2,terminal:false});
-        device=new LocalDesktop(hostSession,path.join(app.getPath('downloads'),'Zoop'));
-        deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
-        try{showBanner()}catch(error){endHostSession(false);throw error}
-        send('host:device',grants);
-        updates.busyChanged();
-        return device.run({kind:'session'});
+        try{
+          const grants=hostSession.start('Local agent',{view:true,interact:answer.response===2,terminal:false});
+          // Windows can have no Downloads known folder (e.g. a fresh test account).
+          // Resolve it only when the user explicitly requests a file.
+          device=new LocalDesktop(hostSession,()=>{
+            let downloads:string;
+            try{downloads=app.getPath('downloads')}catch{downloads=path.join(homedir(),'Downloads')}
+            return path.join(downloads,'Zoop');
+          });
+          deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
+          showBanner();
+          send('host:device',grants);
+          updates.busyChanged();
+          return await device.run({kind:'session'});
+        }catch(error){
+          endHostSession(true);
+          throw error;
+        }
       }finally{asking=false}
     }
     if(raw.action!=='run')throw Error('Invalid local action.');

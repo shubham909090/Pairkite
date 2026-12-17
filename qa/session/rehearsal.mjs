@@ -878,6 +878,28 @@ async function rehearse() {
     await cliFails(helper,/control/i,'local','status');
     await helper.page.click('#active-control');
     assert.equal((await cli(helper,'local','session')).stage,'ready');
+    if(process.platform==='win32'&&process.env.WH_QA_PAIRED_UI==='1'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'&&process.env.GITHUB_ACTIONS==='true'){
+      const fixtures=[];
+      try{
+        for(let i=0;i<3;i++)fixtures.push(await launchCompanion(root,randomBytes(8).toString('hex'),childEnv,children,withTimeout));
+        await helper.page.check('#a-interact');
+        const {windows}=await cli(helper,'local','windows');
+        const ids=fixtures.map(f=>windows.find(w=>w.pid===f.pid&&w.title===f.title)?.windowId);
+        assert.ok(ids.every(Boolean));
+        const start=performance.now();
+        const {snapshots}=await cli(helper,'local','snapshot',...ids);
+        const read=performance.now()-start;
+        assert.deepEqual(snapshots.map(s=>s.windowId),ids);
+        const results=await Promise.all(snapshots.map(s=>{
+          const button=s.controls.find(c=>c.ref&&c.name==='QA Confirm');
+          assert.ok(button);
+          return cli(helper,'local','click','--expect','Applied 1',button.ref);
+        }));
+        assert.ok(results.every((r,i)=>r.verified&&r.snapshot.windowId===ids[i]));
+        for(const f of fixtures)f.assertClickedOnce();
+        pass('Local desktop: three native windows read in '+Math.round(read)+' ms, concurrent clients clicked once each and verified in '+Math.round(performance.now()-start-read)+' ms');
+      }finally{for(const f of fixtures)f.close()}
+    }
     await cli(helper,'local','stop');
     await helper.page.click('#notice-home');
     await cliFails(helper,/Local access is off/,'local','status');
