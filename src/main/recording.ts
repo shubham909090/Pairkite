@@ -8,9 +8,10 @@ type Send = (req:VisualRequest)=>Promise<unknown>;
 type State = {
   history: History; session: string; local: boolean; send: Send;
   path: string; name: string; started: number; bytes: number; frame?: string;
+  next:number; generation:number; pausedAt?:number; pausedMs:number;
   stopped: boolean; deadline?: NodeJS.Timeout; done: Promise<Result>; resolve: (result:Result)=>void;
 };
-type Result = { recording:boolean; elapsedMs:number; bytes:number; path?:string; interrupted?:boolean };
+type Result = { recording:boolean; paused?:boolean; elapsedMs:number; bytes:number; path?:string; interrupted?:boolean };
 const MAX_BYTES = 512 * 1024 * 1024;
 
 function bounded(send:Send,req:VisualRequest) {
@@ -28,7 +29,8 @@ export class Recording {
   constructor(private changed:(state:Result)=>void){}
   status():Result {
     const s=this.active;
-    return s ? {recording:true, elapsedMs:Date.now()-s.started,bytes:s.bytes} :
+    return s ? {recording:true, ...(s.pausedAt!==undefined?{paused:true}:{}),
+      elapsedMs:(s.pausedAt??Date.now())-s.started-s.pausedMs,bytes:s.bytes} :
       this.last ?? {recording:false,elapsedMs:0,bytes:0};
   }
   clear(){
@@ -36,12 +38,27 @@ export class Recording {
     this.last=undefined;
     this.changed(this.status());
   }
+  handoff(held:boolean) {
+    const s=this.active;
+    if(!s)return;
+    if(!s.frame || s.stopped){this.interrupt();return;}
+    if(held && s.pausedAt===undefined){
+      s.generation++;
+      s.pausedAt=Date.now();
+      this.changed(this.status());
+    }else if(!held && s.pausedAt!==undefined){
+      s.pausedMs+=Date.now()-s.pausedAt;
+      s.pausedAt=undefined;
+      this.changed(this.status());
+      void this.pull(s);
+    }
+  }
   interrupt(){if(this.active)this.finish(this.active,true);}
   private finish(s:State, interrupted:boolean) {
     if(this.active!==s)return;
     this.active=undefined;
     clearTimeout(s.deadline);
-    const elapsedMs=Date.now()-s.started;
+    const elapsedMs=(s.pausedAt??Date.now())-s.started-s.pausedMs;
     let saved=false;
     try {
       if(s.bytes && s.history.current===s.session) {
@@ -71,7 +88,7 @@ export class Recording {
     const path=join(history.mediaDir(session),name);
     let resolve!:(result:Result)=>void;
     const done=new Promise<Result>(r=>resolve=r);
-    const s:State={history,session,local,send,name,path,started:Date.now(),bytes:0,stopped:false,done,resolve};
+    const s:State={history,session,local,send,name,path,started:Date.now(),bytes:0,next:0,pausedMs:0,generation:0,stopped:false,done,resolve};
     this.active=s;
     try{
       writeFileSync(path+'.part','',{flag:'wx',mode:0o600});
@@ -88,6 +105,7 @@ export class Recording {
   async stop(){
     const s=this.active;
     if(!s)return this.status();
+    if(s.pausedAt!==undefined)throw Error('Recording is paused. The owner can turn off recording.');
     if(!s.frame)throw Error('Recording is starting. Check status first.');
     if(!s.stopped){
       s.stopped=true;
@@ -98,10 +116,13 @@ export class Recording {
     return s.done;
   }
   private async pull(s:State){
+    const generation=s.generation;
+    const current=()=>this.active===s && generation===s.generation;
     try{
-      for(let index=0;this.active===s;index++){
+      while(current()){
+        const index=s.next;
         const reply=await bounded(s.send,{op:'visual',action:'readVideo',frame:s.frame,index});
-        if(this.active!==s)return;
+        if(!current())return;
         if(reply?.index!==index||typeof reply.done!=='boolean'||typeof reply.data!=='string'||
           reply.data.length>262144||!/^[a-zA-Z0-9+/]*={0,2}$/.test(reply.data))throw Error('Invalid transfer');
         const bytes=Buffer.from(reply.data,'base64');
@@ -111,12 +132,13 @@ export class Recording {
           appendFileSync(s.path+'.part',bytes);
           s.bytes+=bytes.length;
         }
+        s.next++;
         if(reply.done){this.finish(s,false);return;}
         if(index>=10000 || Date.now()-s.started>3610_000)throw Error('Recording limit');
         if(!bytes.length)await new Promise(r=>setTimeout(r,200));
       }
     }catch{
-      if(this.active===s){
+      if(current()){
         if(!s.stopped)void bounded(s.send,{op:'visual',action:'endVideo',frame:s.frame}).catch(()=>{});
         this.finish(s,true);
       }

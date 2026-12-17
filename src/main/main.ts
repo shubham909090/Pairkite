@@ -235,7 +235,8 @@ function runDesktopApp(): void {
     canPoint:()=>hostSession.currentGrants.interact,
     changed:()=>{
       updateBanner();
-      const state=visual.screenState;
+      const state=visual.consent;
+      if(device && recording.status().paused && state!=='recording')recording.interrupt();
       if (lastScreen!==state) {
         lastScreen=state;
         send('host:screen',state);
@@ -249,7 +250,13 @@ function runDesktopApp(): void {
   });
   const hostSession:HostSession = new HostSession({
     extra:async req=>req.op==='shell'?terminal.run(req):visual.run(req),
-    resetExtra:()=>{running='';terminal.close();visual.stop();send('host:running','');},
+    resetExtra:handoff=>{
+      running='';
+      terminal.close();
+      send('host:running','');
+      if(!handoff)visual.stop();
+      else if(handoff!=='held')visual.handoff(handoff==='hold');
+    },
     running:summary=>{running=summary;send('host:running',summary);updateBanner();},
     createEngine: () => {
       const native = locateNativeBinary({
@@ -454,8 +461,8 @@ function runDesktopApp(): void {
     }
   }
 
-  function resetHelperWork(): void {
-    if(helper.connected)recording.interrupt();
+  function resetHelperWork(keepRecording=false): void {
+    if(helper.connected && !keepRecording)recording.interrupt();
     helperEpoch += 1;
     for (const release of handbackWaiters) release();
     workspace.reset();
@@ -751,19 +758,28 @@ function runDesktopApp(): void {
     if (!local && hostSession.isPaused) return;
     hostTurn = randomUUID();
     hostSession.takeControl(local);
+    if(device){
+      if(visual.consent==='recording')recording.handoff(local);
+      else recording.interrupt();
+    }
     device?.reset();
     commandPrompt.cancel();
     updateBanner();
-    send('host:controlChanged', {local,turn:hostTurn});
+    send('host:controlChanged', {local,turn:hostTurn,screen:visual.consent});
   }
   handle('host:control',changeControl,true);
-  handle('helper:control', (local:unknown, turn:unknown) => {
+  handle('helper:control', (local:unknown, turn:unknown, screen:unknown) => {
     if (!helper.connected || typeof local!=='boolean' || typeof turn!=='string' || turn.length!==36) return;
     helperTurn = turn;
     ownerHasControl = local;
-    if(helper.screen) helper.screen='off';
+    const state=parseScreenState(screen);
+    helper.screen=local || helper.reconnecting ? 'off' : state;
+    const continuing=state==='recording' && !helper.reconnecting && helper.grants.view;
+    // Cancel the old turn before resuming. Otherwise failPending also
+    // cancels the first video pull of the new turn.
     failPending('Control changed. Check the result before taking any further action.');
-    resetHelperWork();
+    resetHelperWork(continuing);
+    if(continuing)recording.handoff(local);
   });
   handle('banner:end', () => endHostSession(true), true);
   handle(
@@ -827,9 +843,11 @@ function runDesktopApp(): void {
     },
   );
   handle('helper:screen', (raw:unknown) => {
-    if (!helper.connected || helper.reconnecting || ownerHasControl) return;
+    if (!helper.connected || helper.reconnecting) return;
     const state=parseScreenState(raw);
-    if (state) helper.screen=state;
+    if(ownerHasControl){
+      if(state && state!=='recording')recording.interrupt();
+    }else if(state)helper.screen=state;
   });
   handle('helper:grants', (grants: unknown) => {
     if (!helper.connected) return;
@@ -837,7 +855,7 @@ function runDesktopApp(): void {
     if (JSON.stringify(next) !== JSON.stringify(helper.grants)) {
       // Expire pending actions even on new grants. A running video may continue
       // on the same session only when nothing has been revoked.
-      if (grantsReduced(helper.grants,next)) resetHelperWork();
+      if (grantsReduced(helper.grants,next)) resetHelperWork(ownerHasControl && next.view);
       else { helperEpoch++; workspace.reset(); }
     }
     helper.grants = next;
@@ -1004,6 +1022,7 @@ function runDesktopApp(): void {
         helperName: hostSession.helperName,
         grants: hostSession.currentGrants,
         capture: visual.status,
+        resumeScreen: visual.consent,
         running: !!running,
         collapsed: bannerMode === 'collapsed',
         reconnecting: hostSession.isPaused,

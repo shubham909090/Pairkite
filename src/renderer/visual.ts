@@ -14,7 +14,7 @@ export function initVisual(api:HarborApi) {
     note.textContent=text;
     note.hidden=!text;
   }
-  function display(state:{recording:boolean;elapsedMs:number;path?:string;interrupted?:boolean}){
+  function display(state:{recording:boolean;paused?:boolean;elapsedMs:number;path?:string;interrupted?:boolean}){
     clearInterval(clock);
     active=state.recording;
     control.classList.toggle('recording',active);
@@ -24,7 +24,8 @@ export function initVisual(api:HarborApi) {
       control.textContent=active?'■  Stop recording · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'Record session';
     };
     tick();
-    if(active)clock=window.setInterval(tick,1000);
+    if(state.paused)control.textContent='Recording paused';
+    else if(active)clock=window.setInterval(tick,1000);
     showResult(active?'':state.path?(state.interrupted?'Interrupted · Partial video in History':'Video saved in History'):state.interrupted?'No video saved.':'');
   }
   api.visual.onStatus(display);
@@ -37,6 +38,10 @@ export function initVisual(api:HarborApi) {
   };
   allow.onchange=async event=>{
     if(!event.isTrusted)return;
+    if(!allow.checked && held){
+      allow.disabled=true;
+      message('Give back resumes screen sharing.');
+    }
     if (allow.checked && !toggle.checked) {
       void begin(true);
       return;
@@ -45,7 +50,9 @@ export function initVisual(api:HarborApi) {
     try{await api.visual.allowVideo(allow.checked);}
     catch{allow.checked=false;message('Turn on Share screens first.');}
   };
-  let movie:{id:string;stop:()=>void;dispose:()=>void}|undefined;
+  let movie:{id:string;stop:()=>void;dispose:()=>void;hold:(held:boolean)=>void}|undefined;
+  let held=false;
+  let resuming:Promise<void>|undefined;
   let layout:import('../shared/screens').ScreenLayout|undefined;
   const videos:HTMLVideoElement[]=[];
   let renderTimer:number|undefined;
@@ -59,6 +66,9 @@ export function initVisual(api:HarborApi) {
   }
   function reset(){
     epoch++;
+    if(!el('owner-note').hidden)toggle.disabled=allow.disabled=true;
+    held=false;
+    resuming=undefined;
     movie?.dispose();
     movie=undefined;
     allow.checked=false;
@@ -78,6 +88,50 @@ export function initVisual(api:HarborApi) {
   }
   const stop=()=>{reset(); void api.visual.stop();};
   api.visual.onEnded(reset);
+  // Retain only the sources the owner already picked. Disable each track and
+  // suspend both drawing and encoding. Discard screenshots and short clips.
+  api.visual.onHold(pause=>{
+    if(!layout)return;
+    const token=++epoch;
+    last=undefined;
+    held=true;
+    if(pause){
+      resuming=undefined;
+      movie?.hold(true);
+      clearInterval(renderTimer);
+      if(recorder?.state==='recording')recorder.stop();
+      for(const v of videos){
+        v.pause();
+        (v.srcObject as MediaStream).getVideoTracks()[0].enabled=false;
+      }
+      if(movie)label.textContent='Recording paused';
+      message(movie?'Give back resumes sharing and recording.':'Give back resumes screen sharing.');
+      return;
+    }
+    resuming=(async()=>{
+      // Reattach to flush any old decoded frame before the first new draw.
+      const fresh=videos.map(v=>{
+        const media=v.srcObject as MediaStream;
+        const track=media.getVideoTracks()[0];
+        if(track.readyState!=='live')throw Error('Display ended');
+        v.srcObject=null;
+        track.enabled=true;
+        v.srcObject=media;
+        return v.play();
+      });
+      let timer:number|undefined;
+      try{
+        await Promise.race([Promise.all(fresh),new Promise((_,reject)=>{timer=window.setTimeout(reject,4000)})]);
+      }finally{clearTimeout(timer);}
+      if(token!==epoch)return;
+      held=false;
+      movie?.hold(false);
+      if(movie)label.textContent='Recording · Turn off to stop';
+      message('Sharing all screens');
+    })().catch(()=>{
+      if(token===epoch)stop();
+    });
+  });
   api.visual.onRunning(text=>{
     el('run-now').hidden=!text;
     el('run-now').textContent=text?'Running · '+text:'';
@@ -108,7 +162,7 @@ export function initVisual(api:HarborApi) {
         video.srcObject=media;
         const track=media.getVideoTracks()[0];
         if(!track||track.getSettings().displaySurface==='window')throw Error();
-        track.onended=()=>{if(current===epoch)stop();};
+        track.onended=()=>{if(videos.includes(video))stop();};
       }
       await Promise.all(videos.map(v=>v.play()));
       if(current!==epoch)return;
@@ -126,7 +180,7 @@ export function initVisual(api:HarborApi) {
     }
   }
   function frame(c=document.createElement('canvas')){
-    if(!layout||videos.length!==layout.tiles.length)throw Error();
+    if(held||!layout||videos.length!==layout.tiles.length)throw Error();
     if(c.width!==layout.width)c.width=layout.width;
     if(c.height!==layout.height)c.height=layout.height;
     const ctx=c.getContext('2d')!;
@@ -156,18 +210,23 @@ export function initVisual(api:HarborApi) {
       else {
         movie.dispose();movie=undefined;
         allow.checked=false;
+        if(held)allow.disabled=true;
         label.textContent='Allow recording';
       }
       return;
     }
-    if(!allow.checked||!layout||movie){void api.visual.videoData(id,'failed');return;}
+    if(held&&resuming){void resuming.then(()=>{if(!held)startMovie(id);else void api.visual.videoData(id,'failed');});return;}
+    startMovie(id);
+  });
+  function startMovie(id:string){
+    if(held||!allow.checked||!layout||movie){void api.visual.videoData(id,'failed');return;}
     let stream:MediaStream|undefined;
     try{
       const canvas=frame();
       stream=canvas.captureStream(12);
       const encoder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:1_200_000});
       let disposed=false;
-      const stop=()=>{if(encoder.state==='recording')encoder.stop();};
+      const stop=()=>{if(encoder.state!=='inactive')encoder.stop();};
       const dispose=()=>{
         disposed=true;
         clearInterval(draw);
@@ -179,8 +238,15 @@ export function initVisual(api:HarborApi) {
         dispose();
         void api.visual.videoData(id,'failed').catch(()=>{});
       };
-      const draw=setInterval(()=>{try{frame(canvas)}catch{fail()}},1000/12);
-      movie={id,stop,dispose};
+      const draw=setInterval(()=>{if(!held)try{frame(canvas)}catch{fail()}},1000/12);
+      movie={id,stop,dispose,hold(pause){
+        if(disposed)return;
+        if(pause && encoder.state==='recording')encoder.pause();
+        if(!pause && encoder.state==='paused'){
+          frame(canvas);
+          encoder.resume();
+        }
+      }};
       label.textContent='Recording · Turn off to stop';
       let pending=Promise.resolve();
       let queued=0;
@@ -210,7 +276,7 @@ export function initVisual(api:HarborApi) {
       label.textContent='Allow recording';
       void api.visual.videoData(id,'failed');
     }
-  });
+  }
   async function clip(seconds:number){
     const canvas=frame();
     const stream=canvas.captureStream(12);
@@ -254,6 +320,8 @@ export function initVisual(api:HarborApi) {
     last=undefined;
     let result:unknown=null;
     try {
+      if(resuming)await resuming;
+      if(held||current!==epoch)return;
       if(req.action==='photo' || req.action==='point')await refresh();
       if(current!==epoch)return;
       if(req.action==='photo'){

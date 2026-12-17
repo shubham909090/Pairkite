@@ -11,7 +11,7 @@ const on = (channel: string, callback: (payload: any) => void) => {
   return () => { ipcRenderer.removeListener(channel, listener); };
 };
 
-type VideoStatus={recording:boolean;elapsedMs:number;bytes:number;path?:string;interrupted?:boolean};
+type VideoStatus={recording:boolean;paused?:boolean;elapsedMs:number;bytes:number;path?:string;interrupted?:boolean};
 const api = {
   internet:{
     start:(role:string,id:string)=>invoke('internet:start',role,id),
@@ -57,7 +57,7 @@ const api = {
     onDevice:(cb:(grants:Grants)=>void)=>on('host:device',cb),
     onScreen:(cb:(state:ScreenState)=>void)=>on('host:screen',cb),
     onShowSharing:(cb:()=>void)=>on('host:showSharing',cb),
-    onControl:(cb:(s:{local:boolean;turn:string})=>void)=>on('host:controlChanged',cb),
+    onControl:(cb:(s:{local:boolean;turn:string;screen:ScreenState})=>void)=>on('host:controlChanged',cb),
     onActivity: (cb: (a: any) => void) => on('host:activity', cb),
     onForceEnd: (cb: () => void) => on('host:forceEnd', cb),
   },
@@ -75,7 +75,7 @@ const api = {
     end: () => invoke('helper:end'),
     /** Advisory join progress for the local agent: an allowlisted code, or null to clear. */
     stage: (stage: HelperStage | null) => invoke('helper:stage', parseHelperStage(stage) ?? null),
-    control: (local:boolean,turn:string) => invoke('helper:control', local, turn),
+    control: (local:boolean,turn:string,screen?:ScreenState) => invoke('helper:control', local, turn,screen),
     onRequest: (cb: (r: { id: number; request: unknown; turn?:string }) => void) => on('helper:request', cb),
     onActivity: (cb: (a: any) => void) => on('helper:activity', cb),
   },
@@ -117,6 +117,7 @@ const api = {
     stop:()=>invoke('visual:stop'),
     deliver:(id:string,data:unknown)=>invoke('visual:deliver',id,data),
     onTake:(fn:(r:any)=>void)=>on('visual:take',fn),
+    onHold:(fn:(held:boolean)=>void)=>on('visual:hold',fn),
     onEnded:(fn:()=>void)=>on('visual:ended',fn),
     onRunning:(fn:(text:string)=>void)=>on('host:running',fn),
   },

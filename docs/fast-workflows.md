@@ -44,7 +44,7 @@ MCP clients can send the same array as `remote_batch({steps, waitFor:"Shipping"}
 
 ## Let the owner work
 
-When automatic pause is available, a local click, scroll or key event outside the app pauses the helper. The observer reports activity only, without key values. **Take control** is always available on the live bar. It also stops capture and the interactive terminal. Only the owner can **Give back**.
+When automatic pause is available, a local click, scroll or key event outside the app pauses the helper. The observer reports activity only, without key values. **Take control** is always available on the live bar. It pauses capture and closes the interactive terminal. Only the owner can **Give back**, which resumes sharing and recording if still enabled.
 
 On owner-control, use `zoop wait` or `remote_session({waitMs:25000})`. Check the reply. If the owner still has control, keep waiting. After the handoff, check grants and request fresh snapshots. Work is never automatically replayed.
 

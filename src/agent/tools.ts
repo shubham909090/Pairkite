@@ -188,7 +188,7 @@ export const TOOLS: ToolSpec[] = [
 ];
 
 export const SERVER_INSTRUCTIONS = [
-  "For known steps use remote_batch in one trip. On owner-control, stop and wait using remote_session({waitMs:25000}). After handback recheck grants and take fresh snapshots. Nothing is replayed. Capture and interactive shell must be opened again.",
+  "For known steps use remote_batch in one trip. On owner-control, stop and wait using remote_session({waitMs:25000}). After handback recheck grants and take fresh snapshots. Nothing is replayed. Sharing and recording can resume. Check screen and record-status before starting another. Reopen the shell if needed.",
   "Zoop gives you attended access to another person's computer. They Allow every session (saved devices included), watch a banner, " +
     'choose permissions and can end it at any time. The terminal is off unless they enable it; then they approve each command, unless they ' +
     'allowed commands for the current session (grants.terminalSession), which lasts only until that session ends. ' +

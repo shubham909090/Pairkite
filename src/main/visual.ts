@@ -40,7 +40,11 @@ export class Visual {
   }
   videoData(id:string,data:unknown){return this.video.push(id,data);}
   get screenState(): import('../shared/protocol').ScreenState {
-    if (!this.ready || !this.deps.allowed()) return 'off';
+    return this.deps.allowed()?this.consent:'off';
+  }
+  // Consent belongs only to the current OS stream. Never recreate it on return.
+  get consent(): import('../shared/protocol').ScreenState {
+    if (!this.ready) return 'off';
     return this.video.recording ? 'recording' : this.video.allowed ? 'recording-allowed' : 'sharing';
   }
   get status(){return this.ready ? (this.clipActive||this.video.recording?'Capturing':'Sharing') : '';}
@@ -85,17 +89,29 @@ export class Visual {
     this.ready=true;
     this.deps.changed();
   }
-  stop(){
+  private cancelRequests(){
     this.generation++;
-    this.video.reset();
     clearTimeout(this.expiry);
-    const wasActive=this.active;
     this.job?.kill();
     this.job=undefined;
     this.pending?.done(null);
     this.pending=undefined;
-    this.active=this.frame=this.recording=undefined;
-    this.clipActive=this.busy=this.ready=false;
+    this.frame=this.recording=undefined;
+    this.clipActive=this.busy=false;
+  }
+  handoff(held:boolean){
+    const wc=this.deps.contents();
+    if(!this.ready || !wc || wc.isDestroyed() || (!held&&!this.deps.allowed()))return this.stop();
+    this.cancelRequests();
+    this.video.handoff(held);
+    wc.send('visual:hold',held);
+  }
+  stop(){
+    this.cancelRequests();
+    const wasActive=this.active;
+    this.ready=false;
+    this.active=undefined;
+    this.video.reset();
     this.remaining=[];
     if(wasActive) {
       const wc=this.deps.contents();

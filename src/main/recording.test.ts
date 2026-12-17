@@ -77,7 +77,7 @@ test('host refuses out of order and overlapping pulls and aborts a slow consumer
   const {host}=setup(t);
   host.allow(true);
   const start=await host.run({op:'visual',action:'beginVideo'});
-  assert.ok(start.frame);
+  assert.ok('frame' in start && start.frame);
   const req={op:'visual',action:'readVideo',frame:start.frame,index:0} as const;
   await assert.rejects(host.run({...req,index:1}),/order/);
   const pending=host.run(req);
@@ -95,4 +95,63 @@ test('explicit local and remote recording commands never become untrusted wire a
   }
   assert.throws(()=>parseCliArgs(['record','start','secret']));
   assert.throws(()=>parseEngineRequest({op:'visual',action:'readVideo',index:0,frame:'x'}));
+});
+
+test('takeover freezes a pull and give back continues the same WebM without a second grant',async t=>{
+  const {h,host,receiver,start,push}=setup(t);
+  h.begin('Windows');
+  host.allow(true);
+  await start();
+  assert.ok(push());
+  await turn();
+  host.handoff(true);
+  receiver.handoff(true);
+  await turn();
+  const paused=receiver.status();
+  assert.ok(paused.paused);
+  assert.equal(paused.bytes,video.length);
+  host.handoff(false);
+  receiver.handoff(false);
+  assert.ok(push());
+  await turn();
+  const result=await receiver.stop();
+  assert.equal(result.interrupted,false);
+  assert.deepEqual(readFileSync(result.path!),Buffer.concat([video,video,Buffer.from('tail')]));
+  const session=h.current!;
+  h.end();
+  assert.equal(h.allow(session,true).media.length,1);
+  assert.equal(host.allowed,false);
+});
+
+test('when a chunk is in flight at takeover only its unacknowledged index can be recovered',async t=>{
+  const {host,push}=setup(t);
+  host.allow(true);
+  host.handoff(true);
+  host.handoff(false);
+  assert.equal(host.allowed,true);
+  const started=await host.run({op:'visual',action:'beginVideo'});
+  assert.ok('frame' in started && started.frame);
+  push();
+  const req={op:'visual',action:'readVideo',frame:started.frame,index:0} as const;
+  const first=await host.run(req);
+  host.handoff(true);
+  await assert.rejects(host.run(req),/interrupted/);
+  host.handoff(false);
+  assert.deepEqual(await host.run(req),first);
+  await assert.rejects(host.run(req),/order/);
+  await host.run({...req,index:1}); // Drain the second chunk before waiting on the next frame.
+  const next={...req,index:2};
+  const stale=host.run(next);
+  host.handoff(true);
+  host.handoff(false);
+  const resumed=host.run(next);
+  push();
+  await assert.rejects(stale,/paused/);
+  assert.deepEqual(await resumed,{...first,index:2});
+  host.handoff(true);
+  host.allow(false);
+  host.handoff(false);
+  assert.equal(host.recording,false);
+  assert.equal(host.allowed,false);
+  await assert.rejects(host.run({...req,index:1}),/interrupted/);
 });

@@ -187,7 +187,7 @@ export type PeerMessage =
   | { t: 'deny'; reason: string }
   // `sync` marks the host's answer to a helper's `sync`: the current grants after a recovery.
   | { t: 'grants'; grants: Grants; sync?: true }
-  | { t: 'control'; local: boolean; turn: string }
+  | { t: 'control'; local: boolean; turn: string; screen?: ScreenState }
   | { t: 'req'; id: number; request: EngineRequest; turn?: string }
   | { t: 'res'; id: number; response: AgentResponse }
   | { t: 'bye'; reason: string }

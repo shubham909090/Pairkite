@@ -33,7 +33,7 @@ export interface Activity {
 export interface HostSessionDeps {
   createEngine(): Engine;
   extra?(request: Extract<EngineRequest,{op:'shell'|'visual'}>): Promise<unknown>;
-  resetExtra?():void;
+  resetExtra?(handoff?:'hold'|'return'|'held'):void;
   running?(activity:string):void;
   onActivity(activity: Activity): void;
 }
@@ -81,7 +81,7 @@ export class HostSession {
   takeControl(local: boolean): void {
     if (!this.active || this.local === local) return;
     this.local = local;
-    this.invalidate();
+    this.invalidate(local ? 'hold' : 'return');
   }
   // Every request belongs to the generation it arrived in. Ending, restarting or
   // narrowing a session starts a new generation; older requests can then never
@@ -141,7 +141,7 @@ export class HostSession {
     this.grants = next;
     // Fail closed: any withdrawn permission stops in-flight work (including
     // running commands), drops queued requests and forgets snapshot refs.
-    if (reduced) this.invalidate();
+    if (reduced) this.invalidate(this.local && next.view ? 'held' : undefined);
     return this.currentGrants;
   }
 
@@ -155,9 +155,9 @@ export class HostSession {
   }
 
   /** Starts a new generation: cancels queued and running requests and closes the engine. */
-  private invalidate(): void {
+  private invalidate(handoff?:'hold'|'return'|'held'): void {
     this.generation += 1;
-    this.deps.resetExtra?.();
+    this.deps.resetExtra?.(handoff);
     const engine = this.engine;
     this.engine = undefined;
     const cancellation = this.cancellation;

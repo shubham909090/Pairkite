@@ -84,14 +84,16 @@ export function bannerSentence(helper: string, grants: Partial<Grants> | undefin
 
 let owner=false;
 let sharing=false;
-function render(state: { local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; running?: boolean }): void {
+function render(state: { local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; resumeScreen?: string; running?: boolean }): void {
   const helper = oneLineName(state.helperName);
   const allowed = grantChips(state.grants);
   const reconnecting = state.reconnecting === true;
   owner=state.local===true;
-  const status = owner ? {live:'You', verb:'is paused',chips:false} : bannerStatus(reconnecting);
+  const resumes=state.resumeScreen==='recording'?'recording':state.capture?'sharing':'';
+  const status = owner ? {live:'You', verb:resumes?('· '+resumes+' paused'):'is paused',chips:false} : bannerStatus(reconnecting);
   document.body.classList.toggle('owner',owner);
   $('handoff').textContent=owner?'Give back':'Take control';
+  $('handoff').title=owner && resumes?'Give back and resume '+resumes:$('handoff').textContent;
   ($('handoff') as HTMLButtonElement).disabled=owner&&reconnecting;
   document.body.classList.toggle('collapsed', state.collapsed === true);
   document.body.classList.toggle('reconnecting', reconnecting);
@@ -126,7 +128,7 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
         : [Object.assign(document.createElement('span'), { className: 'chip none', textContent: 'No access', title: `${helper} may not do anything right now` })]),
   );
 
-  const sentence = owner ? 'You have control. Remote access is paused.' : bannerSentence(helper, state.grants, reconnecting);
+  const sentence = owner ? 'You have control. Remote access is paused.'+(resumes?' Give back resumes '+resumes+'.':'') : bannerSentence(helper, state.grants, reconnecting);
   $('summary').title = sentence;
   if(owner||reconnecting) live.title = sentence;
   document.querySelector('.bar')!.setAttribute('aria-label', sentence);

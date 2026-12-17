@@ -7,6 +7,8 @@ const CHUNK = 192 * 1024;
 const MAX_QUEUED = 3 * 1024 * 1024;
 type Stream = {
   id: string; queue: Buffer[]; bytes: number; index: number;
+  epoch:number; held?:boolean; retry?:boolean;
+  last?:{index:number;data:string;done:boolean};
   started: boolean; stopping: boolean; ended: boolean;
   wake?: () => void; watchdog?: NodeJS.Timeout; limit?: NodeJS.Timeout;
 };
@@ -19,6 +21,22 @@ export class VideoStream {
   get allowed() { return this.armed; }
   get recording() { return !!this.stream && !this.stream.ended; }
 
+  // Keep the same encoder and one-hour limit. The helper may have lost the
+  // response to its last pull when control changed, so keep just that chunk.
+  handoff(held:boolean) {
+    const s=this.stream;
+    if(!s)return;
+    if(!s.started || s.ended || s.stopping){this.reset();return;}
+    s.held=held;
+    if(held){
+      s.epoch++;
+      clearTimeout(s.watchdog);
+      s.wake?.();
+    } else {
+      s.retry=true;
+      this.watch(s);
+    }
+  }
   allow(on: boolean) {
     if (!on) return this.reset();
     if (this.stream) throw Error('Already recording.');
@@ -41,6 +59,7 @@ export class VideoStream {
   }
   private finish(s: Stream) {
     if (s.stopping || s.ended) return;
+    if (s.held) { this.reset(); return; }
     s.stopping = true;
     this.signal('stop', s.id);
   }
@@ -72,7 +91,7 @@ export class VideoStream {
       if (this.stream) throw Error('A recording is already active.');
       if (!this.armed) throw Error('Ask the owner to turn on Allow recording under Share screens.');
       this.armed = false;
-      const s: Stream = { id:randomBytes(16).toString('hex'), queue:[], bytes:0, index:0,
+      const s: Stream = { id:randomBytes(16).toString('hex'), queue:[], bytes:0, index:0, epoch:0,
         started:false, stopping:false, ended:false };
       this.stream = s;
       this.watch(s);
@@ -84,16 +103,24 @@ export class VideoStream {
       return {frame:s.id};
     }
     const s = this.stream;
-    if (!s || req.frame !== s.id || !s.started) throw Error('Recording stopped or interrupted.');
+    if (!s || req.frame !== s.id || !s.started || s.held) throw Error('Recording stopped or interrupted.');
     if (req.action === 'endVideo') { this.finish(s); return {ok:true}; }
-    if (req.action !== 'readVideo' || s.wake || s.index !== req.index) throw Error('Out of order video request.');
+    if (req.action !== 'readVideo' || s.wake) throw Error('Out of order video request.');
+    if (s.retry && s.last && req.index===s.last.index) {
+      s.retry=false;
+      return s.last;
+    }
+    if (s.index !== req.index) throw Error('Out of order video request.');
+    s.retry=false;
     this.watch(s);
-    s.index++;
+    const epoch=s.epoch;
     if (!s.queue.length && !s.ended) await this.wait(s);
+    if (s.held || epoch!==s.epoch || s!==this.stream) throw Error('Recording paused.');
+    s.index++;
     const bytes = s.queue.shift();
     s.bytes -= bytes?.length ?? 0;
     const done = s.ended && !s.queue.length;
     if (done) this.reset();
-    return {index:req.index, done, data:bytes?.toString('base64') ?? ''};
+    return s.last={index:s.index-1, done, data:bytes?.toString('base64') ?? ''};
   }
 }

@@ -475,6 +475,16 @@ async function pairedDesktop(host, helper) {
         const status=await call('remote_visual',{action:'record-status'});
         assert.ok(status.recording && status.bytes>0);
       });
+      const beforeHold=await call('remote_visual',{action:'record-status'});
+      await host.page.click('#active-control');
+      await eventually('capture paused for owner',async()=>assert.equal((await cli(helper,'session')).stage,'owner-control'));
+      await cliFails(helper,/owner has control/i,'photo');
+      await host.page.click('#active-control');
+      await eventually('recording resumes without asking again',async()=>{
+        assert.equal((await cli(helper,'session')).screen,'recording');
+        const resumed=await call('remote_visual',{action:'record-status'});
+        assert.ok(resumed.recording && resumed.bytes>beforeHold.bytes);
+      });
       const movie=await call('remote_visual',{action:'record-stop'});
       assert.equal(movie.interrupted,false);
       verifyFile(movie.path,'1a45dfa3');

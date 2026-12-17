@@ -789,13 +789,13 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     let connected = false;
     // Capture can start while the authenticated welcome is still being checked.
     let screens: ScreenState | undefined;
-    function showScreens(state:ScreenState|undefined) {
+    function showScreens(state:ScreenState|undefined,notify=true) {
       screens=state;
       const note=$('screen-status');
       note.hidden=!state;
       note.textContent=state==='recording'?'Recording all screens':state==='recording-allowed'?'Screens shared · Recording allowed':
         state==='sharing'?'Screens shared · Photos and short clips':'Screens off · Ask them to choose Share screens on the top bar';
-      if(state)void api.helper.screen(state);
+      if(state && notify)void api.helper.screen(state);
     }
     let byeSeen = false;
     /** The saved host behind this session, if any: a lost connection then offers Reconnect. */
@@ -919,9 +919,11 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
         case 'control':
           if (!connected || typeof message.local !== 'boolean' || typeof message.turn !== 'string' || message.turn.length!==36) return;
           cue(!message.local);
-          if(screens)showScreens('off');
+          const restored=parseScreenState(message.screen);
+          const update=api.helper.control(message.local,message.turn,restored);
+          showScreens(message.local?'off':restored,false);
           showHelperHold(message.local);
-          await api.helper.control(message.local,message.turn);
+          await update;
           return;
         case 'grants':
           if (!connected) return;
@@ -948,8 +950,11 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
 function showOwner(local:boolean){
   $('owner-note').hidden=!local;
   $('active-control').textContent=local?'Give back':'Take control';
-  $('a-share').toggleAttribute('disabled',local);
-  $('a-video').toggleAttribute('disabled',local);
+  // During a private turn the owner may still withdraw existing permission.
+  for(const id of ['a-share','a-video']){
+    const input=$<HTMLInputElement>(id);
+    input.disabled=local&&!input.checked;
+  }
   $('active-control').closest('section')!.classList.toggle('holding',local);
 }
 
@@ -1484,11 +1489,11 @@ async function init(): Promise<void> {
   api.host.onScreen(state=>{
     if(view==='host-active')link?.send({t:'screen',state});
   });
-  api.host.onControl(({local,turn})=>{
+  api.host.onControl(({local,turn,screen})=>{
     if(view!=='host-active')return;
     cue(!local);
     showOwner(local);
-    link?.send({t:'control',local,turn});
+    link?.send({t:'control',local,turn,screen});
     addActivity('host-activity',{at:Date.now(),summary:local?'You took control':'Control returned to helper',outcome:'done'});
   });
   $('active-end').onclick = () => endHosting();

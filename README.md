@@ -22,7 +22,7 @@ The walkthrough shows an earlier preview and combines app captures from two temp
 
 Leave **Remember this helper** on to pair. **Next time**, select each other under **Saved**, starting with the person receiving help. Review the saved permissions. If session commands are enabled, press **Allow session commands** to grant them again. Otherwise press **Allow**. No new invite is needed. If your helper tried first, they can choose **Try again**. Either person can forget the pairing.
 
-Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access. **End** disconnects.
+Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access, including screen sharing and any recording you left on. **End** disconnects.
 
 **[Background recording](docs/guide.md#record-while-you-work)** is available from source. With the owner’s one-time permission, record a silent video while working and review it alongside action timings in History.
 

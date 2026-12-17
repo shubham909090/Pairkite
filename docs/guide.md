@@ -48,7 +48,7 @@ Both people see changes to the **same window and data**. For independent work, u
 
 ### Taking control
 
-On the computer receiving help, use **Take control** on the floating bar or the main window. This pauses all new requests, including reads. It cancels queued work, closes command reviews and the interactive terminal, and ends screen capture. It cannot undo work already delivered. The helper stays connected, but can't resume work. Choose **Give back** when ready. The helper should check the session again and take fresh snapshots.
+On the computer receiving help, use **Take control** on the floating bar or the main window. This pauses all new requests, including reads. It cancels queued work, closes command reviews and the interactive terminal, and pauses sharing and recording. It cannot undo work already delivered. The helper stays connected, but can't resume work. Choose **Give back** when ready. The helper should check the session again and take fresh snapshots.
 
 ### Share screens
 
@@ -56,7 +56,7 @@ On the computer receiving help, turn on **Share screens** at approval or during 
 
 - **Photo** returns a screenshot. **Clip** records 1–15 seconds of silent video. The helper keeps both in History. Pairkite holds transfers in memory on the shared computer.
 - **Use your apps** also permits visible clicks and typing. Bring the intended window to the front. The agent needs a fresh, single-use photo taken within 30 seconds. If the target changes, inspect again. Never use this to enter credentials or approve access.
-- Switch off **Share screens** to stop capture, or use the live indicator on the bar. **Take control** pauses all agent work and removes the screen tint. **Give back** lets the agent continue. Start a new shell or share screens again if needed.
+- Switch off **Share screens** to stop capture, or use the live indicator on the bar. **Take control** pauses all agent work and removes the screen tint. **Give back** lets the agent continue. Screen sharing returns if you left it on. Start a new shell if needed.
 
 ### Record while you work
 
@@ -66,7 +66,7 @@ Use 0.6.1 or later on both computers. Version 0.6.0 supports short clips only.
 2. The helper chooses **Record session** or runs `zoop record start`. Wait for the recording indicator. Use the desktop normally, including photos and visual input. The desktop app keeps recording after the command returns.
 3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History → Play video**. Use **Show file** to find the WebM for sharing. Only share it after reviewing the contents and getting permission.
 
-Taking control pauses the agent and stops sharing. **Give back** lets the agent work again without restarting capture. Turn sharing back on explicitly if needed. The owner can always use their own mouse and keyboard.
+**Take control** pauses the agent and disables the screen tracks. The system may still show its capture indicator because Zoop keeps the approved sources open. **Give back** restores sharing and resumes the same recording if it was running. Nothing during the pause is added to the video. To give back without sharing or recording, turn the corresponding switch off while paused. The owner can always use their own mouse and keyboard.
 
 With both apps updated, `zoop session` and `remote_session` report `screen` as `off`, `sharing`, `recording-allowed` or `recording`. An absent field means unknown.
 
@@ -74,7 +74,7 @@ For local testing, approve `zoop local start`, turn on the same two switches and
 
 `record status` reports elapsed milliseconds and received bytes. The timer includes transfer time. Activity timings include the request and response, excluding the agent's thinking time. Playback offers 0.5× to 4× speeds. The video starts when capture begins, with no pre-roll.
 
-Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end after 30 minutes. A slow link can stop the recording early. The owner can stop at any time by turning off recording or sharing, or by taking control. Interruptions stop capture immediately. Only data already received may be saved as a partial file. A very short or interrupted video might not play. Never resume recording automatically.
+Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end after 30 minutes. A slow link can stop the recording early. The owner can stop at any time by turning off recording or sharing. Ending the session, losing the connection or changing displays stops capture. Only data already received may be saved as a partial file. A very short or interrupted video might not play. A stopped recording needs fresh approval.
 
 ### Session history
 

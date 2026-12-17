@@ -252,3 +252,32 @@ test('an uncertain first delivery prevents any later step',async()=>{
   assert.equal(reply.ok,false);
   assert.deepEqual(calls,[click]);
 });
+
+test('only owner handoffs retain capture, and removing view while held revokes it',()=>{
+  let sharing=false;
+  const session=new HostSession({
+    onActivity:()=>{},createEngine:()=>{throw Error('unexpected input')},
+    resetExtra:reason=>{if(reason===undefined)sharing=false;},
+  });
+  session.start('Sam',{view:true,terminal:true});
+  sharing=true;
+  session.takeControl(true);
+  session.setGrants({view:true,terminal:false});
+  session.takeControl(false);
+  assert.ok(sharing);
+  assert.equal(session.currentGrants.terminal,false);
+  session.takeControl(true);
+  session.setGrants({view:false});
+  session.setGrants({view:true});
+  session.takeControl(false);
+  assert.equal(sharing,false);
+  sharing=true;
+  session.takeControl(true);
+  session.pause();
+  session.resume();
+  session.takeControl(false);
+  assert.equal(sharing,false);
+  sharing=true;
+  session.end();
+  assert.equal(sharing,false);
+});
