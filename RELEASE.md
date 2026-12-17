@@ -6,6 +6,13 @@
 
 Includes standalone Node CLI sessions, Watch live with optional sound, recording audio, per-video deletion, worker assignments, separate shells, Mac project selection and quit controls. Use a fresh invite with Zoop Lab 0.7.0-dev.2. Each app updates separately. Hardware permissions and app controls depend on the host OS.
 
+[Windows verification](https://github.com/shubham909090/Zoop/actions/runs/50135406031) · [Release source](https://github.com/shubham909090/Zoop/tree/v0.6.4) · [Rust Lab dev.2](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.2)
+
+- Windows x64 passed install, MCP, uninstall, multi-app control, background recording, history playback, permission withdrawal, packet loss and disconnect checks. Two four-action Chrome batches took 246 and 247 ms on the hosted test desktop. These are local test timings.
+- On Apple silicon, the DMG and ZIP passed bundle verification. The two desktop clients and both Node packages matched on 40 command requests and 17 MCP schemas. Each client reached both desktop apps in isolated profiles and refused remote work while disconnected.
+- Chromium and WebKit fixtures passed in both directions over direct WebRTC and local TURN with a two-second outage, including muted and audible sample frames. The 0.6.3 fallback connected without Watch live. A physical Mac and Windows pair with real sound and microphone input remains unverified.
+- All six uploaded file digests matched. The 0.6.3 updater found the public release and verified both downloads through a simulated installer handoff. The public Node package installed and reported 0.6.4.
+
 ## Zoop 0.6.3 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.3) · [Windows x64 verification](https://github.com/shubham909090/Zoop/actions/runs/50040367994) · [Source](https://github.com/shubham909090/Zoop/commit/3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3)
