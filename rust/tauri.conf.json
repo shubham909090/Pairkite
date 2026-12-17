@@ -1,0 +1,36 @@
+{
+  "productName": "Zoop Lab",
+  "identifier": "com.pairkite.zoop.lab",
+  "build": { "frontendDist": "web" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Zoop",
+        "width": 540,
+        "height": 760,
+        "minWidth": 460,
+        "minHeight": 560,
+        "incognito": true
+      },
+      {
+        "label": "banner",
+        "url": "banner.html",
+        "width": 620,
+        "height": 56,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "title": "Zoop control",
+        "incognito": true
+      }
+    ]
+  },
+  "bundle": {
+    "icon": ["../build/icon.png", "../build/icon.ico", "../build/icon.icns"],
+    "targets": ["app", "dmg", "nsis"]
+  }
+}

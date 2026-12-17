@@ -54,6 +54,22 @@ export function initVisual(api:HarborApi) {
   let held=false;
   let resuming:Promise<void>|undefined;
   let layout:import('../shared/screens').ScreenLayout|undefined;
+  // The Rust runtime obtains pixels only through the native session authority.
+  const native=(api.visual as typeof api.visual & {nativeFrame?:()=>Promise<string>}).nativeFrame;
+  let latest:HTMLImageElement|undefined;
+  let fetching:Promise<void>|undefined;
+  async function updateNative(){
+    if(!native)return;
+    if(fetching)return fetching;
+    const token=epoch;
+    const image=new Image();
+    fetching=(async()=>{
+      image.src='data:image/jpeg;base64,'+await native();
+      await image.decode();
+      if(token===epoch)latest=image;
+    })();
+    try{await fetching}finally{fetching=undefined}
+  }
   const videos:HTMLVideoElement[]=[];
   let renderTimer:number|undefined;
   let epoch=0;
@@ -65,7 +81,7 @@ export function initVisual(api:HarborApi) {
     el('pick-status').textContent=text;
   }
   function reset(){
-    epoch++;
+    epoch++;latest=undefined;
     if(!el('owner-note').hidden)toggle.disabled=allow.disabled=true;
     held=false;
     resuming=undefined;
@@ -92,7 +108,7 @@ export function initVisual(api:HarborApi) {
   // suspend both drawing and encoding. Discard screenshots and short clips.
   api.visual.onHold(pause=>{
     if(!layout)return;
-    const token=++epoch;
+    const token=++epoch;latest=undefined;
     last=undefined;
     held=true;
     if(pause){
@@ -109,6 +125,7 @@ export function initVisual(api:HarborApi) {
       return;
     }
     resuming=(async()=>{
+      if(native){await fetching?.catch(()=>{});await updateNative();}
       // Reattach to flush any old decoded frame before the first new draw.
       const fresh=videos.map(v=>{
         const media=v.srcObject as MediaStream;
@@ -153,7 +170,8 @@ export function initVisual(api:HarborApi) {
       const next=await api.visual.arm();
       if(current!==epoch)return;
       layout=next;
-      for (const _tile of next.tiles) {
+      if(native)await updateNative();
+      else for (const _tile of next.tiles) {
         const media=await navigator.mediaDevices.getDisplayMedia({audio:false,video:{frameRate:{ideal:12,max:15},width:{max:1920},height:{max:1080}}});
         if(current!==epoch){media.getTracks().forEach(t=>t.stop());return;}
         const video=document.createElement('video');
@@ -180,11 +198,18 @@ export function initVisual(api:HarborApi) {
     }
   }
   function frame(c=document.createElement('canvas')){
-    if(held||!layout||videos.length!==layout.tiles.length)throw Error();
+    if(held||!layout||(!native&&videos.length!==layout.tiles.length))throw Error();
     if(c.width!==layout.width)c.width=layout.width;
     if(c.height!==layout.height)c.height=layout.height;
     const ctx=c.getContext('2d')!;
     ctx.fillStyle='black';ctx.fillRect(0,0,c.width,c.height);
+    if(native){
+      if(!latest)throw Error();
+      ctx.drawImage(latest,0,0);
+      const token=epoch;
+      if(!fetching)void updateNative().catch(()=>{if(token===epoch)stop()});
+      return c;
+    }
     for(const [i,t] of layout.tiles.entries()){
       const video=videos[i];
       if(video.readyState<2 || !video.videoWidth || (video.srcObject as MediaStream).getVideoTracks()[0].muted)throw Error();
@@ -309,6 +334,7 @@ export function initVisual(api:HarborApi) {
   // After a focus change the track can still be displaying the previous app.
   // Wait at most two video ticks; static desktops may not emit a new frame.
   async function refresh() {
+    if(native){await fetching;await updateNative();return;}
     await Promise.all(videos.map(video=>new Promise<void>(resolve=>{
       const handle=video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve();});
       const timer=setTimeout(()=>{video.cancelVideoFrameCallback(handle);resolve();},160);
@@ -322,7 +348,7 @@ export function initVisual(api:HarborApi) {
     try {
       if(resuming)await resuming;
       if(held||current!==epoch)return;
-      if(req.action==='photo' || req.action==='point')await refresh();
+      if(native||req.action==='photo' || req.action==='point')await refresh();
       if(current!==epoch)return;
       if(req.action==='photo'){
         const c=frame();

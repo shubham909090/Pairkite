@@ -1,0 +1,94 @@
+//! Async SDK for the authenticated Zoop / Pairkite local bridge.
+//! Pass an absolute profile explicitly. Each call opens a new connection.
+//! An ambiguous delivery never triggers a retry.
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value as V, json};
+use std::{fs, io::Read, path::Path, time::Duration};
+fn string(v: &V) -> &str {
+    v.as_str().unwrap_or("")
+}
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::time::timeout;
+const FILE: &str = "agent-endpoint.json";
+#[doc(hidden)]
+pub fn private(path: &Path) -> Result<Vec<u8>> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    ensure!(path.symlink_metadata()?.is_file());
+    let file = opts.open(path)?;
+    let m = file.metadata()?;
+    ensure!(m.is_file() && m.len() <= 1048576);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(
+            m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o077 == 0,
+            "Private file required"
+        )
+    }
+    let mut bytes = Vec::new();
+    file.take(1048577).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 1048576);
+    Ok(bytes)
+}
+#[doc(hidden)]
+pub async fn frame(stream: impl AsyncRead + Unpin, max: u64) -> Result<V> {
+    let mut data = Vec::new();
+    BufReader::new(stream.take(max + 1))
+        .read_until(b'\n', &mut data)
+        .await?;
+    ensure!(
+        data.last() == Some(&b'\n') && data.len() as u64 <= max,
+        "Invalid frame"
+    );
+    Ok(serde_json::from_slice(&data)?)
+}
+#[doc(hidden)]
+pub async fn send(mut stream: impl AsyncWrite + Unpin, v: &V) -> Result<()> {
+    let mut bytes = serde_json::to_vec(v)?;
+    bytes.push(b'\n');
+    ensure!(bytes.len() <= 32 * 1024 * 1024);
+    stream.write_all(&bytes).await?;
+    Ok(())
+}
+/// Send one SDK request, for example `{"kind":"session"}`.
+pub async fn call(profile: &Path, req: V) -> Result<V> {
+    ensure!(profile.is_absolute());
+    let ep: V = serde_json::from_slice(
+        &private(&profile.join(FILE)).context("Open Zoop in the selected profile first")?,
+    )?;
+    let path = string(&ep["path"]);
+    ensure!(string(&ep["token"]).len() == 64);
+    let deadline = if req["kind"] == "session" {
+        5 + req["waitMs"]
+            .as_u64()
+            .unwrap_or(0)
+            .min(60000)
+            .div_ceil(1000)
+    } else {
+        900
+    };
+    timeout(Duration::from_secs(deadline), async {
+        #[cfg(unix)]
+        let mut socket = tokio::net::UnixStream::connect(path).await?;
+        #[cfg(windows)]
+        let mut socket = {
+            ensure!(path.starts_with(r"\\.\pipe\windowharbor-"));
+            tokio::net::windows::named_pipe::ClientOptions::new().open(path)?
+        };
+        send(
+            &mut socket,
+            &json!({"id":1,"request":req,"token":ep["token"]}),
+        )
+        .await?;
+        let v = frame(socket, 32 * 1024 * 1024).await?;
+        ensure!(v["id"] == 1 && v["ok"] == true, "{}", string(&v["error"]));
+        Ok(v["result"].clone())
+    })
+    .await?
+}

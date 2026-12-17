@@ -1,0 +1,812 @@
+use crate::*;
+use regex::Regex;
+use std::collections::{HashSet, VecDeque};
+use std::process::Stdio;
+use std::time::Instant;
+use tempfile::TempDir;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::{Mutex as AsyncMutex, Semaphore, watch},
+};
+
+pub struct Engine {
+    binary: PathBuf,
+    pool: Semaphore,
+    pub input: AsyncMutex<()>,
+    terminal: AsyncMutex<()>,
+    windows: Mutex<VecDeque<(String, Arc<AsyncMutex<Window>>)>>,
+    cancel: watch::Sender<bool>,
+    shell: Mutex<Option<crate::shell::Shell>>,
+}
+#[derive(Default)]
+struct Window {
+    home: Option<TempDir>,
+    refs: HashSet<String>,
+    owner: Option<(u64, String)>,
+}
+impl Engine {
+    pub fn new(binary: PathBuf) -> Self {
+        Self {
+            binary,
+            pool: Semaphore::new(3),
+            input: AsyncMutex::new(()),
+            terminal: AsyncMutex::new(()),
+            windows: Mutex::default(),
+            cancel: watch::channel(false).0,
+            shell: Mutex::default(),
+        }
+    }
+    pub fn tick(&self) {
+        let Ok(mut s) = self.shell.try_lock() else {
+            return;
+        };
+        if s.as_ref().is_some_and(crate::shell::Shell::expired) {
+            s.take();
+        }
+    }
+    pub fn revoke(&self) {
+        self.cancel.send_replace(true);
+        if let Ok(mut s) = self.shell.try_lock() {
+            s.take();
+        }
+    }
+    pub fn check(&self) -> Result<()> {
+        ensure!(
+            system::safe() && !*self.cancel.borrow(),
+            "Session changed. Do not replay."
+        );
+        Ok(())
+    }
+    pub async fn process(&self, mut cmd: Command, input: &str, terminal: bool) -> Result<V> {
+        let start = Instant::now();
+        let cap = if terminal { 65536 } else { 8 * 1024 * 1024 };
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        let mut change = self.cancel.subscribe();
+        let mut child = {
+            let active = self.cancel.borrow();
+            ensure!(system::safe() && !*active, "Session revoked");
+            cmd.spawn()?
+        };
+        let pid = child.id().context("Missing child")?;
+        #[cfg(windows)]
+        let job = windows::contain(pid)?;
+        let mut stdin = child.stdin.take().unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let mut err = child.stderr.take().unwrap();
+        async fn drain(
+            reader: &mut (impl tokio::io::AsyncRead + Unpin),
+            cap: usize,
+        ) -> Result<(String, bool)> {
+            let mut buf = [0; 8192];
+            let mut bytes = vec![];
+            let mut truncated = false;
+            loop {
+                let n = reader.read(&mut buf).await?;
+                if n == 0 {
+                    break;
+                }
+                let take = n.min(cap - bytes.len());
+                truncated |= take < n;
+                bytes.extend_from_slice(&buf[..take])
+            }
+            Ok((String::from_utf8_lossy(&bytes).to_string(), truncated))
+        }
+        let io = async {
+            let (a, b, c) =
+                tokio::join!(drain(&mut out, cap), drain(&mut err, 65536), async move {
+                    stdin.write_all(input.as_bytes()).await
+                });
+            c?;
+            Ok::<_, anyhow::Error>((a?, b?))
+        };
+        tokio::pin!(io);
+        let deadline = tokio::time::sleep(Duration::from_secs(if terminal { 60 } else { 25 }));
+        tokio::pin!(deadline);
+        let mut output = None;
+        let status = loop {
+            tokio::select! {
+            biased;
+            _=change.changed()=>break None,
+            _=&mut deadline=>break None,
+            v=&mut io,if output.is_none()=>output=Some(v),
+            status=child.wait()=>break Some(status)
+            }
+        };
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+        #[cfg(windows)]
+        drop(job);
+        if status.is_none() {
+            let _ = child.kill().await;
+            bail!("Stopped or timed out. Check state before continuing.")
+        }
+        let status = status.unwrap()?;
+        let ((stdout, trunc), (stderr, errtrunc)) = match output {
+            Some(v) => v?,
+            None => match tokio::time::timeout(Duration::from_millis(350), io).await {
+                Ok(v) => v?,
+                Err(_) if terminal => {
+                    return Ok(
+                        json!({"ok":true,"exitCode":status.code(),"stdout":"","stderr":"","stdoutTruncated":true,"stderrTruncated":true,"pipesHeld":true,"next":"Output unavailable. Inspect first. Do not replay."}),
+                    );
+                }
+                Err(_) => bail!("Output held open. Inspect state. Do not replay."),
+            },
+        };
+        self.check()?;
+        if terminal {
+            return Ok(
+                json!({"ok":true,"exitCode":status.code(),"stdout":stdout,"stderr":stderr,"stdoutTruncated":trunc,"stderrTruncated":errtrunc,"timedOut":false,"durationMs":start.elapsed().as_millis()}),
+            );
+        }
+        ensure!(!trunc, "Desktop output limit exceeded");
+        let reply: V = serde_json::from_str(&stdout).context("Invalid desktop response")?;
+        ensure!(
+            reply["ok"] == true,
+            "{} ({})",
+            string(&reply["error"]["message"]),
+            string(&reply["error"]["code"])
+        );
+        Ok(reply["data"].clone())
+    }
+    async fn desktop(&self, home: &Path, args: &[&str], input: &str) -> Result<V> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.args(args)
+            .env_clear()
+            .envs(environment())
+            .env("AGENT_DESKTOP_HOME", home)
+            .current_dir(home);
+        self.process(cmd, input, false).await
+    }
+    async fn list(&self, dir: &Path) -> Result<Vec<V>> {
+        let data = self
+            .desktop(dir, &["list-windows", "--timeout-ms=5000"], "")
+            .await?;
+        let list = data
+            .as_array()
+            .or_else(|| data["windows"].as_array())
+            .context("Missing window list")?;
+        let mut wins = vec![];
+        for w in list {
+            let Some(pid) = w["pid"].as_u64() else {
+                continue;
+            };
+            if pid == 0 || pid == std::process::id() as u64 {
+                continue;
+            }
+            #[cfg(unix)]
+            if pid == unsafe { libc::getppid() } as u64 {
+                continue;
+            }
+            let id = string(&w["id"]);
+            if !valid_id(id) {
+                continue;
+            }
+            let app = w.get("app_name").unwrap_or(&w["app"]);
+            if matches!(
+                string(app).to_lowercase().as_str(),
+                "zoop" | "zoop lab" | "pairkite" | "pairkite.exe" | "zoop.exe"
+            ) {
+                continue;
+            }
+            let flag = |names: [&str; 2]| {
+                names
+                    .iter()
+                    .find_map(|&name| w["state"][name].as_bool().or_else(|| w[name].as_bool()))
+            };
+            wins.push(json!({
+                "pid": pid, "windowId": id, "title": clip(&w["title"]), "app": clip(app),
+                "focused": flag(["is_focused", "focused"]),
+                "minimized": flag(["minimized", "is_minimized"]),
+                "accessible": flag(["accessible", "is_accessible"])
+            }));
+        }
+        Ok(wins)
+    }
+    async fn one(&self, r: &V) -> Result<V> {
+        self.check()?;
+        let op = string(&r["op"]);
+        if op == "launch" {
+            let app = string(&r["app"]);
+            ensure!(
+                Regex::new(r"^[\pL\pN][\pL\pN ._+&()'-]{0,95}$")?.is_match(app)
+                    && !app.contains("..")
+            );
+            let name = match app.to_lowercase().as_str() {
+                "chrome" => "Google Chrome",
+                "zoop lab" | "zoop" | "pairkite" | "windowharbor" => bail!("Protected app"),
+                _ => app,
+            };
+            #[cfg(windows)]
+            return windows::launch(name);
+            #[cfg(unix)]
+            {
+                let paths: Vec<_> = [
+                    "/Applications",
+                    "/System/Applications",
+                    "/System/Applications/Utilities",
+                ]
+                .iter()
+                .map(|d| Path::new(d).join(format!("{name}.app")))
+                .filter(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
+                .collect();
+                ensure!(paths.len() == 1, "Choose one installed app");
+                let mut c = Command::new("/usr/bin/open");
+                c.arg(&paths[0]).env_clear().envs(environment());
+                let v = self.process(c, "", true).await?;
+                ensure!(v["exitCode"] == 0);
+                return Ok(json!({"ok":true,"app":app}));
+            }
+        }
+        let _permit = self.pool.acquire().await?;
+        if matches!(op, "windows" | "status" | "surface") {
+            let dir = tempfile::tempdir()?;
+            if op == "windows" {
+                let mut wins = self.list(dir.path()).await?;
+                wins.truncate(100);
+                return Ok(json!({"ok":true,"windows":wins}));
+            }
+            if op == "surface" {
+                let s = string(&r["surface"]);
+                ensure!(matches!(
+                    s,
+                    "notification-center"
+                        | "start-menu"
+                        | "taskbar"
+                        | "system-tray"
+                        | "system-tray-overflow"
+                        | "action-center"
+                ));
+                let d = self
+                    .desktop(
+                        dir.path(),
+                        &["open-system-surface", "--surface", s, "--headed"],
+                        "",
+                    )
+                    .await?;
+                return Ok(json!({"ok":true,"windowId":d["window"]["id"],"surface":s}));
+            }
+            let d = self.desktop(dir.path(), &["status"], "").await?;
+            return Ok(
+                json!({"ok":true,"platform":d["platform"],"version":d["version"],"permissions":d["permissions"],"desktopSession":d["session"]["state"]}),
+            );
+        }
+        let reference = string(&r["ref"]);
+        let by_ref = matches!(op, "click" | "rightClick" | "scroll" | "setValue");
+        let (id, slot) = {
+            let mut slots = self.windows.lock().unwrap();
+            if by_ref {
+                slots
+                    .iter()
+                    .find(|(_, s)| s.try_lock().is_ok_and(|w| w.refs.contains(reference)))
+                    .cloned()
+                    .context("Take a fresh snapshot (STALE_REF)")?
+            } else {
+                let id = string(&r["windowId"]);
+                ensure!(valid_id(id), "Invalid window");
+                if let Some((_, s)) = slots.iter().find(|(k, _)| k == id) {
+                    (id.to_string(), s.clone())
+                } else {
+                    if slots.len() >= 16 {
+                        let index = slots
+                            .iter()
+                            .position(|(_, s)| Arc::strong_count(s) == 1)
+                            .context("Desktop busy")?;
+                        slots.remove(index);
+                    }
+                    let item = (id.to_string(), Arc::new(AsyncMutex::new(Window::default())));
+                    slots.push_back(item.clone());
+                    item
+                }
+            }
+        };
+        let mut w = slot.lock().await;
+        if by_ref {
+            ensure!(w.refs.contains(reference), "Stale reference")
+        }
+        if w.home.is_none() {
+            w.home = Some(tempfile::tempdir()?)
+        }
+        let home = w.home.as_ref().unwrap().path().to_owned();
+        let wins = self.list(&home).await?;
+        let win = unique(&wins, &id)?;
+        let owner = (
+            win["pid"].as_u64().unwrap(),
+            string(&win["app"]).to_string(),
+        );
+        if w.owner.as_ref().is_some_and(|o| o != &owner) {
+            w.refs.clear();
+            w.owner = None;
+            bail!("Window changed. Inspect again.")
+        }
+        w.owner = Some(owner.clone());
+        let selector = format!("--window-id={id}");
+        if op == "snapshot" {
+            w.refs.clear();
+            let timeout = if r["deep"] == true {
+                "--timeout-ms=12000"
+            } else {
+                "--timeout-ms=8000"
+            };
+            let d = self
+                .desktop(
+                    &home,
+                    &["snapshot", &selector, "--max-depth=30", timeout],
+                    "",
+                )
+                .await?;
+            let sid = string(&d["snapshot_id"]);
+            ensure!(
+                Regex::new("^[A-Za-z0-9_-]{3,64}$")?.is_match(sid)
+                    && d["window"]["id"] == id
+                    && d["window"].get("pid").is_none_or(|pid| pid == owner.0),
+                "Unproven window identity"
+            );
+            let after = self.list(&home).await?;
+            let again = unique(&after, &id)?;
+            ensure!(again["pid"] == owner.0 && again["app"] == owner.1);
+            let mut controls = vec![];
+            flatten(
+                &d["tree"],
+                0,
+                &mut controls,
+                &mut w.refs,
+                if d["identity_unproven"] == true {
+                    ""
+                } else {
+                    sid
+                },
+                &string(&r["query"]).to_lowercase(),
+            );
+            return Ok(
+                json!({"ok":true,"windowId":id,"snapshotId":sid,"title":win["title"],"app":win["app"],"complete":d["complete"]==true&&controls.len()<600,"identityUnproven":d["identity_unproven"]==true,"controls":controls}),
+            );
+        }
+        let d = match op {
+            "window" => {
+                w.refs.clear();
+                let act = string(&r["action"]);
+                let command = match act {
+                    "focus" => "focus-window",
+                    "restore" | "minimize" => act,
+                    _ => bail!("Invalid action"),
+                };
+                self.desktop(&home, &[command, &selector, "--headed"], "")
+                    .await?;
+                for ms in [0, 100, 220] {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    let after = self.list(&home).await?;
+                    let state = unique(&after, &id)?;
+                    ensure!(
+                        state["pid"] == owner.0 && state["app"] == owner.1,
+                        "Window changed"
+                    );
+                    if (act == "focus" && state["focused"] == true)
+                        || (act != "focus" && state["minimized"] == (act == "minimize"))
+                    {
+                        return Ok(json!({"ok":true,"window":state,"windowId":id,"action":act}));
+                    }
+                }
+                bail!("Window state unconfirmed. Do not replay.")
+            }
+            "press" => {
+                let key = string(&r["key"]);
+                ensure!(Regex::new(r"^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$")?.is_match(key));
+                ensure!(
+                    win["focused"] == true
+                        && wins.iter().filter(|v| v["pid"] == owner.0).count() == 1,
+                    "Focus one unambiguous window"
+                );
+                w.refs.clear();
+                self.desktop(&home, &["press", key, &selector], "").await?
+            }
+            "click" | "rightClick" => {
+                self.desktop(
+                    &home,
+                    &[
+                        if op == "click" {
+                            "click"
+                        } else {
+                            "right-click"
+                        },
+                        reference,
+                        "--timeout-ms=5000",
+                    ],
+                    "",
+                )
+                .await?
+            }
+            "setValue" => {
+                let text = r["text"].as_str().context("Invalid text")?;
+                ensure!(text.len() <= 131072 && !text.contains('\0'));
+                self.desktop(
+                    &home,
+                    &["set-value", reference, "--stdin", "--timeout-ms=5000"],
+                    text,
+                )
+                .await?
+            }
+            "scroll" => {
+                let dir = string(&r["direction"]);
+                let n = r["amount"].as_u64().unwrap_or(3);
+                ensure!(matches!(dir, "up" | "down" | "left" | "right") && (1..=30).contains(&n));
+                self.desktop(
+                    &home,
+                    &[
+                        "scroll",
+                        reference,
+                        "--direction",
+                        dir,
+                        "--amount",
+                        &n.to_string(),
+                    ],
+                    "",
+                )
+                .await?
+            }
+            _ => bail!("Unsupported action"),
+        };
+        Ok(
+            json!({"ok":true,"ref":reference,"windowId":id,"delivery":d["disposition"]["delivery"],"effect":d["effect"]}),
+        )
+    }
+    pub async fn run(&self, r: &V) -> Result<V> {
+        self.check()?;
+        let op = string(&r["op"]);
+        if op == "terminal" {
+            let _guard = self.terminal.try_lock().context("Terminal busy")?;
+            let command = string(&r["command"]);
+            validate_command(command)?;
+            #[cfg(windows)]
+            {
+                let mut cmd = Command::new(windows::powershell()?);
+                cmd.args(["-NoProfile","-NonInteractive","-NoLogo","-Command","[Console]::InputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); & ([ScriptBlock]::Create([Console]::In.ReadToEnd())); if (!$?) { exit 1 }"]).env_clear().envs(environment()).current_dir(dirs::home_dir().context("No home")?);
+                return self.process(cmd, command, true).await;
+            }
+            #[cfg(unix)]
+            {
+                let mut cmd = Command::new("/bin/zsh");
+                cmd.args(["-f", "-s"])
+                    .current_dir(dirs::home_dir().context("Home unavailable")?)
+                    .env_clear()
+                    .envs(environment());
+                return self.process(cmd, command, true).await;
+            }
+        }
+        if op == "shell" {
+            return crate::shell::run(&self.shell, r, &self.cancel).await;
+        }
+        if matches!(op, "status" | "windows" | "snapshot") {
+            return self.one(r).await;
+        }
+        let _guard = self.input.lock().await;
+        if op != "batch" {
+            return self.one(r).await;
+        }
+        let start = Instant::now();
+        let steps = validate_batch(r)?;
+        let mut results = vec![];
+        for (i, step) in steps.iter().enumerate() {
+            let mut s = step.clone();
+            let wait = string(&r["waitFor"]);
+            if s["op"] == "snapshot" && !wait.is_empty() {
+                s["query"] = json!(wait)
+            }
+            let mut result = self
+                .one(&s)
+                .await
+                .map_err(|e| anyhow!("Stopped after {i} steps. Do not replay. {e}"))?;
+            if result["delivery"] == "unknown" && i + 1 < steps.len() {
+                bail!("Uncertain delivery. Check state.")
+            }
+            if s["op"] == "snapshot" && !wait.is_empty() {
+                for delay in [90, 240] {
+                    if result["controls"].as_array().is_some_and(|a| !a.is_empty()) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    result = self.one(&s).await?
+                }
+            }
+            results.push(result)
+        }
+        let mut result = json!({"ok":true,"results":results,"hostMs":start.elapsed().as_millis()});
+        if r.get("waitFor").is_some() {
+            result["observed"] = json!(
+                results.last().unwrap()["controls"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+            )
+        }
+        Ok(result)
+    }
+}
+pub fn environment() -> impl Iterator<Item = (String, String)> {
+    std::env::vars().filter(|(k, _)| {
+        matches!(
+            k.to_ascii_uppercase().as_str(),
+            "PATH"
+                | "HOME"
+                | "USER"
+                | "LOGNAME"
+                | "LANG"
+                | "TEMP"
+                | "TMPDIR"
+                | "TMP"
+                | "SYSTEMROOT"
+                | "USERPROFILE"
+                | "LOCALAPPDATA"
+                | "APPDATA"
+                | "PROGRAMDATA"
+                | "PROGRAMFILES"
+                | "COMSPEC"
+                | "WINDIR"
+        )
+    })
+}
+pub fn validate_command(s: &str) -> Result<()> {
+    ensure!(
+        !s.trim().is_empty()
+            && s.len() <= 8000
+            && !Regex::new(r"[\p{Cf}\p{Zl}\p{Zp}\p{Cc}&&[^\n\t]]")?.is_match(s),
+        "Unsafe command text"
+    );
+    Ok(())
+}
+fn validate_batch(r: &V) -> Result<&Vec<V>> {
+    let a = r["steps"].as_array().context("Missing steps")?;
+    ensure!((1..=12).contains(&a.len()) && r.to_string().len() <= 32768);
+    for (i, s) in a.iter().enumerate() {
+        ensure!(
+            matches!(
+                string(&s["op"]),
+                "click" | "setValue" | "scroll" | "rightClick" | "press" | "window"
+            ) || (i + 1 == a.len() && matches!(string(&s["op"]), "snapshot" | "windows")),
+            "Invalid batch"
+        )
+    }
+    if let Some(v) = r.get("waitFor") {
+        ensure!(
+            a.last().unwrap()["op"] == "snapshot"
+                && !string(v).trim().is_empty()
+                && string(v).len() <= 200
+        )
+    }
+    Ok(a)
+}
+fn valid_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.as_bytes()[0].is_ascii_alphanumeric()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+}
+fn unique<'a>(wins: &'a [V], id: &str) -> Result<&'a V> {
+    let mut m = wins.iter().filter(|v| v["windowId"] == id);
+    let w = m.next().context("Window unavailable")?;
+    ensure!(m.next().is_none(), "Ambiguous window");
+    Ok(w)
+}
+fn clip(v: &V) -> String {
+    string(v).chars().take(300).collect()
+}
+// Preserve the matched part of long accessible text, including non-ASCII content.
+fn excerpt(text: &str, query: &str) -> String {
+    let short: String = text.chars().take(300).collect();
+    if short.len() == text.len() || query.is_empty() || short.to_lowercase().contains(query) {
+        return short;
+    }
+    let folded = text.to_lowercase();
+    let Some(offset) = folded.find(query) else {
+        return short;
+    };
+    let mut bytes = 0;
+    let start = text
+        .chars()
+        .take_while(|c| {
+            bytes += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+            bytes <= offset
+        })
+        .count()
+        .saturating_sub(45);
+    let part: String = text.chars().skip(start).take(300).collect();
+    if start > 0 {
+        format!("…{part}")
+    } else {
+        part
+    }
+}
+fn flatten(
+    n: &V,
+    depth: u32,
+    out: &mut Vec<V>,
+    refs: &mut HashSet<String>,
+    sid: &str,
+    query: &str,
+) {
+    if depth > 32 || out.len() >= 600 {
+        return;
+    }
+    let role = clip(&n["role"]);
+    if [
+        "protected",
+        "is_protected",
+        "is_secure",
+        "is_password",
+        "isPassword",
+    ]
+    .iter()
+    .any(|k| n[*k] == true)
+        || ["password", "secure", "protected"].iter().any(|k| {
+            format!("{}{}{}", role, n["subrole"], n["states"])
+                .to_lowercase()
+                .contains(k)
+        })
+    {
+        return;
+    }
+    let mut c = json!({"depth":depth,"role":role});
+    for k in ["name", "value", "description"] {
+        if !string(&n[k]).is_empty() {
+            c[k] = json!(excerpt(string(&n[k]), query))
+        }
+    }
+    let rf = string(&n["ref_id"]);
+    if !sid.is_empty()
+        && rf
+            .strip_prefix(&format!("@{sid}:e"))
+            .is_some_and(|s| (1..=7).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        c["ref"] = json!(rf)
+    }
+    if ["ref", "name", "value"].iter().any(|k| c.get(k).is_some())
+        && ["name", "value", "description"]
+            .iter()
+            .any(|k| string(&c[k]).to_lowercase().contains(query))
+    {
+        if c.get("ref").is_some() {
+            refs.insert(rf.into());
+        }
+        for (key, to) in [("states", "states"), ("available_actions", "actions")] {
+            if let Some(a) = n[key].as_array() {
+                c[to] = json!(a.iter().take(12).map(clip).collect::<Vec<_>>())
+            }
+        }
+        out.push(c)
+    }
+    if let Some(children) = n["children"].as_array() {
+        for child in children {
+            flatten(child, depth + 1, out, refs, sid, query)
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn boundaries() {
+        for op in ["shell", "batch", "terminal", "visual", "launch", "windows"] {
+            assert!(validate_batch(&json!({"steps":[{"op":op},{"op":"click"}]})).is_err())
+        }
+        assert!(validate_batch(&json!({"steps":vec![json!({"op":"press"});13]})).is_err());
+        assert!(validate_command("echo \u{202e}").is_err());
+        assert!(unique(&[json!({"windowId":"w"}), json!({"windowId":"w"})], "w").is_err())
+    }
+    #[test]
+    fn query_in_long_text() {
+        let text = "😀".repeat(999) + "Find me";
+        assert!(!excerpt(&text, "").contains("Find me"));
+        assert!(excerpt(&text, "find me").ends_with("Find me"));
+    }
+    #[test]
+    fn privacy() {
+        let mut out = vec![];
+        let mut refs = HashSet::new();
+        flatten(
+            &json!({"children":[{"role":"SecureTextField","value":"hidden","ref_id":"@abc:e1"},{"name":"public","ref_id":"@abc:e2"}]}),
+            0,
+            &mut out,
+            &mut refs,
+            "abc",
+            "",
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(refs, HashSet::from(["@abc:e2".into()]))
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_running() {
+        let e = Engine::new("".into());
+        let r = json!({"op":"terminal","command":"sleep 30"});
+        let f = async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            e.revoke()
+        };
+        let (result, _) = tokio::join!(e.run(&r), f);
+        assert!(result.is_err());
+        assert!(e.run(&r).await.is_err())
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shell_backpressure() -> Result<()> {
+    let engine = Engine::new("".into());
+    let s = engine
+        .run(&json!({"op":"shell","action":"open","waitMs":10}))
+        .await?;
+    let id = &s["id"];
+    engine
+        .run(&json!({"op":"shell","action":"line","id":id,"line":"sleep 20","waitMs":30}))
+        .await?;
+    let line = "x".repeat(3900);
+    for _ in 0..10 {
+        if engine
+            .run(&json!({"op":"shell","action":"line","id":id,"line":line,"waitMs":0}))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    let t = Instant::now();
+    engine.revoke();
+    ensure!(t.elapsed() < Duration::from_secs(2));
+    ensure!(engine.check().is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn snapshot_scoping_and_single_delivery() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir()?;
+    let script = root.path().join("desktop");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+case "$1" in
+list-windows) echo '{"ok":true,"data":[{"id":"w-1","app_name":"Fixture","pid":987654,"state":{"is_focused":true}},{"id":"w-2","app_name":"Other","pid":987655}]}' ;;
+snapshot)
+  case "$2" in --window-id=w-1) n=1 ;; --window-id=w-2) n=2 ;; *) exit 1 ;; esac
+  if test -e seen; then gen=B; else gen=A; fi
+  touch seen
+  printf '{"ok":true,"data":{"snapshot_id":"snap%s%s","window":{"id":"w-%s"},"tree":{"name":"Label","ref_id":"@snap%s%s:e1"}}}' "$n" "$gen" "$n" "$n" "$gen"
+  ;;
+click)
+  if test -e clicked; then exit 1; fi
+  touch clicked
+  echo '{"ok":true,"data":{"disposition":{"delivery":"unknown"}}}' ;;
+*) exit 1 ;;
+esac
+"#,
+    )?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
+    let e = Engine::new(script);
+    let r1 = json!({"op":"snapshot","windowId":"w-1"});
+    let r2 = json!({"op":"snapshot","windowId":"w-2"});
+    let (a, b) = tokio::try_join!(e.run(&r1), e.run(&r2))?;
+    assert_eq!(a["controls"][0]["ref"], "@snap1A:e1");
+    assert_eq!(b["controls"][0]["ref"], "@snap2A:e1");
+    e.run(&r1).await?;
+    assert!(
+        e.run(&json!({"op":"click","ref":"@snap1A:e1"}))
+            .await
+            .is_err()
+    );
+    let batch = json!({"op":"batch","steps":[{"op":"click","ref":"@snap1B:e1"},{"op":"click","ref":"@snap2A:e1"}]});
+    let err = e.run(&batch).await.unwrap_err();
+    assert!(err.to_string().contains("Uncertain"));
+    e.run(&json!({"op":"click","ref":"@snap2A:e1"})).await?;
+    Ok(())
+}

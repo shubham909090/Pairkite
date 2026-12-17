@@ -438,6 +438,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
     link = current;
     let transcript = '';
     let approved = false;
+    let lastRequestId = -1;
     let helperName = '';
     /** The other side said bye: an explicit end, never followed by a reconnect offer. */
     let byeSeen = false;
@@ -622,6 +623,10 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
       }
       if (approved && recovery?.message(message)) return;
       if (message.t === 'req' && approved && typeof message.id === 'number') {
+        // The ordered connection owns this counter through resync and handoff.
+        // Advance before awaiting so two overlapping frames cannot both act.
+        if (!Number.isSafeInteger(message.id) || message.id <= lastRequestId) return;
+        lastRequestId = message.id;
         const response = await api.host.request(message.request, typeof message.turn==='string'?message.turn:undefined);
         current.send({ t: 'res', id: message.id, response: response as never });
         return;

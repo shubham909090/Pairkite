@@ -18,6 +18,7 @@ export function historyView(api:HarborApi){
   function unload(){
     if(!player)return;
     player.pause();
+    if(player.src.startsWith('blob:'))URL.revokeObjectURL(player.src);
     player.removeAttribute('src');
     player.load();
     player=undefined;
@@ -100,7 +101,7 @@ export function historyView(api:HarborApi){
     list.append(preview,files,events,more);
     const play=async(name:string)=>{
       const url=await api.history.play(s.id,name);
-      if(token!==version)return;
+      if(token!==version){if(url.startsWith('blob:'))URL.revokeObjectURL(url);return;}
       unload();
       const video=player=make('video');
       video.controls=true;

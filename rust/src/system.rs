@@ -1,0 +1,171 @@
+use crate::*;
+use std::sync::atomic::{AtomicU8, Ordering};
+static EVENTS: AtomicU8 = AtomicU8::new(0);
+pub fn safe() -> bool {
+    EVENTS.load(Ordering::Acquire) & 3 == 0
+}
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn zoop_observe(event: extern "C" fn(i32));
+    fn zoop_presence(event: extern "C" fn(i32)) -> usize;
+    fn zoop_remove(monitor: usize);
+}
+#[cfg(target_os = "macos")]
+extern "C" fn notify(kind: i32) {
+    EVENTS.fetch_or(1 << kind, Ordering::Release);
+}
+pub fn install() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        zoop_observe(notify)
+    }
+}
+pub fn presence(app: &App, active: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::atomic::AtomicUsize;
+        static MONITOR: AtomicUsize = AtomicUsize::new(0);
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let old = MONITOR.swap(0, Ordering::AcqRel);
+            if old != 0 {
+                unsafe { zoop_remove(old) }
+            }
+            if active {
+                let monitor = unsafe { zoop_presence(notify) };
+                MONITOR.store(monitor, Ordering::Release);
+                emit(&a, "host:presence", json!(monitor != 0))
+            }
+        });
+    }
+    #[cfg(windows)]
+    {
+        use std::process::Stdio;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        static MONITOR: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+        let mut slot = MONITOR.lock().unwrap();
+        if let Some(old) = slot.take() {
+            old.abort()
+        }
+        if !active {
+            return;
+        }
+        let a = app.clone();
+        *slot = Some(tokio::spawn(async move {
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
+            let Ok(mut child) =
+                tokio::process::Command::new(exe.with_file_name("PairkitePoint.exe"))
+                    .arg("--presence")
+                    .creation_flags(0x08000000)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()
+            else {
+                return;
+            };
+            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line == "ready" {
+                    emit(&a, "host:presence", json!(true));
+                    continue;
+                }
+                if line == "key"
+                    && a.webview_windows()
+                        .values()
+                        .any(|w| w.is_focused().unwrap_or(false))
+                {
+                    continue;
+                }
+                if line == "pointer"
+                    && let Ok(p) = a.cursor_position()
+                    && a.webview_windows().values().any(|w| {
+                        if !w.is_visible().unwrap_or(false)
+                            || !(w.label() == "banner" || w.is_focused().unwrap_or(false))
+                        {
+                            return false;
+                        }
+                        let (Ok(o), Ok(s)) = (w.outer_position(), w.outer_size()) else {
+                            return false;
+                        };
+                        (o.x as f64..o.x as f64 + s.width as f64).contains(&p.x)
+                            && (o.y as f64..o.y as f64 + s.height as f64).contains(&p.y)
+                    })
+                {
+                    continue;
+                }
+                if matches!(line.as_str(), "pointer" | "key") {
+                    EVENTS.fetch_or(2, Ordering::Release);
+                    break;
+                }
+            }
+            emit(&a, "host:presence", json!(false));
+        }));
+    }
+}
+#[cfg(windows)]
+fn unlocked() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenInputDesktop(flags: u32, inherit: i32, access: u32) -> isize;
+        fn CloseDesktop(h: isize) -> i32;
+        fn GetUserObjectInformationW(
+            h: isize,
+            index: i32,
+            data: *mut u16,
+            n: u32,
+            needed: *mut u32,
+        ) -> i32;
+    }
+    unsafe {
+        let h = OpenInputDesktop(0, 0, 1);
+        if h == 0 {
+            return false;
+        }
+        let mut name = [0u16; 128];
+        let mut needed = 0;
+        let ok = GetUserObjectInformationW(h, 2, name.as_mut_ptr(), 256, &mut needed) != 0;
+        CloseDesktop(h);
+        ok && String::from_utf16_lossy(&name)
+            .trim_end_matches('\0')
+            .eq_ignore_ascii_case("default")
+    }
+}
+pub fn poll(app: &App, c: &mut Core) {
+    #[cfg(windows)]
+    if !unlocked() {
+        EVENTS.fetch_or(1, Ordering::Release);
+    }
+    let events = EVENTS.swap(0, Ordering::AcqRel);
+    if events & 4 != 0 {
+        c.recorder.finish(app, true);
+        c.capture.stop(app);
+        let _ = c.sync_screen(app);
+    }
+    if events & 1 != 0 {
+        c.devices.lock();
+        c.history.revoke();
+        if c.s.role != Role::Idle {
+            c.end(app);
+            emit(app, "host:forceEnd", V::Null);
+            emit(app, "locked", V::Null)
+        }
+    } else if events & 2 != 0 && c.s.role == Role::Host && !c.s.owner {
+        c.capture.handoff(app, true);
+        c.s.owner = true;
+        c.s.turn = json!(uuid::Uuid::new_v4().to_string());
+        c.reset(app);
+        presence(app, false);
+        emit(
+            app,
+            "host:controlChanged",
+            json!({"local":true,"turn":c.s.turn,"screen":c.capture.state()}),
+        );
+        if c.banner(app).is_err() {
+            c.end(app);
+            emit(app, "host:forceEnd", V::Null)
+        }
+    }
+}

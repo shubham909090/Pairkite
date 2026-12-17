@@ -1,4 +1,8 @@
-import { randomBytes } from 'node:crypto';
+function base64(bytes:Uint8Array){
+  let binary='';
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(binary);
+}
 import type { VisualRequest } from '../shared/extra';
 
 // The owner grants a single recording. No disk writes on the shared computer.
@@ -6,7 +10,7 @@ import type { VisualRequest } from '../shared/extra';
 const CHUNK = 192 * 1024;
 const MAX_QUEUED = 3 * 1024 * 1024;
 type Stream = {
-  id: string; queue: Buffer[]; bytes: number; index: number;
+  id: string; queue: Uint8Array[]; bytes: number; index: number;
   epoch:number; held?:boolean; retry?:boolean;
   last?:{index:number;data:string;done:boolean};
   started: boolean; stopping: boolean; ended: boolean;
@@ -74,7 +78,7 @@ export class VideoStream {
       this.changed();
     } else if (s.started && data instanceof Uint8Array && data.length && data.length+s.bytes <= MAX_QUEUED) {
       s.bytes += data.length;
-      for (let i=0; i<data.length; i+=CHUNK) s.queue.push(Buffer.from(data.subarray(i,i+CHUNK)));
+      for (let i=0; i<data.length; i+=CHUNK) s.queue.push(new Uint8Array(data.subarray(i,i+CHUNK)));
     } else { this.reset(); return false; }
     s.wake?.();
     return true;
@@ -91,7 +95,7 @@ export class VideoStream {
       if (this.stream) throw Error('A recording is already active.');
       if (!this.armed) throw Error('Ask the owner to turn on Allow recording under Share screens.');
       this.armed = false;
-      const s: Stream = { id:randomBytes(16).toString('hex'), queue:[], bytes:0, index:0, epoch:0,
+      const s: Stream = { id:crypto.randomUUID().replaceAll('-',''), queue:[], bytes:0, index:0, epoch:0,
         started:false, stopping:false, ended:false };
       this.stream = s;
       this.watch(s);
@@ -121,6 +125,6 @@ export class VideoStream {
     s.bytes -= bytes?.length ?? 0;
     const done = s.ended && !s.queue.length;
     if (done) this.reset();
-    return s.last={index:s.index-1, done, data:bytes?.toString('base64') ?? ''};
+    return s.last={index:s.index-1, done, data:bytes?base64(bytes):''};
   }
 }

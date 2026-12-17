@@ -1,0 +1,30 @@
+{
+  "nonce": "11111111111111111111111111111111",
+  "transcript": "WindowHarbor/v1|host=AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB|helper=CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD:CD",
+  "vectors": [
+    {
+      "input": "WH1-11111111111111111111111111111111-2323232323232323232323232323232323232323232323232323232323232323",
+      "peer": "td11111111111111111111111111111111",
+      "host": "f4998acd0a13791d12bf9c1bf092564250d4f867b80212f30cdf54bf2da8b952",
+      "helper": "5fccf49f0ce9940616b2bbb4e07513e78aacd4e20c35c75858d3596809f29371",
+      "code": "591 012",
+      "seed": "ad6065fe8975a217ea1944af7da5ad5c8e0fa711311ce9ace4708f3845dace14"
+    },
+    {
+      "input": "WH2-AAECAwQFBgcICQoLDA0ODw",
+      "peer": "tde263941099f5fbf4d3c4b99ba3430e85",
+      "host": "42babdf9e48ec3628aa1388f03cfdc74bcaec962e5a5d2c9abee269b01f6354e",
+      "helper": "1b43af5a6a90642c757a75d07a693fb34bf198283b137a776023b060f535f420",
+      "code": "570 815",
+      "seed": "e3778600e187cf7e7b442fc1b07386b36eca6cdfbed601b2b77f963d16d8591c"
+    },
+    {
+      "input": "2323232323232323232323232323232323232323232323232323232323232323",
+      "peer": "tddd968d3bdab9d505135c3bbde79383f9",
+      "host": "f255f985596df566ab5fb98c6811ae0f038e61cdd9bc12cbb3d67cc234ac2544",
+      "helper": "08ca4970f1071ef3cdde531d7e68aa448f57504824706d5dfb58599858440d75",
+      "code": "900 176",
+      "seed": "57889135bbcfa033600314bcb7b455590380d0c79896cb535cf818f17f42fa73"
+    }
+  ]
+}

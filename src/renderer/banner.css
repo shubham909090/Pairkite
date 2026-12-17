@@ -46,7 +46,7 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
 * { box-sizing: border-box; }
 
 .bar {
-  height: 100%; padding: 0 6px 0 5px;
+  height: 100%; padding: 0 8px;
   display: flex; align-items: center; gap: 8px;
   border-radius: 12px; background: var(--surface); color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--edge), inset 0 0 0 1px var(--ring-edge);
@@ -69,7 +69,7 @@ button.live {
   flex: none; height: 24px; padding: 0 8px 0 7px; border-radius: 999px;
   display: inline-flex; align-items: center; gap: 6px;
   background: var(--red-soft); color: var(--live-ink);
-  font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
 }
 button.live:disabled { opacity: 1; cursor: default; }
 .live .stop { display: none; flex: none; }
@@ -109,7 +109,7 @@ button.live:enabled:hover .dot { background: #fff; }
 .chip {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-width: 18px; height: 18px; padding: 0 2px;
-  font-size: 11.5px; font-weight: 600;
+  font-size: 12px; font-weight: 600;
 }
 .chip svg { flex: none; }
 /* One grant: icon and word. Several: icons only, so the bar never runs out of room. */

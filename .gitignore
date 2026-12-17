@@ -10,3 +10,9 @@ network.json
 turnserver.conf
 turn-credentials*.json
 turn.db*
+
+.rc/
+rust/target/
+rust/web/
+rust/bin/
+rust/gen/

@@ -1,0 +1,1102 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde_json::{Value as V, json};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+use tauri::{AppHandle as App, Emitter, Manager};
+use tokio::sync::oneshot;
+mod auth;
+mod capture;
+mod cli;
+mod devices;
+mod engine;
+mod history;
+mod ipc;
+mod migration;
+mod recording;
+mod relay;
+mod setup;
+mod shell;
+mod system;
+mod update;
+#[cfg(windows)]
+mod windows;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn string(v: &V) -> &str {
+    v.as_str().unwrap_or("")
+}
+#[cfg(test)]
+thread_local! {static TEST_HOME:tempfile::TempDir=tempfile::tempdir().unwrap();}
+fn profile() -> Result<PathBuf> {
+    #[cfg(test)]
+    if cfg!(test) {
+        return Ok(TEST_HOME.with(|t| t.path().to_owned()));
+    }
+
+    if let Some(p) = std::env::args()
+        .skip(1)
+        .take(1)
+        .find_map(|s| s.strip_prefix("--user-data-dir=").map(PathBuf::from))
+        .or_else(|| std::env::var_os("PAIRKITE_PROFILE").map(PathBuf::from))
+    {
+        ensure!(p.is_absolute(), "Absolute profile required");
+        return Ok(p);
+    }
+    Ok(dirs::config_dir()
+        .context("Profile unavailable")?
+        .join("Zoop Lab"))
+}
+fn emit(app: &App, channel: &str, data: V) {
+    let _ = app.emit_to("main", "zoop", json!({"channel":channel,"data":data}));
+}
+fn peer_name(input: &str, fallback: &str) -> String {
+    let forbidden = regex::Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]").unwrap();
+    let normalized = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = forbidden.replace_all(&normalized, "");
+    let short: String = cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(60)
+        .collect();
+    if short.trim().is_empty() {
+        fallback.to_owned()
+    } else {
+        short.trim().to_owned()
+    }
+}
+fn grants(v: &V) -> V {
+    let mut g = json!({"view":v["view"]==true||v["interact"]==true,"interact":v["interact"]==true,"terminal":v["terminal"]==true});
+    if g["terminal"] == true && v["terminalSession"] == true {
+        g["terminalSession"] = json!(true)
+    }
+    g
+}
+#[derive(PartialEq, Debug, Clone, Copy, Default)]
+enum Role {
+    #[default]
+    Idle,
+    Asking,
+    Inviting,
+    Joining,
+    Host,
+    Helper,
+    Local,
+}
+#[derive(Default)]
+struct Session {
+    saved: V,
+    role: Role,
+    name: String,
+    grants: V,
+    owner: bool,
+    paused: bool,
+    turn: V,
+    screen: V,
+    stage: V,
+    expires: u64,
+    invite: Option<auth::Invite>,
+    dial: Option<relay::Dial>,
+    collapsed: bool,
+}
+impl Session {
+    fn active(&self) -> bool {
+        matches!(self.role, Role::Local | Role::Host | Role::Helper)
+    }
+    fn authorize(&self, role: Role, op: &str) -> Result<()> {
+        ensure!(
+            system::safe()
+                && self.active()
+                && self.role == role
+                && !self.owner
+                && !self.paused
+                && (self.expires == 0 || now() < self.expires),
+            "Access paused or ended. Nothing was sent."
+        );
+        let key = match op {
+            "visual" | "status" | "windows" | "snapshot" => "view",
+            "terminal" => "terminal",
+            "shell" => "terminalSession",
+            "click" | "setValue" | "press" | "rightClick" | "scroll" | "window" | "launch"
+            | "surface" | "batch" => "interact",
+            _ => bail!("Unsupported or unapproved tool"),
+        };
+        ensure!(
+            self.grants[key] == true,
+            "Access denied for {key}. Nothing was sent."
+        );
+        Ok(())
+    }
+    fn status(&self, local: bool) -> V {
+        if self.role != if local { Role::Local } else { Role::Helper } {
+            return if local {
+                json!({"target":"local","connected":false})
+            } else {
+                json!({"connected":false,"stage":self.stage,"hint":"Open Zoop and join an approved session."})
+            };
+        }
+        let held = self.owner || self.paused;
+        let mut v = json!({"connected":!self.paused,"stage":if self.paused{"reconnecting"}else if self.owner{"owner-control"}else{"ready"},"grants":if held{grants(&V::Null)}else{self.grants.clone()},"screen":if held{"off"}else{self.screen.as_str().unwrap_or("off")}});
+        if local {
+            v["target"] = json!("local")
+        } else {
+            v["helping"] = json!(self.name)
+        }
+        v
+    }
+}
+type Reply = oneshot::Sender<Result<V>>;
+struct Core {
+    s: Session,
+    recorder: recording::Recorder,
+    capture: capture::Capture,
+    epoch: u64,
+    seq: u64,
+    engine: Arc<engine::Engine>,
+    binary: PathBuf,
+    pending: HashMap<u64, (&'static str, Reply)>,
+    devices: devices::Devices,
+    history: history::History,
+    network: Result<V, String>,
+    ready: bool,
+    banner_ready: bool,
+    endpoint: Option<ipc::Endpoint>,
+}
+type State = Mutex<Core>;
+impl Core {
+    fn reset(&mut self, app: &App) {
+        self.epoch += 1;
+        self.pending.clear();
+        self.engine.revoke();
+        self.engine = Arc::new(engine::Engine::new(self.binary.clone()));
+        emit(app, "reset", V::Null)
+    }
+    fn sync_screen(&mut self, app: &App) -> Result<()> {
+        self.s.screen = json!(self.capture.state());
+        emit(
+            app,
+            "host:screen",
+            if self.s.owner {
+                json!("off")
+            } else {
+                self.s.screen.clone()
+            },
+        );
+        self.banner(app)
+    }
+    fn end(&mut self, app: &App) {
+        self.recorder.finish(app, true);
+        self.recorder = Default::default();
+        self.capture.stop(app);
+        system::presence(app, false);
+        self.reset(app);
+        self.s = Session::default();
+        if self.history.end().is_err() {
+            emit(app, "history:warning", V::Null)
+        }
+        if let Some(b) = app.get_webview_window("banner") {
+            let _ = b.hide();
+        }
+    }
+    fn banner(&self, app: &App) -> Result<()> {
+        let s = &self.s;
+        if !matches!(s.role, Role::Host | Role::Local) {
+            return Ok(());
+        }
+        ensure!(self.banner_ready, "Session bar unavailable");
+        let b = app
+            .get_webview_window("banner")
+            .context("Session bar unavailable")?;
+        let (w, h) = if s.collapsed {
+            (322., 36.)
+        } else {
+            (600., 44.)
+        };
+        b.set_size(tauri::LogicalSize::new(w, h))?;
+        if !b.is_visible()? {
+            if let Some(m) = b.primary_monitor()? {
+                let area = m.work_area();
+                b.set_position(tauri::PhysicalPosition::new(
+                    area.position.x + (area.size.width as i32 - (w * m.scale_factor()) as i32) / 2,
+                    area.position.y + 8,
+                ))?
+            }
+            b.set_focusable(false)?;
+            #[cfg(target_os = "macos")]
+            b.set_visible_on_all_workspaces(true)?;
+            b.show()?;
+        }
+        b.emit_to("banner","zoop",json!({"channel":"banner:state","data":{"helperName":s.name,"grants":s.grants,"collapsed":s.collapsed,"local":s.owner,"reconnecting":s.paused,"capture":if self.capture.recording{"Capturing"}else if self.capture.ready{"Sharing"}else{""},"resumeScreen":self.capture.state()}}))?;
+        Ok(())
+    }
+    fn ask(
+        &mut self,
+        app: &App,
+        kind: &'static str,
+        mut payload: V,
+    ) -> Result<(u64, oneshot::Receiver<Result<V>>)> {
+        ensure!(self.pending.len() < 48, "Queue full. Nothing was sent.");
+        if kind == "review" {
+            ensure!(
+                !self.pending.values().any(|(k, _)| *k == "review"),
+                "Another review is active"
+            );
+            let w = app.get_webview_window("main").context("Missing UI")?;
+            w.show()?;
+            w.set_focus()?;
+        }
+        self.seq += 1;
+        let id = self.seq;
+        let (tx, rx) = oneshot::channel();
+        self.pending.insert(id, (kind, tx));
+        payload["id"] = json!(id);
+        payload["epoch"] = json!(self.epoch);
+        emit(app, kind, payload);
+        Ok((id, rx))
+    }
+    fn answer(&mut self, id: u64, remote: bool, v: Result<V>) {
+        if self
+            .pending
+            .get(&id)
+            .is_some_and(|(k, _)| (*k == "helper:request") == remote)
+            && let Some((_, tx)) = self.pending.remove(&id)
+        {
+            let _ = tx.send(v);
+        }
+    }
+}
+async fn wait(app: &App, (id, rx): (u64, oneshot::Receiver<Result<V>>), secs: u64) -> Result<V> {
+    let result = tokio::time::timeout(Duration::from_secs(secs), rx).await;
+    app.state::<State>().lock().unwrap().pending.remove(&id);
+    result
+        .context("Request expired. Do not replay.")?
+        .context("Session changed. Do not replay.")?
+}
+async fn agent(app: App, raw: &V) -> Result<V> {
+    let state = app.state::<State>();
+    let local = raw["kind"] == "device";
+    let req = if local { &raw["command"] } else { raw };
+    if local && raw["action"] == "start" {
+        let pending = {
+            let mut c = state.lock().unwrap();
+            if c.s.role == Role::Local {
+                return Ok(c.s.status(true));
+            }
+            ensure!(
+                c.s.role == Role::Idle && c.banner_ready,
+                "Finish the active session or wait for startup"
+            );
+            let pending = c.ask(&app, "review", json!({}))?;
+            c.s.role = Role::Asking;
+            pending
+        };
+        let pending_id = pending.0;
+        let decision = wait(&app, pending, 90).await;
+        let mut c = state.lock().unwrap();
+        ensure!(
+            c.s.role == Role::Asking && c.seq == pending_id,
+            "Approval cancelled"
+        );
+        c.s.role = Role::Idle;
+        let answer = decision?;
+        ensure!(answer == 1 || answer == 2, "Local access declined");
+        c.reset(&app);
+        c.s = Session {
+            role: Role::Local,
+            name: "Local agent".into(),
+            grants: grants(&json!({"view":true,"interact":answer==2})),
+            expires: now() + 1800000,
+            ..Default::default()
+        };
+        if let Err(e) = c.banner(&app) {
+            c.end(&app);
+            return Err(e);
+        }
+        if c.history.begin("Local agent").is_err() {
+            emit(&app, "history:warning", V::Null)
+        }
+        emit(&app, "host:device", c.s.grants.clone());
+        return Ok(c.s.status(true));
+    }
+    if local && raw["action"] == "stop" {
+        let mut c = state.lock().unwrap();
+        if matches!(c.s.role, Role::Local | Role::Asking) {
+            c.end(&app);
+            emit(&app, "host:forceEnd", V::Null)
+        }
+        return Ok(c.s.status(true));
+    }
+    ensure!(!local || raw["action"] == "run");
+    if req["kind"] == "session" {
+        let ms = req["waitMs"].as_u64().unwrap_or(0);
+        ensure!(ms <= 60000);
+        let end = std::time::Instant::now() + Duration::from_millis(ms);
+        loop {
+            let v = {
+                let c = state.lock().unwrap();
+                let mut v = c.s.status(local);
+                if !local && v["connected"] == false {
+                    v["barReady"] = json!(c.banner_ready);
+                    v["uiReady"] = json!(c.ready)
+                }
+                v
+            };
+            if v["stage"] != "owner-control" || std::time::Instant::now() >= end {
+                return Ok(v);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await
+        }
+    }
+    if !local && req["kind"] == "history" {
+        return state
+            .lock()
+            .unwrap()
+            .history
+            .agent(req["offset"].as_u64().unwrap_or(0));
+    }
+    ensure!(req["kind"] == "engine");
+    if req["request"]["op"] == "visual" {
+        return recording::receive(
+            &app,
+            if local { Role::Local } else { Role::Helper },
+            &req["request"],
+        )
+        .await;
+    }
+    let p = {
+        let mut c = state.lock().unwrap();
+        c.s.authorize(
+            if local { Role::Local } else { Role::Helper },
+            string(&req["request"]["op"]),
+        )?;
+        ensure!(
+            c.pending
+                .values()
+                .filter(|(k, _)| *k == "workspace")
+                .count()
+                < 16,
+            "Queue full"
+        );
+        c.ask(&app, "workspace", json!({"request":req}))?
+    };
+    wait(&app, p, 900).await
+}
+async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
+    let state = app.state::<State>();
+    let r = if ch == "step" { &a[1] } else { &a[0] };
+    let op = string(&r["op"]);
+    let (engine, epoch, remote, review) = {
+        let mut c = state.lock().unwrap();
+        let role = if ch == "step" {
+            ensure!(
+                c.pending
+                    .get(&a[0].as_u64().context("Missing request")?)
+                    .is_some_and(|(k, _)| *k == "workspace")
+            );
+            ensure!(matches!(c.s.role, Role::Helper | Role::Local));
+            c.s.role
+        } else {
+            ensure!(a[1] == c.s.turn, "Control changed");
+            Role::Host
+        };
+        c.s.authorize(role, op)?;
+        let remote = if role == Role::Helper {
+            let turn = c.s.turn.clone();
+            Some(c.ask(app, "helper:request", json!({"request":r,"turn":turn}))?)
+        } else {
+            None
+        };
+        let review =
+            if role != Role::Helper && op == "terminal" && c.s.grants["terminalSession"] != true {
+                engine::validate_command(string(&r["command"]))?;
+                Some(c.ask(app, "review", json!({"command":r["command"]}))?)
+            } else {
+                None
+            };
+        (c.engine.clone(), c.epoch, remote, review)
+    };
+    if let Some(p) = review {
+        ensure!(wait(app, p, 90).await? == 1, "Command denied")
+    }
+    let v = if let Some(p) = remote {
+        wait(app, p, 900).await
+    } else {
+        if op == "visual" {
+            capture::host(app, r, epoch, &engine).await
+        } else {
+            engine.run(r).await
+        }
+    };
+    let c = state.lock().unwrap();
+    ensure!(epoch == c.epoch, "Session changed. Do not replay.");
+    if op != "visual" && c.history.log(op, v.is_ok()).is_err() {
+        emit(app, "history:warning", V::Null)
+    }
+    emit(
+        app,
+        if c.s.role == Role::Helper {
+            "helper:activity"
+        } else {
+            "host:activity"
+        },
+        json!({"at":now(),"summary":op,"outcome":if v.is_ok(){"done"}else{"failed"}}),
+    );
+    v
+}
+#[tauri::command]
+async fn bridge(window: tauri::WebviewWindow, channel: String, args: V) -> Result<V, String> {
+    dispatch(window, &channel, &args)
+        .await
+        .map_err(|e| e.to_string())
+}
+async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
+    let app = window.app_handle();
+    ensure!(
+        origin(window.label(), &window.url()?) && a.is_array(),
+        "Invalid origin"
+    );
+    ensure!(
+        window.label() == "main"
+            || matches!(
+                ch,
+                "banner:end"
+                    | "banner:drag"
+                    | "banner:focus"
+                    | "banner:collapse"
+                    | "banner:ready"
+                    | "host:control"
+                    | "visual:stop"
+            ),
+        "Forbidden"
+    );
+    if ch == "app:setup" {
+        return match string(&a[0]) {
+            "status" => setup::home(),
+            "register" => {
+                ensure!(
+                    app.state::<State>().lock().unwrap().s.role == Role::Idle,
+                    "Finish the session first"
+                );
+                setup::register(app, string(&a[1])).await
+            }
+            _ => bail!("Unknown setup action"),
+        };
+    }
+    if ch == "video:command" {
+        let role = app.state::<State>().lock().unwrap().s.role;
+        return recording::command(app, role, string(&a[0])).await;
+    }
+    if ch == "visual:pixels" {
+        return capture::pixels(app).await;
+    }
+    if matches!(ch, "host:request" | "step") {
+        return step(app, ch, a).await;
+    }
+    let state = app.state::<State>();
+    let mut c = state.lock().unwrap();
+    let text = string(&a[0]);
+    let role = c.s.role;
+    match ch {
+        "visual:arm" => {
+            ensure!(matches!(role, Role::Local | Role::Host) && c.capture.layout.is_null());
+            c.s.authorize(role, "visual")?;
+            let layout = capture::arm()?;
+            c.capture.layout = layout.clone();
+            return Ok(layout);
+        }
+        "visual:started" => {
+            c.s.authorize(role, "visual")?;
+            ensure!(!c.capture.layout.is_null());
+            c.capture.ready = true;
+            c.sync_screen(app)?
+        }
+        "visual:allowVideo" => {
+            if a[0] == true {
+                c.s.authorize(role, "visual")?;
+                ensure!(c.capture.ready && !c.capture.recording);
+                c.capture.allowed = true
+            } else {
+                c.recorder.finish(app, true);
+                c.capture.allowed = false;
+                c.capture.recording = false;
+                c.capture.generation += 1
+            }
+            c.sync_screen(app)?
+        }
+        "visual:stop" => {
+            c.recorder.finish(app, true);
+            c.capture.stop(app);
+            if matches!(role, Role::Host | Role::Local) {
+                c.sync_screen(app)?
+            }
+        }
+        "app:config" => {
+            c.ready = true;
+            return Ok(
+                json!({"platform":if cfg!(windows){"win32"}else{"darwin"},"version":VERSION,"network":c.network.as_ref().ok().cloned().unwrap_or(json!({})),"networkError":c.network.as_ref().err(),"agentCommand":command()?}),
+            );
+        }
+        "app:accessibility" => return Ok(json!(accessible())),
+        "app:accessibility:open" => {
+            #[cfg(target_os = "macos")]
+            std::process::Command::new("/usr/bin/open")
+                .arg(
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                )
+                .spawn()?;
+            return Ok(json!(accessible()));
+        }
+        "app:relaunch" => {
+            ensure!(role == Role::Idle, "Finish the current session first");
+            c.endpoint.take();
+            drop(c);
+            app.restart()
+        }
+        "app:copy" => {
+            arboard::Clipboard::new()?.set_text(text)?;
+        }
+        "devices:home" => {
+            return Ok(c
+                .devices
+                .home(a[0] == true)
+                .unwrap_or_else(|_| json!({"locked":true,"devices":[],"warning":"Secure storage unavailable. Existing records preserved."})));
+        }
+        "devices:forget" => {
+            ensure!(role == Role::Idle);
+            return Ok(json!(c.devices.forget(&a[0])?));
+        }
+        "updates:status" | "updates:check" | "updates:apply" => {
+            return Ok(
+                json!({"phase":"disabled","message":"Updates disabled in isolated builds."}),
+            );
+        }
+        ch if ch.starts_with("history:") => return c.history.handle(ch, a),
+        "answer" => c.answer(
+            a[0].as_u64().context("Missing id")?,
+            false,
+            if a[2].is_string() {
+                Err(anyhow!("{}", string(&a[2])))
+            } else {
+                Ok(a[1].clone())
+            },
+        ),
+        "banner:drag" => window.start_dragging()?,
+        "banner:ready" if window.label() == "banner" => c.banner_ready = true,
+        "banner:focus" => {
+            let main = app.get_webview_window("main").context("Main unavailable")?;
+            main.show()?;
+            main.set_focus()?;
+            if a[0] == true {
+                emit(app, "host:showSharing", V::Null)
+            }
+        }
+        "banner:collapse" => {
+            c.s.collapsed = a[0] == true;
+            c.banner(app)?
+        }
+        "banner:end" | "host:cancel" | "host:end"
+            if matches!(role, Role::Host | Role::Local | Role::Inviting) =>
+        {
+            c.end(app);
+            if ch == "banner:end" {
+                emit(app, "host:forceEnd", V::Null)
+            }
+        }
+        "helper:end" if matches!(role, Role::Joining | Role::Helper) => c.end(app),
+        "host:end" | "host:cancel" | "helper:end" | "banner:end" => {}
+        "host:invite" => {
+            ensure!(role == Role::Idle, "Cannot invite during another session");
+            let (key, code) = if a[0].is_null() {
+                auth::Invite::generate()
+            } else {
+                c.s.saved = c.devices.get(&a[0], "host")?;
+                (devices::invite(&c.s.saved)?, String::new())
+            };
+            let v = json!({"invite":code,"peerId":key.peer,"expiresAt":key.expires});
+            c.s.role = Role::Inviting;
+            c.s.invite = Some(key);
+            return Ok(v);
+        }
+        "host:check" if role == Role::Inviting => {
+            let key = c.s.invite.as_mut().context("No invite")?;
+            return if key.verify("helper", text, string(&a[1])) {
+                let code = key.code(text)?;
+                let mut result = json!({"ok":true,"code":code});
+                if !c.s.saved.is_null() {
+                    result["saved"] =
+                        json!({"name":c.s.saved["name"],"grants":grants(&c.s.saved["grants"])})
+                }
+                Ok(result)
+            } else {
+                Ok(
+                    json!({"ok":false,"reason":"Invalid or expired invite","inviteClosed":!key.live()}),
+                )
+            };
+        }
+        "host:approve" if role == Role::Inviting => {
+            let proof = match c.s.invite.take().context("No invite")?.approve(text) {
+                Ok(p) => p,
+                Err(e) => {
+                    c.end(app);
+                    return Err(e);
+                }
+            };
+            c.reset(app);
+            c.s.role = Role::Host;
+            system::presence(app, true);
+            c.s.name = peer_name(
+                c.s.saved["name"].as_str().unwrap_or(string(&a[1])),
+                "Helper",
+            );
+            c.s.grants = grants(&a[2]);
+            if let Err(e) = c.banner(app) {
+                c.end(app);
+                return Err(e);
+            }
+            let mut reply = json!({"proof":proof,"grants":c.s.grants});
+            if !c.s.saved.is_null() {
+                reply["deviceId"] = c.s.saved["id"].clone()
+            } else if a[3] == true {
+                let secret = hex::encode(rand::random::<[u8; 32]>());
+                let name = c.s.name.clone();
+                let g = c.s.grants.clone();
+                match c.devices.remember("host", &name, &secret, &g) {
+                    Ok(id) => {
+                        reply["deviceId"] = id;
+                        reply["pairSecret"] = json!(secret)
+                    }
+                    Err(_) => reply["saveFailed"] = json!(true),
+                }
+            }
+            return Ok(reply);
+        }
+        "helper:join" => {
+            ensure!(role == Role::Idle);
+            let key = if a[1].is_null() {
+                auth::Invite::parse(text)?
+            } else {
+                c.s.saved = c.devices.get(&a[1], "helper")?;
+                devices::invite(&c.s.saved)?
+            };
+            let v = json!({"peerId":key.peer,"name":c.s.saved["name"]});
+            c.s.invite = Some(key);
+            c.s.role = Role::Joining;
+            return Ok(v);
+        }
+        "helper:proof" if role == Role::Joining => {
+            let key = c.s.invite.as_ref().context("No invite")?;
+            return Ok(json!({"proof":key.proof("helper",text)?,"code":key.code(text)?}));
+        }
+        "helper:verifyHost" if role == Role::Joining => {
+            if !c
+                .s
+                .invite
+                .take()
+                .context("No invite")?
+                .verify("host", text, string(&a[1]))
+            {
+                c.end(app);
+                return Ok(json!(false));
+            }
+            c.reset(app);
+            c.s.role = Role::Helper;
+            c.s.grants = grants(&a[3]);
+            let name = peer_name(
+                c.s.saved["name"].as_str().unwrap_or(string(&a[2])),
+                "Remote computer",
+            );
+            c.s.name = name.clone();
+            let mut reply = json!({});
+            if !c.s.saved.is_null() {
+                reply["deviceId"] = c.s.saved["id"].clone()
+            } else if a[5] == true
+                && a[4].is_string()
+                && let Ok(id) = c.devices.remember("helper", &name, string(&a[4]), &V::Null)
+            {
+                reply["deviceId"] = id
+            }
+            if c.history.begin(&name).is_err() {
+                emit(app, "history:warning", V::Null)
+            }
+            return Ok(reply);
+        }
+        "helper:stage" => c.s.stage = a[0].clone(),
+        "helper:respond" if role == Role::Helper => c.answer(
+            a[0].as_u64().context("Bad id")?,
+            true,
+            if a[1]["ok"] == true {
+                Ok(a[1]["result"].clone())
+            } else {
+                Err(anyhow!("{}", string(&a[1]["error"])))
+            },
+        ),
+        "helper:screen" if role == Role::Helper => c.s.screen = a[0].clone(),
+        "host:grants" | "helper:grants" | "host:connection" | "helper:connection"
+        | "host:control" | "helper:control" => {
+            let helper = ch.starts_with("helper:");
+            ensure!(c.s.active() && helper == (role == Role::Helper));
+            if ch.ends_with(":grants") {
+                let before = c.s.grants.clone();
+                c.s.grants = grants(&a[0]);
+                if !["view", "interact", "terminal", "terminalSession"]
+                    .iter()
+                    .any(|k| before[*k] == true && c.s.grants[*k] != true)
+                {
+                    c.banner(app)?;
+                    return Ok(if helper {
+                        json!(true)
+                    } else {
+                        c.s.grants.clone()
+                    });
+                }
+            } else if ch.ends_with(":connection") {
+                ensure!(matches!(text, "live" | "reconnecting"));
+                c.s.paused = text != "live";
+                if helper && !c.s.paused {
+                    c.s.grants = grants(&a[1])
+                }
+            } else {
+                let owner = a[0].as_bool().context("Invalid control")?;
+                ensure!(owner || !c.s.paused);
+                if helper {
+                    uuid::Uuid::parse_str(string(&a[1]))?;
+                    c.s.turn = a[1].clone()
+                } else if owner == c.s.owner {
+                    return Ok(V::Null);
+                } else {
+                    c.s.turn = json!(uuid::Uuid::new_v4().to_string())
+                }
+                if (role == Role::Local && c.capture.recording) || (helper && a[2] == "recording") {
+                    c.recorder.handoff(app, owner)
+                } else {
+                    c.recorder.finish(app, true)
+                }
+                c.capture.handoff(app, owner);
+                c.s.owner = owner;
+                if helper {
+                    c.s.screen = if owner { json!("off") } else { a[2].clone() }
+                }
+                if role == Role::Host {
+                    system::presence(app, !owner)
+                }
+                if !helper {
+                    emit(
+                        app,
+                        "host:controlChanged",
+                        json!({"local":owner,"turn":c.s.turn,"screen":c.capture.state()}),
+                    )
+                }
+            }
+            if !ch.ends_with(":control") {
+                c.recorder.finish(app, true);
+                c.capture.stop(app);
+                c.s.screen = json!("off");
+                emit(app, "host:screen", json!("off"))
+            }
+            c.reset(app);
+            c.banner(app)?;
+            return Ok(if helper {
+                json!(true)
+            } else {
+                c.s.grants.clone()
+            });
+        }
+        "internet:start" => {
+            ensure!(c.network.as_ref().is_ok_and(|v| v == &json!({})));
+            let id = string(&a[1]);
+            ensure!(
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            );
+            ensure!(matches!(
+                (text, role),
+                ("host", Role::Inviting) | ("helper", Role::Joining)
+            ));
+            let seed =
+                c.s.invite
+                    .as_ref()
+                    .context("No dial")?
+                    .sign("Zoop/QUIC/1", id)?;
+            c.s.dial = Some(relay::Dial::start(
+                app.clone(),
+                id.to_owned(),
+                seed,
+                text == "host",
+            ));
+            return Ok(json!(true));
+        }
+        "internet:close" | "internet:write" => {
+            if let Some(d) = &c.s.dial
+                && d.id == text
+            {
+                let data = string(&a[1]);
+                if ch == "internet:close"
+                    || data.len() > 61000
+                    || d.send.try_send(data.into()).is_err()
+                {
+                    c.s.dial = None;
+                    emit(app, "internet:event", json!({"id":text,"closed":true}))
+                }
+            }
+        }
+        _ => bail!("Unavailable in this build: {ch}"),
+    };
+    Ok(V::Null)
+}
+fn command() -> Result<V> {
+    Ok(
+        json!({"command":std::env::current_exe()?,"args":[format!("--user-data-dir={}",profile()?.display()),"--mcp"]}),
+    )
+}
+#[cfg(target_os = "macos")]
+fn accessible() -> bool {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+    unsafe { AXIsProcessTrusted() }
+}
+#[cfg(windows)]
+fn accessible() -> bool {
+    true
+}
+fn origin(label: &str, url: &tauri::Url) -> bool {
+    (if cfg!(windows) {
+        url.scheme() == "http" && url.host_str() == Some("tauri.localhost")
+    } else {
+        url.scheme() == "tauri" && url.host_str() == Some("localhost")
+    }) && url.port().is_none()
+        && matches!(
+            (label, url.path()),
+            ("main", "/" | "/index.html") | ("banner", "/banner.html")
+        )
+}
+fn start() -> Result<()> {
+    let args: Vec<_> = std::env::args()
+        .skip(1)
+        .enumerate()
+        .filter_map(|(i, s)| (!(i == 0 && s.starts_with("--user-data-dir="))).then_some(s))
+        .collect();
+    ensure!(
+        !args.iter().any(|s| matches!(
+            s.trim()
+                .trim_start_matches(['-', '/'])
+                .split('=')
+                .next()
+                .unwrap()
+                .to_lowercase()
+                .as_str(),
+            "remote-debugging-port" | "remote-debugging-pipe" | "remote-allow-origins"
+        )),
+        "Remote debugging refused"
+    );
+    if !args.is_empty() && !(args.len() == 1 && args[0] == "open") {
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn AttachConsole(pid: u32) -> i32;
+            }
+            unsafe {
+                AttachConsole(u32::MAX);
+            }
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let a = if args[0] == "--cli" {
+            &args[1..]
+        } else {
+            &args[..]
+        };
+        if a.first().is_some_and(|s| s == "import-backup") {
+            ensure!(a.len() == 3, "import-backup SOURCE NEW_DIRECTORY");
+            return migration::import(Path::new(&a[1]), Path::new(&a[2]));
+        }
+        if a.first().is_some_and(|s| s == "verify-package") {
+            return update::verify(&a[1..]);
+        }
+        return rt.block_on(cli::run(a));
+    }
+    ensure!(
+        !std::env::vars_os().any(|(k, _)| k
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("WEBVIEW2_")),
+        "External WebView configuration refused"
+    );
+    let dir = profile()?;
+    if !dir.try_exists()? {
+        fs::create_dir_all(&dir)?
+    }
+    ensure!(
+        dir.symlink_metadata()?.is_dir() && !dir.join("Local State").exists(),
+        "Use an isolated profile"
+    );
+    let network = match fs::read(dir.join("network.json")) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|_| "Invalid network.json".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(_) => Err("Cannot read network.json".into()),
+    };
+    let binary = std::env::current_exe()?
+        .parent()
+        .unwrap()
+        .join(if cfg!(windows) {
+            "agent-desktop-win32-x64.exe"
+        } else {
+            "agent-desktop-darwin-arm64"
+        });
+    let core = Core {
+        engine: Arc::new(engine::Engine::new(binary.clone())),
+        binary,
+        network,
+        seq: 0,
+        recorder: Default::default(),
+        capture: Default::default(),
+        epoch: 0,
+        pending: HashMap::new(),
+        s: Session::default(),
+        devices: Default::default(),
+        history: Default::default(),
+        ready: false,
+        banner_ready: false,
+        endpoint: None,
+    };
+    tauri::Builder::default()
+        .manage(Mutex::new(core))
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("navigation")
+                .on_navigation(|w, u| origin(w.label(), u))
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![bridge])
+        .setup(move |app| {
+            system::install();
+            let a = app.handle().clone();
+            let ep = tauri::async_runtime::block_on(ipc::serve(a.clone(), dir))?;
+            a.state::<State>().lock().unwrap().endpoint = Some(ep);
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(75)).await;
+                    let state = a.state::<State>();
+                    let mut c = state.lock().unwrap();
+                    system::poll(&a, &mut c);
+                    c.engine.tick();
+                    if c.s.expires > 0 && now() >= c.s.expires {
+                        c.end(&a);
+                        emit(&a, "host:forceEnd", V::Null)
+                    }
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|w, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                let app = w.app_handle();
+
+                app.exit(0)
+            }
+        })
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                let a = app.clone();
+                let state = a.state::<State>();
+                if let Ok(mut c) = state.try_lock() {
+                    c.recorder.finish(&a, true);
+                    c.engine.revoke();
+                    c.history.revoke();
+                    let _ = c.history.end();
+                    c.endpoint.take();
+                }
+            }
+        });
+    Ok(())
+}
+fn main() {
+    if let Err(e) = start() {
+        eprintln!("{e:#}");
+        std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn peer_names() {
+        assert_eq!(
+            peer_name(" \nAnna\u{202e}  \u{2067} B  ", "Helper"),
+            "Anna B"
+        );
+        assert_eq!(peer_name("\u{200D}\u{0}", "Helper"), "Helper");
+        assert_eq!(peer_name(&"🚀".repeat(65), "Helper").chars().count(), 60);
+    }
+    #[test]
+    fn scopes() {
+        let mut s = Session {
+            role: Role::Local,
+            grants: grants(&json!({"interact":true,"terminalSession":true})),
+            ..Default::default()
+        };
+        assert!(s.authorize(Role::Host, "click").is_err());
+        assert!(s.authorize(Role::Local, "windows").is_ok());
+        assert!(s.authorize(Role::Local, "shell").is_err());
+        s.owner = true;
+        assert!(s.authorize(Role::Local, "windows").is_err());
+        assert_eq!(s.status(true)["grants"]["view"], false);
+        s.owner = false;
+        s.paused = true;
+        assert!(s.authorize(Role::Local, "click").is_err());
+        s.paused = false;
+        s.grants = grants(&json!({"terminal":true}));
+        assert!(s.authorize(Role::Local, "click").is_err());
+        assert!(s.authorize(Role::Local, "terminal").is_ok());
+        assert!(s.authorize(Role::Local, "shell").is_err());
+        s.expires = now() - 1;
+        assert!(s.authorize(Role::Local, "terminal").is_err())
+    }
+    #[test]
+    fn origins() {
+        for url in [
+            "https://tauri.localhost/",
+            "tauri://localhost.evil/",
+            "http://127.0.0.1/",
+            "tauri://localhost/banner.html",
+        ] {
+            assert!(!origin("main", &url.parse().unwrap()))
+        }
+    }
+    #[test]
+    fn history_lifetime() -> Result<()> {
+        let mut h = history::History::default();
+        h.begin("Synthetic")?;
+        h.log("setValue", true)?;
+        h.end()?;
+        let id = h.handle("history:list", &json!([]))?[0]["id"].clone();
+        assert!(h.agent(0).is_err());
+        h.handle("history:allow", &json!([id, true]))?;
+        assert_eq!(h.agent(0)?["entries"][0]["text"], "setValue");
+        h.revoke();
+        assert!(h.agent(0).is_err());
+        assert!(h.handle("history:clear", &json!(["../"])).is_err());
+        h.handle("history:clear", &json!([id]))?;
+        assert_eq!(h.handle("history:list", &json!([]))?, json!([]));
+        Ok(())
+    }
+}
