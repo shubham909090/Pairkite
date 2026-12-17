@@ -4539,6 +4539,7 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "h2",
@@ -7467,7 +7468,9 @@ dependencies = [
  "portable-pty",
  "rand 0.8.8",
  "regex",
+ "reqwest",
  "rpassword",
+ "rustls",
  "semver",
  "serde",
  "serde_json",
@@ -7490,6 +7493,7 @@ name = "zoop-client"
 version = "0.7.0-dev.1"
 dependencies = [
  "anyhow",
+ "dirs 6.0.0",
  "libc",
  "serde_json",
  "tokio",

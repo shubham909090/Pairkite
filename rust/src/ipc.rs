@@ -5,7 +5,7 @@ pub use zoop_client::private;
 use zoop_client::{frame, send};
 const FILE: &str = "agent-endpoint.json";
 pub async fn call(r: V) -> Result<V> {
-    zoop_client::call(&profile()?, r).await
+    zoop_client::call(&zoop_client::discover()?, r).await
 }
 pub fn save(path: &Path, data: &V) -> Result<()> {
     let mut f = tempfile::NamedTempFile::new_in(path.parent().context("Missing directory")?)?;
@@ -33,6 +33,17 @@ impl Drop for Endpoint {
     }
 }
 pub async fn serve(app: App, dir: PathBuf) -> Result<Endpoint> {
+    serve_with(dir, move |req| {
+        let app = app.clone();
+        async move { crate::agent(app, &req).await }
+    })
+    .await
+}
+async fn serve_with<F, Fut>(dir: PathBuf, handler: F) -> Result<Endpoint>
+where
+    F: Fn(V) -> Fut + Send + Sync + Clone + 'static,
+    Fut: std::future::Future<Output = Result<V>> + Send + 'static,
+{
     let file = dir.join(FILE);
     let lock = fs::OpenOptions::new()
         .create(true)
@@ -104,7 +115,7 @@ pub async fn serve(app: App, dir: PathBuf) -> Result<Endpoint> {
             let Ok(permit) = limit.clone().try_acquire_owned() else {
                 continue;
             };
-            let app = app.clone();
+            let handler = handler.clone();
             let token = token.clone();
             tokio::spawn(async move {
                 let _guard = permit;
@@ -114,7 +125,7 @@ pub async fn serve(app: App, dir: PathBuf) -> Result<Endpoint> {
                 };
                 let id = &m["id"];
                 let result = if bool::from(token.as_bytes().ct_eq(string(&m["token"]).as_bytes())) {
-                    crate::agent(app, &m["request"]).await
+                    handler(m["request"].clone()).await
                 } else {
                     Err(anyhow!("Unauthorized"))
                 };
@@ -141,4 +152,56 @@ fn reject_link_and_loose_file() {
     assert!(private(&link).is_err());
     fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(private(&f).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "run with qa-clients.mjs and packaged clients"]
+async fn client_contracts() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let dir = home.path().join("Library/Application Support/Zoop Lab");
+    fs::create_dir_all(&dir)?;
+    let h = home.path().to_owned();
+    let endpoint = serve_with(dir.clone(), move |r| {
+        let mode = fs::read_to_string(h.join("mode")).unwrap_or_default();
+        async move {
+            if mode == "echo" {
+                return Ok(r);
+            }
+            let local = r["kind"] == "device";
+            let req = if local { &r["command"] } else { &r };
+            let role = if local { Role::Local } else { Role::Helper };
+            let session = Session {
+                role,
+                owner: mode == "hold",
+                paused: mode == "offline",
+                grants: grants(&json!({"view":mode!="deny","interact":mode=="allow"})),
+                ..Default::default()
+            };
+            if req["kind"] == "session" {
+                return Ok(session.status(local));
+            }
+            let op = string(&req["request"]["op"]);
+            session.authorize(role, op)?;
+            ensure!(op == "windows", "Fixture has no desktop");
+            Ok(json!({"ok":true,"windows":[{"windowId":"w-1","title":"Fixture"}]}))
+        }
+    })
+    .await?;
+    let native = std::env::var_os("ZOOP_CLIENT").context("ZOOP_CLIENT required")?;
+    let status = tokio::process::Command::new("node")
+        .arg("qa-clients.mjs")
+        .arg(home.path())
+        .arg(native)
+        .env("HOME", home.path())
+        .env("CFFIXED_USER_HOME", home.path())
+        .env_remove("PAIRKITE_PROFILE")
+        .status()
+        .await?;
+    ensure!(status.success());
+    let result = zoop_client::call(&dir, json!({"kind":"session"})).await?;
+    ensure!(result["connected"] == true);
+    drop(endpoint);
+    ensure!(!dir.join(FILE).exists());
+    Ok(())
 }

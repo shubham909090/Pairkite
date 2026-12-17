@@ -138,3 +138,111 @@ mod tests {
         assert!(Invite::parse("WH2-AAECAwQFBgcICQoLDA0ODx").is_err())
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires Node, esbuild and the Electron baseline Git objects"]
+async fn mixed_peer() -> Result<()> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+    use tokio::process::{ChildStdin, ChildStdout, Command};
+    struct Peer(ChildStdin, Lines<BufReader<ChildStdout>>);
+    impl Peer {
+        async fn read(&mut self) -> Result<V> {
+            let line = tokio::time::timeout(Duration::from_secs(10), self.1.next_line())
+                .await??
+                .context("peer closed")?;
+            Ok(serde_json::from_str(&line)?)
+        }
+        async fn send(&mut self, m: V) -> Result<V> {
+            self.0.write_all(format!("{m}\n").as_bytes()).await?;
+            self.read().await
+        }
+    }
+    let home = tempfile::tempdir()?;
+    let dir = home.path();
+    let mut child = Command::new("node")
+        .arg("qa-peer.mjs")
+        .arg(dir)
+        .env("HOME", dir)
+        .env("CFFIXED_USER_HOME", dir)
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut js = Peer(
+        child.stdin.take().unwrap(),
+        BufReader::new(child.stdout.take().unwrap()).lines(),
+    );
+    let invite = js.read().await?;
+    let secret = rand::random::<[u8; 32]>();
+    for paired in [false, true] {
+        let pair = paired.then(|| hex::encode(secret));
+        let t = format!(
+            "WindowHarbor/v1|host={}|helper={}",
+            hex::encode(rand::random::<[u8; 32]>()),
+            hex::encode(rand::random::<[u8; 32]>())
+        );
+        let mut helper = if paired {
+            Invite::derive(&secret, "pair")
+        } else {
+            Invite::parse(string(&invite["invite"]))?
+        };
+        let answer = js
+            .send(json!({"action":"host","pair":pair,"t":t,"proof":helper.proof("helper",&t)?}))
+            .await?;
+        assert_eq!(helper.peer, answer["peer"]);
+        assert_eq!(helper.code(&t)?, answer["code"]);
+        assert!(helper.verify("host", &t, string(&answer["proof"])));
+        let (mut host, code) = Invite::generate();
+        if paired {
+            host = Invite::derive(&secret, "pair")
+        }
+        let answer = js
+            .send(json!({"action":"helper","pair":pair,"t":t,"invite":code}))
+            .await?;
+        assert_eq!(host.peer, answer["peer"]);
+        assert_eq!(host.code(&t)?, answer["code"]);
+        assert!(!host.verify("helper", "old", string(&answer["proof"])));
+        assert!(host.verify("helper", &t, string(&answer["proof"])));
+        assert_eq!(
+            js.send(json!({"action":"confirm","proof":host.approve(&t)?,"t":t}))
+                .await?,
+            true
+        );
+    }
+    let read = || zoop_client::call(dir, json!({"kind":"engine","request":{"op":"windows"}}));
+    let click = || {
+        zoop_client::call(
+            dir,
+            json!({"kind":"engine","request":{"op":"click","ref":"@abc:e1"}}),
+        )
+    };
+    for (action, allowed) in [
+        ("start", true),
+        ("cancel", false),
+        ("return", true),
+        ("pause", false),
+        ("resume", true),
+        ("revoke", true),
+        ("end", false),
+    ] {
+        let reply = js.send(json!({"action":action})).await?;
+        assert_eq!(reply["hits"], u32::from(action != "start"));
+        assert_eq!(read().await.is_ok(), allowed, "{action}");
+        if action == "start" {
+            assert_eq!(click().await?["hits"], 1)
+        }
+        if !allowed || action == "revoke" {
+            assert!(click().await.is_err())
+        }
+    }
+    drop(js);
+    ensure!(
+        tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await??
+            .success()
+    );
+    ensure!(!dir.join("agent-endpoint.json").exists());
+    Ok(())
+}

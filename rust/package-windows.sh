@@ -1,20 +1,24 @@
 #!/bin/bash
-# Cross-build from macOS with llvm-mingw. Use the previously signed preview
-# for the identical x64 native point helper, never run the installer here.
+# Cross-build only from the pinned native source and checked dependencies.
 set -euo pipefail
-: "${ZOOP_BASELINE:?directory of signed Electron 0.6.2 artifacts}"
 : "${MAKENSIS:=makensis}" "${SEVENZIP:=7zz}"
 node rust/frontend.mjs
+python3 rust/notices.py
 mkdir -p release/zoop-lab
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+bash rust/build-point.sh
 check(){ echo "$1  $2" | shasum -a 256 -c -; }
-installer="$ZOOP_BASELINE/Pairkite-Setup-0.6.2-x64.exe"
-check b8ef7ea5142715214a692546f65319c3c4d40e378b10f80fed114de24d337749 "$installer"
-check 7ec1b0a10e1af4d5306fcbcb5fb32d0d2fe2d38a160b9c06a0ef2973dd20209c native/Point.cs
-"$SEVENZIP" e -so "$installer" '$PLUGINSDIR/app-64.7z' >"$work/base.7z"
-"$SEVENZIP" e -so "$work/base.7z" resources/app.asar.unpacked/dist/PairkitePoint.exe >rust/bin/PairkitePoint.exe
-check fb2b431be26a4ddab789b103d10247b35a978acafc2a1b4cf22bb69b7b33c6c4 rust/bin/PairkitePoint.exe
+if [[ "${1:-}" = --distribution ]]; then
+  export TAURI_CONFIG='{"identifier":"app.windowharbor.desktop","productName":"Zoop"}'
+  cargo build --features distribution --locked --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnullvm
+  dir=release/unsigned/win32-x64
+  mkdir -p release/unsigned
+  mkdir "$dir"
+  mkdir "$dir/cli"
+  src=rust/target/x86_64-pc-windows-gnullvm/release
+  cp "$src/zoop.exe" "$src/WebView2Loader.dll" rust/bin/agent-desktop-win32-x64.exe rust/bin/PairkitePoint.exe rust/bin/RUST-NOTICES.txt skills/pairkite/SKILL.md LICENSE THIRD_PARTY_NOTICES.md "$dir/"
+  cp "$src/zoop-cli.exe" "$dir/cli/zoop.exe"
+  exit
+fi
 cargo build --locked --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnullvm
 if [[ -n "${ZOOP_WEBVIEW2:-}" ]]; then
   [[ "$ZOOP_WEBVIEW2" = /* && -f "$ZOOP_WEBVIEW2" && ! -L "$ZOOP_WEBVIEW2" ]]

@@ -26,6 +26,7 @@ mod shell;
 mod system;
 mod update;
 mod upgrade;
+mod validation;
 #[cfg(windows)]
 mod windows;
 
@@ -58,7 +59,11 @@ fn profile() -> Result<PathBuf> {
     }
     Ok(dirs::config_dir()
         .context("Profile unavailable")?
-        .join("Zoop Lab"))
+        .join(if cfg!(feature = "distribution") {
+            "Zoop"
+        } else {
+            "Zoop Lab"
+        }))
 }
 fn emit(app: &App, channel: &str, data: V) {
     let _ = app.emit_to("main", "zoop", json!({"channel":channel,"data":data}));
@@ -609,14 +614,19 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         .await?;
         let mut c = state.lock().unwrap();
         c.update = match result {
+            Ok(v) if v.is_empty() => json!({"phase":"current"}),
             Ok(v) if !apply => json!({"phase":"ready","version":v}),
-            Ok(_) if c.s.role == Role::Idle => {
+            Ok(v) if c.s.role == Role::Idle => {
+                if upgrade::commit(&profile()?, &v).is_err() {
+                    c.update = json!({"phase":"error","message":"Could not queue the update. Current installation retained."});
+                    emit(app, "updates:changed", c.update.clone());
+                    return Ok(c.update.clone());
+                }
                 c.endpoint.take();
                 drop(c);
                 app.restart()
             }
             Ok(_) => {
-                fs::remove_file(profile()?.join("Updates/pending.json"))?;
                 json!({"phase":"error","message":"Session started. Update cancelled."})
             }
             Err(e) => {

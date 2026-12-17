@@ -2,26 +2,39 @@
 # From the repository root. Builds only the separate internal application.
 set -euo pipefail
 [[ "$(uname -m)" = arm64 && "$(uname)" = Darwin ]]
+name="Zoop Lab"
+binary=zoop
+id=com.pairkite.zoop.lab
+args=()
+if [[ "${1:-}" = --distribution ]]; then
+  name=Pairkite
+  binary=Pairkite
+  id=app.windowharbor.desktop
+  export TAURI_CONFIG='{"identifier":"app.windowharbor.desktop","productName":"Pairkite"}'
+  args=(--features distribution)
+fi
 node rust/frontend.mjs
-cargo build --manifest-path rust/Cargo.toml --release --locked
+python3 rust/notices.py
+cargo build --manifest-path rust/Cargo.toml --release --locked ${args[@]+"${args[@]}"}
 out="$PWD/release/zoop-lab"
 mkdir -p "$out"
 work=$(mktemp -d "$out/.build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-app="$work/image/Zoop Lab.app"
+app="$work/image/$name.app"
 bin="$app/Contents/MacOS"
 res="$app/Contents/Resources"
 mkdir -p "$bin" "$res"
-cp rust/target/release/zoop "$bin/"
+cp rust/target/release/zoop "$bin/$binary"
+cp rust/target/release/zoop-cli "$bin/"
 cp rust/bin/*darwin-arm64 "$bin/"
 xcrun swiftc -O native/Point.swift -o "$bin/PairkitePoint"
-cp build/icon.icns skills/pairkite/SKILL.md LICENSE THIRD_PARTY_NOTICES.md "$res/"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cp rust/bin/RUST-NOTICES.txt build/icon.icns skills/pairkite/SKILL.md LICENSE THIRD_PARTY_NOTICES.md "$res/"
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>zoop</string>
-<key>CFBundleIdentifier</key><string>com.pairkite.zoop.lab</string>
-<key>CFBundleName</key><string>Zoop Lab</string>
+<key>CFBundleExecutable</key><string>$binary</string>
+<key>CFBundleIdentifier</key><string>$id</string>
+<key>CFBundleName</key><string>$name</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundleShortVersionString</key><string>0.7.0</string>
@@ -35,8 +48,16 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 for f in "$bin"/*; do
  lipo -verify_arch arm64 "$f"
+ [[ "$binary" = Pairkite ]] && continue
  codesign --force --sign - --options runtime --timestamp=none "$f"
 done
+if [[ "$binary" = Pairkite ]]; then
+  # Hand off only to the owner-controlled signing stage.
+  mkdir -p release/unsigned
+  mkdir release/unsigned/darwin-arm64
+  mv "$app" release/unsigned/darwin-arm64/
+  exit
+fi
 codesign --force --sign - --options runtime --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
 "$bin/zoop" --version

@@ -25,6 +25,7 @@ impl std::error::Error for BatchFailure {}
 pub struct Engine {
     binary: PathBuf,
     pool: Semaphore,
+    panels: Mutex<HashMap<String, V>>,
     scopes: Mutex<HashMap<String, String>>,
     inventory: tokio::sync::RwLock<()>,
     reads: AsyncMutex<Option<(Instant, Vec<V>)>>,
@@ -48,6 +49,7 @@ impl Engine {
         Self {
             binary,
             pool: Semaphore::new(3),
+            panels: Default::default(),
             scopes: Default::default(),
             inventory: Default::default(),
             reads: Default::default(),
@@ -332,6 +334,10 @@ impl Engine {
                         | "system-tray-overflow"
                         | "action-center"
                 ));
+                ensure!(
+                    cfg!(windows) || s == "notification-center",
+                    "Surface unavailable on this platform"
+                );
                 let d = self
                     .desktop(
                         dir.path(),
@@ -344,13 +350,23 @@ impl Engine {
                     valid_id(id),
                     "Surface opened without a confirmed target. Inspect before continuing."
                 );
-                let windows = self.list(dir.path()).await?;
-                let target = unique(&windows, id)?;
+                let pid = d["window"]["pid"].as_u64().context("No panel owner")?;
+                let app = string(&d["window"]["app_name"]);
+                let target = json!({"windowId":id,"app":app,"pid":pid,"surface":s});
                 ensure!(
-                    !protected(target)
-                        && d["window"].get("pid").is_none_or(|p| p == &target["pid"]),
-                    "Surface changed"
+                    pid > 0
+                        && pid != u64::from(std::process::id())
+                        && !app.is_empty()
+                        && !protected(&target),
+                    "Untrusted panel"
                 );
+                let mut panels = self.panels.lock().unwrap();
+                let mut slots = self.windows.lock().unwrap();
+                slots.retain(|(wid, _)| {
+                    wid != id && !panels.get(wid).is_some_and(|p| p["surface"] == s)
+                });
+                panels.retain(|_, p| p["surface"] != s);
+                panels.insert(id.into(), target.clone());
                 return Ok(json!({"ok":true,"windowId":id,"window":target,"surface":s}));
             }
             let d = self.desktop(dir.path(), &["status"], "").await?;
@@ -411,7 +427,16 @@ impl Engine {
             w.home = Some(tempfile::tempdir()?)
         }
         let home = w.home.as_ref().unwrap().path().to_owned();
-        let wins = if op == "snapshot" {
+        let panel = self.panels.lock().unwrap().get(&id).cloned();
+        if panel.is_some() {
+            ensure!(
+                by_ref || op == "snapshot",
+                "Use a panel snapshot, never focus or type into an unlisted panel"
+            );
+        }
+        let wins = if let Some(p) = &panel {
+            vec![p.clone()]
+        } else if op == "snapshot" {
             self.read_list().await?
         } else {
             self.list(&home).await?
@@ -435,7 +460,33 @@ impl Engine {
             );
         }
         w.owner = Some(owner.clone());
-        let selector = format!("--window-id={id}");
+        let selector = if let Some(p) = &panel {
+            format!("--surface={}", string(&p["surface"]))
+        } else {
+            format!("--window-id={id}")
+        };
+        if panel.is_some() && by_ref {
+            // A panel can disappear or be replaced without a list-windows change.
+            // Prove the owner again in a separate reference store, without reopening it.
+            let probe = tempfile::tempdir()?;
+            let observed = self
+                .desktop(
+                    probe.path(),
+                    &["snapshot", &selector, "--max-depth=2", "--timeout-ms=1600"],
+                    "",
+                )
+                .await;
+            if !observed.is_ok_and(|d| {
+                d["window"]["id"] == id
+                    && d["window"]["pid"] == owner.0
+                    && d["app"] == owner.1
+                    && d["identity_unproven"] != true
+            }) {
+                w.refs.clear();
+                bail!("Panel changed. Inspect again (STALE_REF)")
+            }
+            self.check()?;
+        }
         if op == "snapshot" {
             w.refs.clear();
             let timeout = if r["deep"] == true {
@@ -472,9 +523,18 @@ impl Engine {
                         && d["window"].get("pid").is_none_or(|pid| pid == owner.0),
                     "Unproven window identity"
                 );
-                let after = self.read_list().await?;
-                let again = unique(&after, &id)?;
-                ensure!(again["pid"] == owner.0 && again["app"] == owner.1);
+                if panel.is_some() {
+                    ensure!(
+                        d["app"] == owner.1
+                            && d["identity_unproven"] != true
+                            && d["window"]["pid"] == owner.0,
+                        "Panel identity changed"
+                    );
+                } else {
+                    let after = self.read_list().await?;
+                    let again = unique(&after, &id)?;
+                    ensure!(again["pid"] == owner.0 && again["app"] == owner.1);
+                }
                 {
                     let mut scopes = self.scopes.lock().unwrap();
                     ensure!(
@@ -522,6 +582,7 @@ impl Engine {
                             )
                         }));
                 if thin
+                    && panel.is_none()
                     && !retried
                     && browser(&owner.1)
                     && d["complete"] != true
@@ -727,6 +788,10 @@ impl Engine {
                 s["query"] = json!(wait)
             }
             let read_start = Instant::now();
+            if i > 0 && s["op"] == "snapshot" && steps[i - 1]["op"] == "setValue" {
+                tokio::time::sleep(Duration::from_millis(65)).await;
+                self.check()?;
+            }
             let failure = |e: anyhow::Error, uncertain: bool| {
                 let mut times: Vec<_> = results
                     .iter()
@@ -851,74 +916,7 @@ fn browser(app: &str) -> bool {
             | "firefox"
     )
 }
-fn valid_key(key: &str) -> bool {
-    static KEY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-        Regex::new(r"^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$").unwrap()
-    });
-    KEY.is_match(key)
-}
-pub fn validate_batch(r: &V) -> Result<&Vec<V>> {
-    let a = r["steps"].as_array().context("Missing steps")?;
-    ensure!((1..=12).contains(&a.len()) && r.to_string().len() <= 32768);
-    for (i, s) in a.iter().enumerate() {
-        let id = valid_id(string(&s["windowId"]));
-        let reference = string(&s["ref"]);
-        let valid_ref = reference
-            .strip_prefix('@')
-            .and_then(|v| v.rsplit_once(":e"))
-            .is_some_and(|(sid, n)| {
-                (3..=64).contains(&sid.len())
-                    && sid
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                    && (1..=7).contains(&n.len())
-                    && n.bytes().all(|b| b.is_ascii_digit())
-            });
-        let final_read = i + 1 == a.len();
-        ensure!(
-            match string(&s["op"]) {
-                "click" | "rightClick" => valid_ref,
-                "setValue" =>
-                    valid_ref
-                        && s["text"]
-                            .as_str()
-                            .is_some_and(|v| v.len() <= 131072 && !v.contains('\0')),
-                "scroll" =>
-                    valid_ref
-                        && matches!(string(&s["direction"]), "up" | "down" | "left" | "right")
-                        && (1..=30).contains(&s["amount"].as_u64().unwrap_or(0)),
-                "window" => id && matches!(string(&s["action"]), "focus" | "restore" | "minimize"),
-                "press" => id && valid_key(string(&s["key"])),
-                "snapshot" =>
-                    id && final_read
-                        && s.get("query").is_none_or(|q| q
-                            .as_str()
-                            .is_some_and(|v| !v.is_empty() && v.chars().count() <= 200)),
-                "windows" => final_read,
-                _ => false,
-            },
-            "Invalid batch step {}",
-            i + 1
-        );
-    }
-    if let Some(v) = r.get("waitFor") {
-        ensure!(
-            a.last().unwrap()["op"] == "snapshot"
-                && a.last().unwrap().get("query").is_none()
-                && a.last().unwrap()["deep"] != true
-                && !string(v).trim().is_empty()
-                && string(v).len() <= 200
-        )
-    }
-    Ok(a)
-}
-fn valid_id(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 128
-        && s.as_bytes()[0].is_ascii_alphanumeric()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
-}
+use crate::validation::{valid_id, valid_key, validate_batch};
 fn unique<'a>(wins: &'a [V], id: &str) -> Result<&'a V> {
     let mut m = wins.iter().filter(|v| v["windowId"] == id);
     let w = m.next().context("Window unavailable")?;

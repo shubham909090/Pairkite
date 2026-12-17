@@ -16,10 +16,11 @@ import {version} from '../../package.json';
 const win=process.platform==='win32';
 const root=win?process.env.APPDATA:join(homedir(),'Library','Application Support');
 const download='https://github.com/shubham909090/Pairkite/releases';
-const appPaths=win?[process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','windowharbor','Pairkite.exe'),
+const appPaths=win?[process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','Zoop','zoop.exe'),process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','Zoop Lab','zoop.exe'),process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','windowharbor','Pairkite.exe'),
   process.env.ProgramFiles&&join(process.env.ProgramFiles,'Pairkite','Pairkite.exe')]:
-  ['/Applications/Pairkite.app',join(homedir(),'Applications','Pairkite.app')];
-const app=appPaths.find((p):p is string=>!!p&&isAbsolute(p)&&existsSync(p));
+  ['/Applications/Zoop Lab.app','/Applications/Pairkite.app',join(homedir(),'Applications','Pairkite.app')];
+const installed=appPaths.filter((p):p is string=>!!p&&isAbsolute(p)&&existsSync(p));
+const app=installed.length===1?installed[0]:undefined;
 function profile(){
   const override=process.env.PAIRKITE_PROFILE;
   if(override){
@@ -27,6 +28,10 @@ function profile(){
     return override;
   }
   if(!root||(!win&&process.platform!=='darwin'))throw Error('Use Pairkite on Windows or macOS.');
+  const active=['Zoop','Zoop Lab','Pairkite','WindowHarbor'].map(name=>join(root,name))
+    .filter(dir=>lstatSync(dir,{throwIfNoEntry:false})?.isDirectory() && existsSync(join(dir,'agent-endpoint.json')));
+  if(active.length>1)throw Error('Multiple profiles found. Select PAIRKITE_PROFILE explicitly.');
+  if(active.length===1)return active[0];
   const userData=join(root,'Pairkite');
   return legacyProfileDir({platform:process.platform,appData:root,userData,explicit:false,
     isDirectory:p=>lstatSync(p,{throwIfNoEntry:false})?.isDirectory()===true,
@@ -70,6 +75,7 @@ async function main(args:string[]) {
     return;
   }
   if(command==='open'){
+    if(installed.length>1)throw Error('Multiple desktop installations found. Open the intended app manually.');
     if(!app)throw Error('Install Pairkite first. '+download);
     if(process.env.PAIRKITE_PROFILE)throw Error('Open the selected profile manually.');
     const child=spawn(win?app:'/usr/bin/open',win?[]:[app],{stdio:'ignore',detached:true});

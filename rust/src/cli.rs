@@ -50,11 +50,27 @@ fn batch(args: &[&str]) -> Result<V> {
         }
         r["steps"] = json!(steps);
     }
-    engine::validate_batch(&r)?;
+    for s in r["steps"].as_array_mut().context("Missing steps")? {
+        if s["op"] == "press" {
+            let mut key = string(&s["key"]).to_ascii_lowercase();
+            if key == "enter" || key.ends_with("+enter") {
+                key.truncate(key.len() - 5);
+                key.push_str("return");
+            }
+            s["key"] = json!(key);
+        } else if s["op"] == "scroll" && s.get("amount").is_none() {
+            s["amount"] = json!(3);
+        }
+    }
+    validation::validate_batch(&r)?;
     Ok(json!({"kind":"engine","request":r}))
 }
 #[test]
 fn shorthand() -> Result<()> {
+    assert_eq!(
+        batch(&["press", "w-1", "Ctrl+Enter"])?["request"]["steps"][0]["key"],
+        "ctrl+return"
+    );
     let a = batch(&[
         "focus", "w-1", "press", "w-1", "ctrl+l", "find", "w-1", "Address",
     ])?;
@@ -122,6 +138,26 @@ fn parse(args: &[String]) -> Result<V> {
         }
     }
     let get = |i: usize| a.get(i).copied().context("Missing argument");
+    let valid = match cmd.as_str() {
+        "wait" | "session" | "status" | "windows" | "photo" => a.is_empty(),
+        "history" | "clip" => a.len() <= 1,
+        "click" | "right-click" | "record" | "surface" => a.len() == 1,
+        "window" | "press" => a.len() == 2,
+        "scroll" => (2..=3).contains(&a.len()),
+        "snapshot" => {
+            a.len() <= 5
+                && (a.is_empty() != (r.get("app").is_none() && r.get("title").is_none()))
+                && (a.len() < 2 || r.get("visualFallback").is_none())
+        }
+        "shell" => match get(0)? {
+            "open" => a.len() == 1,
+            "line" => a.len() >= 3,
+            "close" | "interrupt" | "read" => a.len() == 2,
+            _ => false,
+        },
+        _ => true,
+    };
+    ensure!(valid, "Invalid arguments. Use --help.");
     let op = match cmd.as_str() {
         "local" => {
             let action = get(0)?;
@@ -160,8 +196,14 @@ fn parse(args: &[String]) -> Result<V> {
                 }
                 "right-click" => "rightClick",
                 "scroll" => {
+                    ensure!(
+                        matches!(get(1)?, "down" | "up" | "left" | "right"),
+                        "Invalid direction"
+                    );
                     r["direction"] = json!(get(1)?);
-                    r["amount"] = json!(a.get(2).unwrap_or(&"3").parse::<u32>()?);
+                    let amount = a.get(2).unwrap_or(&"3").parse::<u32>()?;
+                    ensure!((1..=30).contains(&amount), "Invalid scroll amount");
+                    r["amount"] = json!(amount);
                     "scroll"
                 }
                 _ => "click",
@@ -189,6 +231,7 @@ fn parse(args: &[String]) -> Result<V> {
         "batch" => return batch(&a),
         "shell" => {
             r["action"] = json!(get(0)?);
+            r["line"] = json!("");
             if let Some(id) = a.get(1) {
                 r["id"] = json!(id);
                 r["line"] = json!(a[2..].join(" "))
@@ -205,8 +248,13 @@ fn parse(args: &[String]) -> Result<V> {
             if cmd == "photo" {
                 r["savePhoto"] = json!(true)
             }
+            if cmd == "clip" {
+                r["savePhoto"] = json!(false);
+            }
             if cmd == "clip" && !a.is_empty() {
-                r["seconds"] = json!(a[0].parse::<u32>()?)
+                let seconds = a[0].parse::<u32>()?;
+                ensure!((1..=15).contains(&seconds), "Clip must be 1 to 15 seconds");
+                r["seconds"] = json!(seconds)
             }
             if cmd == "point" {
                 r["frame"] = json!(get(0)?);
@@ -293,6 +341,27 @@ async fn rpc(p: &V, m: V) -> V {
             else {
                 return err(-32602, "Unknown tool");
             };
+            let args = &params["arguments"];
+            let schema = &tool["inputSchema"];
+            if params.get("arguments").is_some() && !args.is_object()
+                || schema["required"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|k| args.get(string(k)).is_none()))
+                || args.as_object().is_some_and(|a| {
+                    a.iter().any(
+                        |(key, v)| match string(&schema["properties"][key]["type"]) {
+                            "string" => !v.is_string(),
+                            "integer" => !v.is_i64(),
+                            "boolean" => !v.is_boolean(),
+                            "array" => !v.is_array(),
+                            "number" => !v.is_number(),
+                            _ => schema["properties"].get(key).is_none(),
+                        },
+                    )
+                })
+            {
+                return err(-32602, "Invalid tool arguments");
+            }
             let mut req = tool["template"].clone();
             let dest = if req["kind"] == "engine" {
                 &mut req["request"]
@@ -330,6 +399,14 @@ async fn rpc(p: &V, m: V) -> V {
 }
 pub async fn run(args: &[String]) -> Result<()> {
     let p = protocol();
+    if args.first().is_some_and(|v| {
+        matches!(
+            v.as_str(),
+            "--version" | "guide" | "doctor" | "--help" | "-h" | "help"
+        )
+    }) {
+        ensure!(args.len() == 1, "Unexpected argument");
+    }
     match args.first().map(String::as_str).unwrap_or("--help") {
         "--help" | "help" | "-h" => println!(
             "Zoop {VERSION}\n{}",
@@ -338,10 +415,12 @@ pub async fn run(args: &[String]) -> Result<()> {
         "--version" => println!("{VERSION}"),
         "guide" => print!("{GUIDE}"),
         "skill" => {
+            ensure!(args.len() <= 3, "Unexpected argument");
             ensure!(args.get(1).is_some_and(|s| s == "install"));
             skill(args.get(2).map_or("agents", String::as_str))?
         }
         "mcp" | "--mcp" => {
+            ensure!(args.len() == 1, "Unexpected argument");
             let mut input = std::io::stdin().lock();
             loop {
                 let mut line = String::new();
@@ -362,10 +441,19 @@ pub async fn run(args: &[String]) -> Result<()> {
                 }
             }
         }
-        "doctor" => println!(
-            "{}",
-            json!({"version":VERSION,"running":true,"session":ipc::call(json!({"kind":"session"})).await?})
-        ),
+        "doctor" => match ipc::call(json!({"kind":"session"})).await {
+            Ok(session) => println!(
+                "{}",
+                json!({"version":VERSION,"running":true,"session":session})
+            ),
+            Err(e) => {
+                println!(
+                    "{}",
+                    json!({"version":VERSION,"running":false,"reason":e.to_string(),"next":"Open Zoop or select PAIRKITE_PROFILE."})
+                );
+                return Err(e);
+            }
+        },
         _ => {
             let mut v = ipc::call(parse(args)?).await?;
             if let Some(o) = v.as_object_mut() {

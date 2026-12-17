@@ -4,8 +4,9 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [root, target, version] = process.argv.slice(2);
+const production=process.argv[5]==='--distribution';
 const exe = new Map([
-  ['darwin-arm64', 'Zoop Lab.app/Contents/MacOS/zoop'],
+  ['darwin-arm64', production?'Pairkite.app/Contents/MacOS/Pairkite':'Zoop Lab.app/Contents/MacOS/zoop'],
   ['win32-x64', 'zoop.exe'],
 ]).get(target);
 if (!exe || !/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version) || !lstatSync(root).isDirectory()) {
@@ -19,7 +20,9 @@ function scan(dir) {
     const relative = dir + name;
     const path = join(root, relative);
     const meta = lstatSync(path);
-    if (++entries > 1023 || relative === 'zoop-release.json' || /[\\:\x00-\x1f]/.test(name)) {
+    if (!/^[a-z0-9_. ()+-]+$/i.test(name) || /[. ]$/.test(name) ||
+        /^(con|nul|prn|aux|com[0-9]|lpt[0-9])(\.|$)/i.test(name) || relative.length>512 ||
+        ++entries > 1023 || relative === 'zoop-release.json' || /[\\:\x00-\x1f]/.test(name)) {
       throw Error('Invalid package tree');
     }
     if (meta.isDirectory()) {
@@ -36,7 +39,7 @@ function scan(dir) {
   }
 }
 scan('');
-const payload = JSON.stringify({ schema: 1, product: 'com.pairkite.zoop.lab', target, version, files });
+const payload = JSON.stringify({ schema: 1, product: production?'app.windowharbor.desktop':'com.pairkite.zoop.lab', target, version, files });
 if (!files[exe] || Object.keys(files).length > 512 || Buffer.byteLength(JSON.stringify(payload)) > 130800) {
   throw Error('Missing executable or inventory too large');
 }

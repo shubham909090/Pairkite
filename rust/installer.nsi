@@ -1,7 +1,23 @@
 Unicode true
-Name "Zoop Lab"
-OutFile "../release/zoop-lab/Zoop-Lab-Setup-x64.exe"
-InstallDir "$LOCALAPPDATA\Programs\Zoop Lab"
+!ifdef ZOOP_DISTRIBUTION
+  !ifndef ZOOP_WEBVIEW2
+    !error "Provide a verified offline WebView2 installer"
+  !endif
+  !ifndef ZOOP_UNINSTALL_FINALIZER
+    !error "A trusted uninstaller finalizer is required"
+  !endif
+  !uninstfinalize '"${ZOOP_UNINSTALL_FINALIZER}" "%1"' = 0
+  !define PRODUCT "Zoop"
+  !define UNINSTALL_KEY "ZoopDesktop"
+  OutFile "../release/unsigned/Zoop-Setup-x64.exe"
+!else
+  !define PRODUCT "Zoop Lab"
+  !define UNINSTALL_KEY "ZoopLab"
+  OutFile "../release/zoop-lab/Zoop-Lab-Setup-x64.exe"
+!endif
+Name "${PRODUCT}"
+
+InstallDir "$LOCALAPPDATA\Programs\${PRODUCT}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 Icon "../build/icon.ico"
@@ -14,20 +30,38 @@ Section
   IfFileExists "$INSTDIR\*.*" exists
   Call RequireWebView2
   SetOutPath "$INSTDIR"
+!ifdef ZOOP_DISTRIBUTION
+  !define SRC "../release/signed/win32-x64"
+  File "${SRC}/zoop.exe"
+  File "${SRC}/WebView2Loader.dll"
+  File "${SRC}/agent-desktop-win32-x64.exe"
+  File "${SRC}/PairkitePoint.exe"
+  File "${SRC}/LICENSE"
+  File "${SRC}/THIRD_PARTY_NOTICES.md"
+  File "${SRC}/RUST-NOTICES.txt"
+  File "${SRC}/SKILL.md"
+  SetOutPath "$INSTDIR\cli"
+  File "${SRC}/cli/zoop.exe"
+!else
   File "target\x86_64-pc-windows-gnullvm\release\zoop.exe"
   File "target\x86_64-pc-windows-gnullvm\release\WebView2Loader.dll"
   File "bin\agent-desktop-win32-x64.exe"
   File "bin\PairkitePoint.exe"
   File "..\skills\pairkite\SKILL.md"
+  File "bin\RUST-NOTICES.txt"
   File "..\LICENSE"
   File "..\THIRD_PARTY_NOTICES.md"
+  SetOutPath "$INSTDIR\cli"
+  File /oname=zoop.exe "target\x86_64-pc-windows-gnullvm\release\zoop-cli.exe"
+!endif
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\Zoop Lab.lnk" "$INSTDIR\zoop.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZoopLab" "DisplayName" "Zoop Lab"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZoopLab" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\zoop.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   Goto done
   exists:
-  MessageBox MB_OK "Remove the previous Zoop Lab installation first." /SD IDOK
+  MessageBox MB_OK "Remove the previous ${PRODUCT} installation first." /SD IDOK
   SetErrorLevel 1
   Abort
   done:
@@ -63,15 +97,18 @@ FunctionEnd
 Section "Uninstall"
   SetShellVarContext current
   SetRegView 64
+  Delete "$INSTDIR\cli\zoop.exe"
+  RMDir "$INSTDIR\cli"
   Delete "$INSTDIR\zoop.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\agent-desktop-win32-x64.exe"
   Delete "$INSTDIR\PairkitePoint.exe"
   Delete "$INSTDIR\SKILL.md"
+  Delete "$INSTDIR\RUST-NOTICES.txt"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
-  Delete "$SMPROGRAMS\Zoop Lab.lnk"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZoopLab"
+  Delete "$SMPROGRAMS\${PRODUCT}.lnk"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_KEY}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 SectionEnd

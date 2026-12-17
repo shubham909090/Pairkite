@@ -83,6 +83,25 @@ async fn views() -> Result<()> {
         assert_eq!(fresh["contentMissing"], false);
         assert!(fresh["controls"][0]["ref"].is_string());
     }
+    fs::write(&mode, "")?;
+    let panel = e
+        .run(&json!({"op":"surface","surface":"notification-center"}))
+        .await?;
+    assert_eq!(panel["windowId"], "w-4");
+    let read = json!({"op":"snapshot","windowId":"w-4"});
+    assert_eq!(e.run(&read).await?["controls"][0]["name"], "Expand");
+    assert!(
+        e.run(&json!({"op":"press","windowId":"w-4","key":"return"}))
+            .await
+            .is_err()
+    );
+    fs::write(&mode, "changed")?;
+    assert!(
+        e.run(&json!({"op":"click","ref":"@panel_4:e1"}))
+            .await
+            .is_err()
+    );
+    assert!(e.run(&read).await.is_err());
     fs::write(root.join("views.json"), serde_json::to_vec_pretty(&rows)?)?;
     Ok(())
 }

@@ -16,7 +16,12 @@ fn video_extension(header: &[u8]) -> Result<&'static str> {
         return Ok("webm");
     }
     ensure!(
-        header.len() >= 12 && &header[4..8] == b"ftyp",
+        header.len() >= 16
+            && (16..=header.len())
+                .contains(&(u32::from_be_bytes(header[..4].try_into()?) as usize))
+            && &header[4..8] == b"ftyp"
+            && (matches!(&header[8..12], b"isom" | b"mp41" | b"mp42" | b"avc1")
+                || (&header[8..11] == b"iso" && (b'2'..=b'9').contains(&header[11]))),
         "Unexpected video format"
     );
     Ok("mp4")
@@ -511,8 +516,10 @@ pub(super) fn fixture_transfer(bytes: &[u8], path: &Path) -> Result<()> {
 #[test]
 fn actual_container_and_hold_clock() -> Result<()> {
     assert_eq!(video_extension(WEBM)?, "webm");
-    assert_eq!(video_extension(b"\x00\x00\x00\x18ftypisom")?, "mp4");
+    assert_eq!(video_extension(b"\x00\x00\x00\x10ftypisom0000")?, "mp4");
     assert!(video_extension(b"fake").is_err());
+    assert!(video_extension(b"\x00\x00\x00\x10ftypfake0000").is_err());
+    assert!(video_extension(b"\x00\x00\x00\x18ftypisom0000").is_err());
     let dir = tempfile::tempdir()?;
     let file = partial(dir.path())?;
     let mut recorder = Recorder {
@@ -540,7 +547,7 @@ fn actual_container_and_hold_clock() -> Result<()> {
     assert!(recorder.marker().is_null());
     assert_eq!(recorder.status()["elapsedMs"], 450);
     recorder.append(
-        &json!({"index":0,"data":STANDARD.encode(b"\x00\x00\x00\x18ftypisom"),"done":false}),
+        &json!({"index":0,"data":STANDARD.encode(b"\x00\x00\x00\x10ftypisom0000"),"done":false}),
     )?;
     assert!(
         recorder
@@ -552,5 +559,49 @@ fn actual_container_and_hold_clock() -> Result<()> {
     );
     assert!(recorder.finalize(true));
     assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run via qa-transfer.mjs with synthetic Electron packets"]
+fn legacy_transfer() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("ZOOP_TRANSFER").context("fixture")?);
+    for ext in ["mp4", "webm"] {
+        let dir = tempfile::tempdir()?;
+        let bytes = fs::read(root.join(format!("movie.{ext}")))?;
+        let packets: Vec<V> =
+            serde_json::from_slice(&fs::read(root.join(format!("movie.{ext}.json")))?)?;
+        for interrupted in [true, false] {
+            let mut receiver = Recorder {
+                active: Some(Movie {
+                    id: 1,
+                    frame: "fixture".into(),
+                    path: dir.path().join("received.unknown"),
+                    file: partial(dir.path())?,
+                    mux: None,
+                    bytes: 0,
+                    start: tick(),
+                    paused: None,
+                    held: 0,
+                    stop: None,
+                    next: 0,
+                }),
+                last: V::Null,
+            };
+            for (i, p) in packets.iter().enumerate() {
+                assert_eq!(receiver.append(p)?, i + 1 == packets.len());
+                assert!(receiver.append(p).is_err());
+                if interrupted {
+                    break;
+                }
+            }
+            assert!(receiver.finalize(interrupted));
+            if interrupted {
+                assert_eq!(fs::read_dir(dir.path())?.count(), 0)
+            } else {
+                ensure!(fs::read(dir.path().join(format!("received.{ext}")))? == bytes)
+            }
+        }
+    }
     Ok(())
 }

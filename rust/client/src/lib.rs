@@ -92,3 +92,34 @@ pub async fn call(profile: &Path, req: V) -> Result<V> {
     })
     .await?
 }
+
+/// Locate a client endpoint without sending any requests. An explicit profile
+/// always wins. Never probe a second endpoint after a delivery failure.
+pub fn discover() -> Result<std::path::PathBuf> {
+    let flag = std::env::args().nth(1).and_then(|s| {
+        s.strip_prefix("--user-data-dir=")
+            .map(std::path::PathBuf::from)
+    });
+    if let Some(p) =
+        flag.or_else(|| std::env::var_os("PAIRKITE_PROFILE").map(std::path::PathBuf::from))
+    {
+        ensure!(p.is_absolute(), "Absolute profile required");
+        return Ok(p);
+    }
+    locate(&dirs::config_dir().context("Profile unavailable")?)
+}
+fn locate(root: &Path) -> Result<std::path::PathBuf> {
+    let mut result = None;
+    for name in ["Zoop", "Zoop Lab", "Pairkite", "WindowHarbor"] {
+        let p = root.join(name);
+        if p.join(FILE).try_exists()? {
+            ensure!(p.symlink_metadata()?.is_dir(), "Invalid profile directory");
+            ensure!(
+                result.is_none(),
+                "Multiple profiles found. Select PAIRKITE_PROFILE explicitly."
+            );
+            result = Some(p)
+        }
+    }
+    result.context("Open Zoop or select PAIRKITE_PROFILE")
+}
