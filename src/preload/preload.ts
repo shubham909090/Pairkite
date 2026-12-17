@@ -119,6 +119,8 @@ const api = {
     command:(action:'start'|'stop'|'status')=>invoke('video:command',action) as Promise<VideoStatus>,
     onStatus:(fn:(state:VideoStatus)=>void)=>on('video:state',fn),
     watchEpoch:()=>invoke('visual:watchEpoch') as Promise<number|null>,
+    micOff:()=>invoke('visual:micOff'),
+    armMic:()=>invoke('visual:armMic') as Promise<void>,
     armSound:()=>invoke('visual:armSound') as Promise<void>,
     arm:()=>invoke('visual:arm') as Promise<import('../shared/screens').ScreenLayout>,
     started:()=>invoke('visual:started'),

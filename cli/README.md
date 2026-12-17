@@ -90,3 +90,7 @@ Set `ZOOP_AGENT` per worker or pass `--agent` every time. For local work put `he
 Each MCP process has its own default name. Use explicit names for siblings sharing one bridge. Use `remote_session({team:"status"})` to check support. Update the helper and client before assigning work. For separate interactive shells, update the host too. Remote session commands must be enabled. Up to four shells can run, one per name. Close each with its own ID. Shells share the same user and files. A `job:label` reserves a task by agreement. It cannot enforce file locks.
 
 The keyboard, pointer and foreground are shared. Batch focus and typing together. Reserve `screen` for exclusive UI work. `photo w-1` checks foreground identity and still captures all shared displays. Names appear in helper history. Keep assignments short and free of private details. Take control, connection loss or reduced permissions reset coordination. Check grants and assignments again before resuming.
+
+### Live sound
+
+With an updated host, run `zoop watch` and click **Listen** in the private viewer. The owner chooses **Computer sound**, **Microphone**, both or neither under **Share screens**. Muting or closing the viewer leaves any approved recording alone. Older hosts remain silent.

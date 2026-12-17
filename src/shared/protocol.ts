@@ -183,8 +183,8 @@ export function parseScreenState(raw: unknown): ScreenState | undefined {
 export type PeerMessage =
   | import('./watch').WatchMessage
   | { t: 'screen'; state: ScreenState }
-  | { t: 'hello'; liveView?:1; v: number; name: string; proof: string; remember?: boolean }
-  | { t: 'welcome'; liveView?:1; screen?: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string }
+  | { t: 'hello'; liveView?:1; liveAudio?:1; v: number; name: string; proof: string; remember?: boolean }
+  | { t: 'welcome'; liveView?:1; liveAudio?:1; screen?: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string }
   | { t: 'deny'; reason: string }
   // `sync` marks the host's answer to a helper's `sync`: the current grants after a recovery.
   | { t: 'grants'; grants: Grants; sync?: true }

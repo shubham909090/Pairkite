@@ -814,6 +814,8 @@ function runDesktopApp(): void {
     return handleLocalAgent({kind:'engine',request:{op:'visual',action:'record-'+action}});
   });
   handle('visual:watchEpoch',()=>visual.watchEpoch);
+  handle('visual:armMic',()=>visual.armMic());
+  handle('visual:micOff',()=>{visual.micEnabled=false;updateBanner();});
   handle('visual:armSound',()=>visual.armSound());
   handle('visual:arm',()=>visual.arm());
   handle('visual:started',()=>visual.started());
@@ -1090,6 +1092,7 @@ function runDesktopApp(): void {
       banner.webContents.send('banner:state', {
         helperName: hostSession.helperName,
         grants: hostSession.currentGrants,
+        mic: visual.micEnabled,
         capture: visual.status,
         resumeScreen: visual.consent,
         running: !!running,
@@ -1181,8 +1184,15 @@ function runDesktopApp(): void {
       app.quit();
       return;
     }
-    session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(visual.mayCapture(wc,permission)));
-    session.defaultSession.setPermissionCheckHandler((wc,permission) => visual.mayCapture(wc,permission));
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+      if(permission==='media'){
+        const types='mediaTypes' in details?details.mediaTypes:undefined;
+        return callback(details.isMainFrame && types?.length===1 && types[0]==='audio' && visual.microphone(wc,true));
+      }
+      callback(visual.mayCapture(wc,permission));
+    });
+    session.defaultSession.setPermissionCheckHandler((wc,permission,_origin,details) =>
+      permission==='media' ? details.mediaType==='audio' && visual.microphone(wc,false) : visual.mayCapture(wc,permission));
     visual.install(session.defaultSession);
     try{history=new History(path.join(app.getPath('userData'),'History-v1'));}catch{console.error('Local history unavailable.');}
     agentIpc = new AgentIpcServer(app.getPath('userData'), handleLocalAgent);

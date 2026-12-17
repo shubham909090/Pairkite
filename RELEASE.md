@@ -24,7 +24,7 @@ The preview updater found 0.6.3 from 0.6.2, verified the signed manifest and dow
 
 History, Agent setup and Settings are in the top right. Use the gear for manual updates. The Windows installer is 108.8 MB, down from 119.5 MB in 0.6.0. Full-package compression reduces the download by 8.9%. The installation still includes the desktop runtime and works offline.
 
-Choose **Allow recording** during approval for one silent video of all displays. **Take control** pauses sharing and recording. **Give back** resumes them in the same session unless the owner turned them off. Running commands stop, the shell closes and the agent must inspect the new state before acting. [Recording and privacy](docs/guide.md#record-while-you-work)
+Choose **Allow recording** during approval for videos of all displays. Computer sound and microphone are separate opt-ins. **Take control** pauses sharing and recording. **Give back** resumes them in the same session unless the owner turned them off. Running commands stop, the shell closes and the agent must inspect the new state before acting. [Recording and privacy](docs/guide.md#record-while-you-work)
 
 The disposable Windows runner installed the package, opened it, checked the CLI and MCP bridge and uninstalled it. A two-instance rehearsal on the runner checked screen capture, visible typing, pausing for the owner, recording after handback, playback and revocation. Separate sessions tested packet loss and disconnects. The Mac package was built and checked locally. The Mac and Windows packages contain matching renderer HTML, JavaScript and CSS.
 

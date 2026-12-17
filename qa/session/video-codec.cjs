@@ -16,12 +16,25 @@ async function exercise(){
   const context=source.getContext('2d');
   let colour='red';
   const draw=setInterval(()=>{context.fillStyle=colour;context.fillRect(0,0,641,359);},50);
-  Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:async()=>source.captureStream(12)});
+  const audio=new AudioContext();
+  await audio.resume();
+  const tone=frequency=>{
+    const osc=audio.createOscillator(),dest=audio.createMediaStreamDestination();
+    osc.frequency.value=frequency;
+    osc.connect(dest);osc.start();
+    return dest.stream;
+  };
+  Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:async options=>{
+    const image=source.captureStream(12);
+    if(options.audio)image.addTrack(tone(440).getAudioTracks()[0]);
+    return image;
+  }});
+  Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>tone(660)});
   let hold,signal,ended,clip;
   let chunks=[],done;
   const begin=Zoop.initVisual({visual:{
     watchEpoch:async()=>1,
-    onStatus(){},onRunning(){},onHold(fn){hold=fn;},onVideo(fn){signal=fn;},
+    armSound:async()=>{},armMic:async()=>{},watchEpoch:async()=>1,onStatus(){},onRunning(){},onHold(fn){hold=fn;},onVideo(fn){signal=fn;},
     onEnded(fn){ended=fn;},onTake(fn){clip=fn;},
     arm:async()=>({width:641,height:359,tiles:[{x:0,width:641,height:359}]}),
     started:async()=>{},stop:async()=>{},allowVideo:async()=>{},
@@ -33,7 +46,11 @@ async function exercise(){
     },
     deliver:async(_,data)=>{chunks.push(data.bytes);}
   }});
-  await begin(true);
+  await begin(true,true,true);
+  await begin.watchSound(true);
+  await delay(260);
+  if(!(await begin.watchSound(true)).pcm)throw Error('No live mix');
+  if((await begin.watchSound(false)).pcm)throw Error('Muted live mix');
   const results=[];
   function save(id){
     const size=chunks.reduce((n,b)=>n+b.length,0);
@@ -52,7 +69,7 @@ async function exercise(){
       const jpeg=await begin.watch(640);
       if(!jpeg || !Zoop.watchJPEG(jpeg))throw Error('Invalid live frame');
       hold(true);colour='lime';
-      if(await begin.watch(640))throw Error('Live frame during takeover');
+      if((await begin.watchSound(true)).pcm||await begin.watch(640))throw Error('Live frame during takeover');
       await delay(1200);
       colour='blue';await delay(100);hold(false);await delay(1500);
     }
@@ -101,7 +118,7 @@ async function main(){
 {
   const dir=mkdtempSync(join(tmpdir(),'zoop-codec-'));
   try{
-    const ids=['a-share','a-video','a-view','a-screen-settings','video-label','video-control','video-result','owner-note','pick-status'];
+    const ids=['a-share','a-audio','a-audio-row','a-mic','a-mic-row','a-video','a-view','a-screen-settings','video-label','video-control','video-result','owner-note','pick-status'];
     writeFileSync(join(dir,'fixture.html'),ids.map(id=>'<input hidden type="checkbox" id="'+id+'">').join('')+'<script src="visual.js"></script>');
     buildSync({stdin:{contents:"export {initVisual} from './src/renderer/visual'; export {watchJPEG} from './src/shared/watch';",resolveDir:process.cwd()},bundle:true,globalName:'Zoop',outfile:join(dir,'visual.js')});
     const script=join(dir,'probe.cjs');
@@ -116,6 +133,8 @@ async function main(){
     assert.equal(run.status,0);
     for(const id of ['native','legacy','clip']){
       const path=join(dir,id);
+      const probe=spawnSync('ffprobe',['-v','error','-select_streams','a','-show_entries','stream=codec_name',path]);
+      assert.match(probe.stdout.toString(),/aac|opus/);
       const format=videoExtension(readFileSync(path));
       if(id==='legacy')assert.equal(format,'.webm');
       // FFmpeg is an optional QA dependency only. Downsample each frame to one RGB pixel.

@@ -350,6 +350,11 @@ function syncTerminalRows(prefix: string): void {
 }
 
 /** Interact needs view; turning view off turns interact off. Commands start "for this session". */
+  function approvalAudio(show:boolean){
+    $('g-audio-row').hidden=$('g-mic-row').hidden=!show;
+    if(!show)for(const id of ['g-audio','g-mic'])$<HTMLInputElement>(id).checked=false;
+  }
+
 function linkGrantBoxes(prefix: string, onChange?: () => void): void {
   const viewBox = $<HTMLInputElement>(`${prefix}-view`);
   const interactBox = $<HTMLInputElement>(`${prefix}-interact`);
@@ -358,7 +363,11 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
   for(const box of [viewBox,interactBox,terminalBox])box.addEventListener('change',()=>queueMicrotask(renderMacRows));
   viewBox.addEventListener('change', () => {
     if (!viewBox.checked) {
-      if(prefix==='g')$('g-screen-permission').hidden=true;
+      if(prefix==='g'){
+        $('g-screen-permission').hidden=true;
+        $<HTMLInputElement>('g-mic').checked=$<HTMLInputElement>('g-audio').checked=false;
+        $('g-mic-row').hidden=$('g-audio-row').hidden=true;
+      }
       interactBox.checked = false;
       $<HTMLInputElement>(`${prefix}-share`).checked = false;
       $<HTMLInputElement>(`${prefix}-video`).checked = false;
@@ -560,7 +569,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         $<HTMLInputElement>('g-share').checked=false;
         $<HTMLInputElement>('g-video').checked=false;
         $<HTMLInputElement>('g-audio').checked=false;
-        $('g-audio-row').hidden=true;
+        approvalAudio(false);
         selectedProject=undefined;
         writeGrants('g', saved ? saved.grants : { view: true, interact: false, terminal: false });
         const allow = $<HTMLButtonElement>('approve-allow');
@@ -576,7 +585,8 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           deny.disabled = true;
           const share=$<HTMLInputElement>('g-share').checked;
           const record=$<HTMLInputElement>('g-video').checked;
-          const audio=record && $<HTMLInputElement>('g-audio').checked;
+          const mic=share && $<HTMLInputElement>('g-mic').checked;
+          const audio=share && $<HTMLInputElement>('g-audio').checked;
           let granted: Awaited<ReturnType<typeof api.host.approve>>;
           // First pairing: the person's choice. A saved helper is already remembered.
           const remember = canRemember && $<HTMLInputElement>('g-remember').checked;
@@ -622,7 +632,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
             if (recovery === r) r.linkState(state);
           });
           // The pairing secret travels only inside the verified, encrypted welcome. Never shown or logged.
-          const welcome: { t: 'welcome'; liveView?:1; screen: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string } = {
+          const welcome: { t: 'welcome'; liveView?:1; liveAudio?:1; screen: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string } = {
             t: 'welcome', screen:'off',
             name: hostName,
             grants: granted.grants,
@@ -630,7 +640,8 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           };
           if (typeof granted.pairSecret === 'string' && granted.pairSecret) welcome.pairSecret = granted.pairSecret;
           if(message.liveView===1){
-            watchHost=new WatchHost(beginSharing.watch,()=>current.deferWatch);
+            watchHost=new WatchHost(beginSharing.watch,()=>current.deferWatch,message.liveAudio===1?beginSharing.watchSound:undefined);
+            if(message.liveAudio===1)welcome.liveAudio=1;
             welcome.liveView=1;
           }
           current.send(welcome);
@@ -653,7 +664,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           renderConnection('host', 'live', false);
           show('host-active');
           if (share && granted.grants.view && $<HTMLInputElement>('g-share').checked) {
-            void beginSharing(record && $<HTMLInputElement>('g-video').checked,audio && $<HTMLInputElement>('g-audio').checked);
+            void beginSharing(record && $<HTMLInputElement>('g-video').checked,audio && $<HTMLInputElement>('g-audio').checked,mic && $<HTMLInputElement>('g-mic').checked);
           }
         };
         deny.onclick = () => {
@@ -881,7 +892,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
       $('helper-code-panel').hidden = reconnect;
       if (reconnect) helperWaitText(`Waiting for ${savedName}`, 'They choose whether to let you in.');
       else helperWaitText('Waiting for approval', 'They choose whether to let you in.');
-      current.send({ t: 'hello', liveView:1, v: PROTOCOL_VERSION, name, proof, remember: !reconnect && remember });
+      current.send({ t: 'hello', liveView:1, liveAudio:1, v: PROTOCOL_VERSION, name, proof, remember: !reconnect && remember });
       reportStage('approval');
     }));
 
@@ -937,7 +948,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
             return;
           }
           connected = true;
-          if(message.liveView===1)watcher.connect(m=>current.send(m));
+          if(message.liveView===1)watcher.connect(m=>current.send(m),message.liveAudio===1);
           showScreens(screens ?? parseScreenState(message.screen));
           sessionDevice = reconnect ? saved.id : ok.deviceId;
           a.settle();
@@ -1011,7 +1022,7 @@ function showOwner(local:boolean){
   renderMacRows();
   $('active-control').textContent=local?'Give back':'Take control';
   // During a private turn the owner may still withdraw existing permission.
-  for(const id of ['a-share','a-video','a-audio']){
+  for(const id of ['a-share','a-video','a-audio','a-mic']){
     const input=$<HTMLInputElement>(id);
     input.disabled=local&&!input.checked;
   }
@@ -1543,17 +1554,17 @@ async function init(): Promise<void> {
   $('active-end').onclick = () => endHosting();
   api.host.onForceEnd(() => endHosting());
   $('g-share').onchange=()=>{
+    approvalAudio($<HTMLInputElement>('g-share').checked);
     queueMicrotask(()=>{renderMacRows();void checkScreenPermission();});
     if ($<HTMLInputElement>('g-share').checked) $<HTMLInputElement>('g-view').checked=true;
     else {
       $<HTMLInputElement>('g-video').checked=false;
       $<HTMLInputElement>('g-audio').checked=false;
-      $('g-audio-row').hidden=true;
+      approvalAudio(false);
     }
   };
   $('g-video').onchange=()=>{
-    $('g-audio-row').hidden=!$<HTMLInputElement>('g-video').checked;
-    if($('g-audio-row').hidden)$<HTMLInputElement>('g-audio').checked=false;
+    if($<HTMLInputElement>('g-video').checked)approvalAudio(true);
     queueMicrotask(()=>{renderMacRows();void checkScreenPermission();});
     if ($<HTMLInputElement>('g-video').checked) {
       $<HTMLInputElement>('g-share').checked=true;

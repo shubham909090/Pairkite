@@ -262,7 +262,7 @@ export async function standalone(args: string[], version: string) {
   if (target === 'watch' && args.length === 1) {
     terminal();
     const ep = endpoint('peer');
-    const frame = () => callAgentIpc(ep, { kind: 'watch' }, 6000);
+    const frame = (listen=false) => callAgentIpc(ep, { kind: 'watch',listen }, 6000);
     const state = (await callAgentIpc(ep, { kind: 'session' })) as {
       liveView?: boolean;
       screen?: string;

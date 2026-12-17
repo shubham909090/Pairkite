@@ -68,6 +68,7 @@ extraResources:
 
 mac:
   extendInfo:
+    NSMicrophoneUsageDescription: Share your microphone when you enable it for live viewing and approved recordings.
     NSAudioCaptureUsageDescription: Include computer sound in recordings you allow.
   category: public.app-category.utilities
   target:

@@ -1,5 +1,7 @@
 import {watchJPEG,widths,type WatchMessage} from '../shared/watch';
 
+import {listenControl,validPCM} from '../shared/listen';
+
 export function watchViewer(){
   const get=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
   const open=get<HTMLButtonElement>('watch-live');
@@ -7,11 +9,13 @@ export function watchViewer(){
   const canvas=get<HTMLCanvasElement>('watch-frame');
   const note=get('watch-note');
   const error=get('watch-error');
+  const listen=listenControl(get<HTMLButtonElement>('watch-sound')||document.createElement('button'));
+  let audio=false;
   let send:((m:WatchMessage)=>void)|undefined;
   let timer:number|undefined;
   let sequence=0, waiting=0, epoch=0, level=1, busy=0, started=0;
   function close(reason=''){
-    epoch++;
+    epoch++;listen.reset();
     waiting=0;
     window.clearTimeout(timer);
     canvas.width=canvas.height=0;
@@ -25,7 +29,7 @@ export function watchViewer(){
     waiting=++sequence;
     started=performance.now();
     timer=window.setTimeout(()=>close('Live view timed out. Try again.'),5000);
-    try{send({t:'watch',id:waiting,width:widths[level]});}
+    try{send({t:'watch',id:waiting,width:widths[level],...(audio&&listen.active?{listen:true}:{})});}
     catch{close('Live view unavailable.');}
   }
   function receive(message:Record<string,unknown>){
@@ -57,6 +61,7 @@ export function watchViewer(){
       return;
     }
     busy=0;
+    listen.receive(audio && message.sound===true,validPCM(message.pcm)?message.pcm:undefined);
     const token=epoch;
     const img=new Image();
     img.onerror=()=>{if(token===epoch)close('Could not display the screen.');};
@@ -91,7 +96,7 @@ export function watchViewer(){
   dialog.onclose=()=>{if(!dialog.open && (waiting||canvas.width))close();};
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
   return {
-    connect(write:(m:WatchMessage)=>void){close();send=write;open.hidden=false;open.disabled=true;},
+    connect(write:(m:WatchMessage)=>void,sound=false){close();audio=sound;send=write;open.hidden=false;open.disabled=true;},
     enable(shared:boolean){open.disabled=!send || !shared;if(!shared)close();},
     receive,
     disconnect(){close();open.hidden=true;send=undefined;}

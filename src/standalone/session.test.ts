@@ -96,3 +96,18 @@ test('the local-only MCP bridge lists distinct names and refuses remote or termi
     assert.equal(denied.error.code, -32602);
   }
 });
+test('CLI watch requests audio only with negotiated support and a listener', async t=>{
+  for(const supported of [false,true]){
+    const {peer,send,welcome,sent,history}=fixture(t);
+    send({...welcome,liveAudio:supported?1:undefined});
+    for(const listen of [false,true,false]){
+      const frame=peer.handle({kind:'watch',listen});
+      const request=sent.at(-1)!;
+      assert.equal(request.t,'watch');
+      assert.equal(request.listen,listen&&supported?true:undefined);
+      send({t:'watched',id:request.id,error:'busy'});
+      assert.deepEqual(await frame,{error:'busy'});
+    }
+    assert.equal(history.read(history.current!).media.length,0);
+  }
+});

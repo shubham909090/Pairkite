@@ -20,6 +20,7 @@ import {
   type AgentResponse,
   type Grants,
 } from '../shared/protocol';
+import { validPCM } from '../shared/listen';
 import { watchJPEG } from '../shared/watch';
 
 type Notice = (text: string) => void;
@@ -42,6 +43,7 @@ export class PeerSession {
   private screen?: ScreenState;
   private name = '';
   private liveView = false;
+  private liveAudio = false;
   private transcript = '';
   private recovery: Recovery;
   private active = false;
@@ -91,7 +93,7 @@ export class PeerSession {
           name: 'Zoop CLI',
           v: PROTOCOL_VERSION,
           proof: key.proof('helper', this.transcript),
-          liveView: 1,
+          liveView: 1, liveAudio: 1,
           remember: false,
         });
       } catch {
@@ -119,6 +121,7 @@ export class PeerSession {
         this.grants = parseGrants(m.grants);
         this.screen ??= parseScreenState(m.screen);
         this.liveView = m.liveView === 1;
+        this.liveAudio = this.liveView && m.liveAudio === 1;
         this.history.begin(this.name);
         this.active = this.connected = true;
         notice('Connected. In another terminal run zoop peer session. Ctrl+C ends access.');
@@ -174,7 +177,7 @@ export class PeerSession {
             if (retry) this.watchWidth = 640;
             p.finish({
               ok: true,
-              result: watchJPEG(m.jpeg) ? { jpeg: m.jpeg } : { error: retry ? 'busy' : 'off' },
+              result: watchJPEG(m.jpeg) ? { jpeg: m.jpeg, ...(this.liveAudio && m.sound===true ? {sound:true,...(validPCM(m.pcm)?{pcm:m.pcm}:{})}:{}) } : { error: retry ? 'busy' : 'off' },
             });
           } else {
             const r = m.response as AgentResponse;
@@ -220,7 +223,7 @@ export class PeerSession {
     if (!this.active || this.owner || this.recovery.state !== 'live')
       throw Error('No access. Check session and wait for handback.');
   }
-  private request(step?: EngineRequest) {
+  private request(step?: EngineRequest,listen=false) {
     this.check();
     if (this.pending.size >= 32) throw Error('Queue full. Nothing sent.');
     const id = ++this.sequence;
@@ -240,14 +243,14 @@ export class PeerSession {
       try {
         if (step) this.link.prioritizeCommand();
         this.link.send(
-          step ? { t: 'req', id, request: step, turn: this.turn } : { t: 'watch', id, width: this.watchWidth },
+          step ? { t: 'req', id, request: step, turn: this.turn } : { t: 'watch', id, width: this.watchWidth,...(this.liveAudio && listen ? {listen:true as const}:{}) },
         );
       } catch {
         finish({ ok: false, error: changed });
       }
     });
   }
-  async handle(req: LocalRequest | { kind: 'watch' }) {
+  async handle(req: LocalRequest | { kind: 'watch'; listen?:boolean }) {
     if (req.kind === 'session') {
       const ms = req.waitMs ?? 0;
       if (!Number.isInteger(ms) || ms < 0 || ms > 60000) throw Error('Invalid wait.');
@@ -281,7 +284,7 @@ export class PeerSession {
       if (!this.grants.view || !this.screen || this.screen === 'off')
         throw Error('The owner must enable Share screens.');
       if (this.link.deferWatch || [...this.pending.values()].some((p) => p.watch)) return { error: 'busy' };
-      return this.request();
+      return this.request(undefined,req.listen===true);
     }
     if (req.kind !== 'engine') throw Error('Use zoop archive to review past sessions.');
     const agent = worker(req.request.agent);

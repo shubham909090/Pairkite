@@ -1,3 +1,4 @@
+import {electronSound} from './electronSound';
 import {videoEncoder} from './videoEncoder';
 import type { HarborApi } from '../preload/preload';
 
@@ -6,35 +7,46 @@ export function initVisual(api:HarborApi) {
   const toggle=el<HTMLInputElement>('a-share');
   const allow=el<HTMLInputElement>('a-video');
   const sound=el<HTMLInputElement>('a-audio');
-  const soundRow=el('a-audio-row');
-  let playback:MediaStreamTrack|undefined;
-  function releaseAudio(){playback?.stop();playback=undefined;}
-  async function prepareAudio(token:number){
-    await api.visual.armSound();
-    if(epoch!==token||!sound.checked||held)return;
-    const media=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});
-    // getDisplayMedia requires video. Never render or retain a second display.
-    media.getVideoTracks().forEach(t=>t.stop());
-    const [track]=media.getAudioTracks();
-    if(!track)throw Error('No audio track');
-    if(epoch!==token||!sound.checked||held){track.stop();return;}
+  const mic=el<HTMLInputElement>('a-mic');
+  const audioRows=(hidden:boolean)=>{el('a-audio-row').hidden=el('a-mic-row').hidden=hidden;};
+  const hasAudio=()=>sound.checked||mic.checked;
+  const audioLabel=()=>mic.checked?(sound.checked?'Recording · Mic + computer':'Recording · Mic on'):sound.checked?'Recording · Computer sound':'Recording · Turn off to stop';
+  let switching=false;
+  let audioVersion=0;
+  function clearAudio(){
+    audioVersion++;
+    sound.checked=mic.checked=false;
+    audioRows(true);
     releaseAudio();
-    playback=track;
-    track.enabled=false;
-    track.onended=()=>{if(playback===track)stop();};
+  }
+  async function watchSound(listen:boolean){
+    const token=epoch,version=audioVersion;
+    const active=()=>!switching && token===epoch && version===audioVersion && !held && !starting && toggle.checked && view.checked && hasAudio();
+    if(!active())return {};
+    try{
+      const pcm=await pullAudio(listen);
+      if(active())return {sound:true as const,pcm};
+    }catch{
+      if(active())message('Live audio unavailable. Check your audio devices and permissions.');
+    }
+    return {};
+  }
+  let mix:Awaited<ReturnType<typeof electronSound>>|undefined;
+  function releaseAudio(){mix?.close();mix=undefined;}
+  async function configure(token:number){
+    releaseAudio();
+    if(!mic.checked)await api.visual.micOff();
+    if(!hasAudio())return;
+    const valid=()=>token===epoch && !held && toggle.checked;
+    const source=await electronSound(api,sound.checked,mic.checked,valid,stop);
+    if(valid())mix=source;else source.close();
   }
   function addAudio(stream:MediaStream){
-    if(!allow.checked||!sound.checked)return;
-    if(playback?.readyState!=='live')throw Error('Computer sound unavailable');
-    const track=playback.clone();
-    track.enabled=true;
-    stream.addTrack(track);
+    if(!allow.checked||!hasAudio())return;
+    if(!mix)throw Error('Audio unavailable');
+    mix.attach(stream);
   }
-  function clearAudio(){
-    sound.checked=false;
-    soundRow.hidden=true;
-    releaseAudio();
-  }
+  async function pullAudio(on:boolean){return mix?.listen(on);}
   const view=el<HTMLInputElement>('a-view');
   const label=el('video-label');
   const control=el<HTMLButtonElement>('video-control');
@@ -81,10 +93,6 @@ export function initVisual(api:HarborApi) {
   };
   allow.onchange=async event=>{
     if(!event.isTrusted)return;
-    if(!allow.checked){
-      if(sound.checked && (movie||recorder)){stop();return;}
-      clearAudio();
-    }else soundRow.hidden=false;
     if(!allow.checked && held){
       allow.disabled=true;
       message('Give back resumes screen sharing.');
@@ -94,28 +102,30 @@ export function initVisual(api:HarborApi) {
       return;
     }
     if (starting) return; // begin() reads the final choice after the OS prompt.
-    try{await api.visual.allowVideo(allow.checked,sound.checked);}
+    try{await api.visual.allowVideo(allow.checked,hasAudio());}
     catch{allow.checked=false;message('Turn on Share screens first.');}
   };
-  sound.onchange=async event=>{
+  sound.onchange=mic.onchange=async event=>{
     if(!event.isTrusted)return;
-    if(!sound.checked && (movie||recorder||held)){stop();return;}
-    if(!allow.checked || held || movie || recorder || starting){
-      sound.checked=false;
-      message('Choose sound before starting a recording.');
+    const input=event.currentTarget as HTMLInputElement;
+    if(held || movie || recorder || starting || switching){
+      if(!input.checked){stop();return;}
+      input.checked=false;
+      message('Choose audio before recording starts.');
       return;
     }
     const token=epoch;
+    audioVersion++;
+    switching=true;
     try{
-      if(sound.checked)await prepareAudio(token);
-      else releaseAudio();
-      if(token===epoch)await api.visual.allowVideo(true,sound.checked);
+      await configure(token);
+      if(token===epoch)message('Sharing all screens');
     }catch{
       if(token===epoch){
-        releaseAudio();sound.checked=false;
-        message('Computer sound unavailable. Check system audio permissions.');
+        stop();
+        message('Sharing stopped. Check audio permissions or try without sound.');
       }
-    }
+    }finally{switching=false;}
   };
   let movie:{id:string;stop:()=>void;dispose:()=>void;hold:(held:boolean)=>void}|undefined;
   let held=false;
@@ -163,12 +173,14 @@ export function initVisual(api:HarborApi) {
   // suspend both drawing and encoding. Discard screenshots and short clips.
   api.visual.onHold(pause=>{
     if(!layout)return;
+    if(switching || starting){stop();return;}
     const token=++epoch;
     last=undefined;
     held=true;
     if(pause){
       clearTimeout(watchTimer);
       resuming=undefined;
+      mix?.listen(false);mix?.record(false);
       movie?.hold(true);
       clearInterval(renderTimer);
       if(recorder?.state==='recording')recorder.stop();
@@ -197,8 +209,9 @@ export function initVisual(api:HarborApi) {
       }finally{clearTimeout(timer);}
       if(token!==epoch)return;
       held=false;
+      if(movie)mix?.record(true);
       movie?.hold(false);
-      if(movie)label.textContent=sound.checked?'Recording with sound':'Recording · Turn off to stop';
+      if(movie)label.textContent=audioLabel();
       message('Sharing all screens');
     })().catch(()=>{
       if(token===epoch)stop();
@@ -213,14 +226,15 @@ export function initVisual(api:HarborApi) {
     if(!toggle.checked){stop();return;}
     void begin();
   };
-  async function begin(record=false,audio=false){
+  async function begin(record=false,audio=false,microphone=false){
     if(toggle.disabled || starting)return;
     const current=++epoch;
     starting=true;
     if(!view.checked){view.checked=true;view.dispatchEvent(new Event('change'));}
     allow.checked=record;
-    soundRow.hidden=!record;
-    sound.checked=record && audio;
+    audioRows(false);
+    sound.checked=audio;
+    mic.checked=microphone;
     toggle.checked=true;
     el('a-screen-settings').hidden=true;
     message('Starting screen sharing…');
@@ -242,13 +256,14 @@ export function initVisual(api:HarborApi) {
       await Promise.all(videos.map(v=>v.play()));
       if(current!==epoch)return;
       await api.visual.started();
-      if(current===epoch && sound.checked)await prepareAudio(current);
+      if(current===epoch && hasAudio())await configure(current);
       if(current!==epoch)return;
       starting=false;
-      if(allow.checked)await api.visual.allowVideo(true,sound.checked);
+      if(allow.checked)await api.visual.allowVideo(true,hasAudio());
       if(current===epoch)message('Sharing all screens');
     }catch{
       if(current!==epoch)return;
+      const withSound=hasAudio();
       reset();
       await api.visual.stop();
       if(epoch===current+1||epoch===current+2){
@@ -256,7 +271,7 @@ export function initVisual(api:HarborApi) {
         const mac=(await api.config()).platform==='darwin';
         if(token!==epoch)return;
         el('a-screen-settings').hidden=!mac;
-        message(mac?'Check Screen Recording access and try again.':'Screen sharing unavailable. Check your display and try again.');
+        message(withSound?'Check screen and audio permissions, then share again.':mac?'Check Screen Recording access and try again.':'Screen sharing unavailable. Check your display and try again.');
       }
     }
   }
@@ -292,10 +307,10 @@ export function initVisual(api:HarborApi) {
       if(movie?.id!==id)return;
       if(action==='stop')movie.stop();
       else {
-        movie.dispose();movie=undefined;
+        mix?.record(false);movie.dispose();movie=undefined;
         // Never turn a switch back on here. The owner may already have revoked it.
         if(action==='reset'){
-          clearAudio();allow.checked=false;
+          allow.checked=false;
           if(held)allow.disabled=true;
         }
         label.textContent='Allow recording';
@@ -306,7 +321,7 @@ export function initVisual(api:HarborApi) {
     startMovie(id,mp4);
   });
   function startMovie(id:string,mp4:boolean){
-    if(held||!allow.checked||!layout||movie){void api.visual.videoData(id,'failed');return;}
+    if(held||switching||!allow.checked||!layout||movie){void api.visual.videoData(id,'failed');return;}
     let stream:MediaStream|undefined;
     try{
       const canvas=frame(undefined,true);
@@ -336,7 +351,7 @@ export function initVisual(api:HarborApi) {
           encoder.resume();
         }
       }};
-      label.textContent=sound.checked?'Recording with sound':'Recording · Turn off to stop';
+      label.textContent=audioLabel();
       let pending=Promise.resolve();
       let queued=0;
       encoder.onstart=()=>{if(!disposed)void api.visual.videoData(id,'started').catch(fail);};
@@ -360,9 +375,8 @@ export function initVisual(api:HarborApi) {
       encoder.start(750);
     }catch{
       stream?.getTracks().forEach(track=>track.stop());
-      movie?.dispose();
-      if(sound.checked)message('Recording failed. Check computer sound permissions or try without sound.');
-      clearAudio();
+      mix?.record(false);movie?.dispose();
+      if(hasAudio())message('Recording failed. Check audio permissions or try without sound.');
       allow.checked=false;
       label.textContent='Allow recording';
       void api.visual.videoData(id,'failed');
@@ -373,7 +387,7 @@ export function initVisual(api:HarborApi) {
     const stream=canvas.captureStream(12);
     let r:MediaRecorder;
     try{addAudio(stream);r=recorder=videoEncoder(stream,mp4);}
-    catch(e){stream.getTracks().forEach(t=>t.stop());throw e;}
+    catch(e){mix?.record(false);stream.getTracks().forEach(t=>t.stop());throw e;}
     const timerId=renderTimer=window.setInterval(()=>{
       try{frame(canvas,true);}catch{if(r.state==='recording')r.stop();}
     },1000/12);
@@ -396,7 +410,7 @@ export function initVisual(api:HarborApi) {
     } finally {
       clearInterval(timerId);
       stream.getTracks().forEach(t=>t.stop());
-      if(recorder===r)recorder=undefined;
+      if(recorder===r){recorder=undefined;mix?.record(false);}
     }
   }
   // After a focus change the track can still be displaying the previous app.
@@ -413,6 +427,7 @@ export function initVisual(api:HarborApi) {
     last=undefined;
     let result:unknown=null;
     try {
+      if(switching)throw Error('Audio changing');
       if(resuming)await resuming;
       if(held||current!==epoch)return;
       if(req.action==='photo' || req.action==='point')await refresh();
@@ -469,5 +484,5 @@ export function initVisual(api:HarborApi) {
     }
     throw Error('Live frame too large');
   }
-  return Object.assign(begin,{watch});
+  return Object.assign(begin,{watch,watchSound});
 }

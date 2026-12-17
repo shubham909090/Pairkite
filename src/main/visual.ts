@@ -51,6 +51,19 @@ export class Visual {
     return this.screenState==='off' ? null : this.generation;
   }
   get status(){return this.ready ? (this.clipActive||this.video.recording?'Capturing':'Sharing') : '';}
+  micEnabled=false;
+  private micUntil=0;
+  armMic(){
+    if(!this.ready||!this.deps.allowed()||this.video.recording)throw Error('Not sharing');
+    this.micEnabled=true;
+    this.deps.changed();
+    this.micUntil=Date.now()+3000;
+  }
+  microphone(wc:WebContents|null,consume:boolean){
+    const ok=Date.now()<this.micUntil && !!wc && wc===this.deps.contents() && this.ready && this.deps.allowed();
+    if(ok && consume)this.micUntil=0;
+    return ok;
+  }
   private soundSource?:DesktopCapturerSource;
   async armSound(){
     const token=this.generation;
@@ -107,6 +120,7 @@ export class Visual {
     this.deps.changed();
   }
   private cancelRequests(){
+    this.micUntil=0;
     this.soundSource=undefined;
     this.generation++;
     clearTimeout(this.expiry);
@@ -125,6 +139,7 @@ export class Visual {
     wc.send('visual:hold',held);
   }
   stop(){
+    this.micEnabled=false;
     this.cancelRequests();
     const wasActive=this.active;
     this.ready=false;

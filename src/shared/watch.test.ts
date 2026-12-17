@@ -47,3 +47,15 @@ test('Watch never leaks internal errors or oversized frames',async()=>{
     assert.ok(reply && 'error' in reply && fixture.errors.includes(reply.error));
   }
 });
+
+test('live sound is bounded, optional, and never delivered after cancellation',async()=>{
+  const request={t:'watch',id:1,width:640,listen:true};
+  for(const listen of [1,'true',false,null])assert.equal(watchRequest({...request,listen}),false);
+  const host=(pcm:string)=>new WatchHost(async()=>'frame',()=>false,async()=>({sound:true,pcm}));
+  const silent={t:'watched',id:1,jpeg:'frame',sound:true};
+  assert.deepEqual(await host('AAAAAA==').answer(fixture.valid[0]),silent);
+  assert.deepEqual(await host('AAAAAA==').answer(request),{...silent,pcm:'AAAAAA=='});
+  for(const bad of ['AAAA','A'.repeat(25604),'////!!!!'])assert.deepEqual(await host(bad).answer(request),silent);
+  const cancelled=new WatchHost(async()=>'frame',()=>false,async()=>{cancelled.cancel();return {sound:true,pcm:'AAAAAA=='};});
+  assert.deepEqual(await cancelled.answer(request),{t:'watched',id:1,error:'off'});
+});
