@@ -91,8 +91,45 @@ fn shorthand() -> Result<()> {
     assert!(batch(&["focus", "w-1"].repeat(13)).is_err());
     Ok(())
 }
+fn with_worker(mut req: V, name: Option<&str>) -> Result<V> {
+    if req["kind"] == "engine" && req["request"].get("agent").is_none() {
+        let env = std::env::var("ZOOP_AGENT").ok();
+        if let Some(agent) = name.or(env.as_deref()) {
+            ensure!(!agent.is_empty(), "Expected agent name");
+            req["request"]["agent"] = json!(agent);
+        }
+    }
+    Ok(req)
+}
 fn parse(args: &[String]) -> Result<V> {
+    if args.first().is_some_and(|x| x == "--agent") {
+        let name = args.get(1).context("Expected agent name")?;
+        let req = parse_command(&args[2..])?;
+        ensure!(
+            req["kind"] != "device",
+            "Use local --agent NAME before a local command."
+        );
+        return with_worker(req, Some(name));
+    }
+    with_worker(parse_command(args)?, None)
+}
+fn parse_command(args: &[String]) -> Result<V> {
     let (cmd, rest) = args.split_first().context("Missing command")?;
+    if cmd == "team" {
+        let mut args = rest.iter();
+        let team = args.next().map_or("status", String::as_str);
+        let mut r = json!({"op":"team","team":team,"resources":[]});
+        while let Some(k) = args.next() {
+            match k.as_str() {
+                "--wait" => {
+                    r["waitMs"] = json!(args.next().context("Missing wait")?.parse::<u64>()?)
+                }
+                "--task" => r["task"] = json!(args.next().context("Missing task")?),
+                _ => r["resources"].as_array_mut().unwrap().push(json!(k)),
+            }
+        }
+        return Ok(json!({"kind":"engine","request":r}));
+    }
     let mut a = Vec::new();
     let mut r = json!({});
     let mut it = rest.iter();
@@ -139,7 +176,8 @@ fn parse(args: &[String]) -> Result<V> {
     }
     let get = |i: usize| a.get(i).copied().context("Missing argument");
     let valid = match cmd.as_str() {
-        "wait" | "session" | "status" | "windows" | "photo" => a.is_empty(),
+        "wait" | "session" | "status" | "windows" => a.is_empty(),
+        "photo" => a.len() <= 1,
         "history" | "clip" => a.len() <= 1,
         "click" | "right-click" | "record" | "surface" => a.len() == 1,
         "window" if a.first() == Some(&"quit") => {
@@ -256,7 +294,16 @@ fn parse(args: &[String]) -> Result<V> {
         "photo" | "clip" | "point" => {
             r["action"] = json!(cmd);
             if cmd == "photo" {
-                r["savePhoto"] = json!(true)
+                r["savePhoto"] = json!(true);
+                if let Some(id) = a.first() {
+                    ensure!(
+                        id.strip_prefix("w-")
+                            .is_some_and(|s| (1..=20).contains(&s.len())
+                                && s.bytes().all(|b| b.is_ascii_digit())),
+                        "Invalid photo target"
+                    );
+                    r["windowId"] = json!(id);
+                }
             }
             if cmd == "clip" {
                 r["savePhoto"] = json!(false);
@@ -378,7 +425,12 @@ async fn rpc(p: &V, m: V) -> V {
             {
                 return err(-32602, "Quit requires the exact listed app name");
             }
-            let mut req = tool["template"].clone();
+            let team = params["name"] == "remote_session" && args.get("team").is_some();
+            let mut req = if team {
+                json!({"kind":"engine","request":{"op":"team"}})
+            } else {
+                tool["template"].clone()
+            };
             let dest = if req["kind"] == "engine" {
                 &mut req["request"]
             } else {
@@ -389,9 +441,21 @@ async fn rpc(p: &V, m: V) -> V {
                 .unwrap()
                 .keys()
             {
+                if params["name"] == "remote_session" && !team && k != "waitMs" {
+                    continue;
+                }
                 if let Some(v) = params["arguments"].get(k) {
                     dest[k] = v.clone()
                 }
+            }
+            let Ok(mut req) = with_worker(req, None) else {
+                return err(-32602, "Invalid agent name");
+            };
+            static WORKER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                format!("mcp-{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
+            });
+            if req["kind"] == "engine" && req["request"].get("agent").is_none() {
+                req["request"]["agent"] = json!(&*WORKER);
             }
             let (mut v, failed) = match ipc::call(req).await {
                 Ok(v) => {
@@ -437,25 +501,48 @@ pub async fn run(args: &[String]) -> Result<()> {
         }
         "mcp" | "--mcp" => {
             ensure!(args.len() == 1, "Unexpected argument");
-            let mut input = std::io::stdin().lock();
+            // A long claim wait must not prevent another caller on the same
+            // stdio connection from releasing its window. Bound queued lines
+            // and active calls, and drain responses by JSON-RPC id on EOF.
+            let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+            let reader = std::thread::spawn(move || -> Result<()> {
+                let mut input = std::io::stdin().lock();
+                loop {
+                    let mut line = String::new();
+                    if input.by_ref().take(1048577).read_line(&mut line)? == 0 {
+                        break;
+                    }
+                    ensure!(line.len() <= 1048576);
+                    if !line.trim().is_empty() && tx.blocking_send(line).is_err() {
+                        break;
+                    }
+                }
+                Ok(())
+            });
+            let protocol = std::sync::Arc::new(p);
+            let mut pending = tokio::task::JoinSet::new();
             loop {
-                let mut line = String::new();
-                if input.by_ref().take(1048577).read_line(&mut line)? == 0 {
-                    break;
-                }
-                ensure!(line.len() <= 1048576);
-                if line.trim().is_empty() {
-                    continue;
-                }
-                match serde_json::from_str::<V>(&line) {
-                    Ok(m) if !m["id"].is_null() => println!("{}", rpc(&p, m).await),
-                    Ok(_) => {}
-                    Err(_) => println!(
-                        "{}",
-                        json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})
-                    ),
+                tokio::select! {
+                    Some(reply)=pending.join_next(), if !pending.is_empty()=>println!("{}",reply?),
+                    line=rx.recv(), if pending.len()<16=>{
+                        let Some(line)=line else {break};
+                        match serde_json::from_str::<V>(&line){
+                            Ok(m) if !m["id"].is_null()=>{
+                                let p=protocol.clone();
+                                pending.spawn(async move{rpc(&p,m).await});
+                            }
+                            Ok(_)=>{}
+                            Err(_)=>println!("{}",json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})),
+                        }
+                    }
                 }
             }
+            while let Some(reply) = pending.join_next().await {
+                println!("{}", reply?)
+            }
+            reader
+                .join()
+                .map_err(|_| anyhow::anyhow!("MCP input failed"))??;
         }
         "doctor" => match ipc::call(json!({"kind":"session"})).await {
             Ok(session) => println!(

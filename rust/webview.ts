@@ -71,15 +71,23 @@ const ready = tauri.event.listen('zoop', async ({ payload: { channel, data } }: 
       epoch = data.epoch;
     }
     try {
-      const result = await ws.run(data.request, (step) =>
-        call('step', data.id, step).catch((e: any) => {
-          throw Error(String(e));
-        }),
-        (windowId) => call('step', data.id, {op:'visual',action:'photo',windowId,savePhoto:data.request.request.savePhoto===true}),
-      );
+      const request = data.request.request;
+      const dispatch = async (step: unknown) => {
+        try {
+          return await call('step', data.id, step, request.agent);
+        } catch (error) {
+          throw Error(String(error));
+        }
+      };
+      const result = request.op === 'visual'
+        ? await ws.visual(request, dispatch)
+        : await ws.run(data.request, dispatch, (windowId) =>
+            dispatch({op: 'visual', action: 'photo', windowId, savePhoto: request.savePhoto === true}),
+          );
       await call('answer', data.id, result);
     } catch (e) {
-      await call('answer', data.id, null, String(e));
+      // Preserve machine-readable conflicts for CLI and MCP.
+      await call('answer', data.id, null, e instanceof Error ? e.message : String(e));
     }
   } else for (const fn of listeners.get(channel) ?? []) fn(null, data);
 });

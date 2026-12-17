@@ -75,9 +75,17 @@ impl History {
         self.entry(op, if ok { "done" } else { "failed" }, marker, None)
     }
     pub fn activity(&self, r: &V, result: &Result<V>, ms: u64, marker: V) -> Result<()> {
+        let name = string(&r["agent"]);
+        let attributed = |op: &str| {
+            if name.is_empty() {
+                op.to_owned()
+            } else {
+                format!("{name} · {op}")
+            }
+        };
         let outcome = if result.is_ok() { "done" } else { "failed" };
         if r["op"] != "batch" {
-            return self.entry(string(&r["op"]), outcome, marker, Some(ms));
+            return self.entry(&attributed(string(&r["op"])), outcome, marker, Some(ms));
         }
         let failed = result.as_ref().err().and_then(|e| {
             e.to_string()
@@ -91,9 +99,9 @@ impl History {
             .as_array()
             .filter(|s| !s.is_empty() && s.len() <= 12)
         else {
-            return self.entry("batch", outcome, marker, Some(ms));
+            return self.entry(&attributed("batch"), outcome, marker, Some(ms));
         };
-        self.entry("batch", outcome, marker.clone(), Some(ms))?;
+        self.entry(&attributed("batch"), outcome, marker.clone(), Some(ms))?;
         let timing = match result {
             Ok(reply) => Some(reply),
             Err(e) => e.downcast_ref::<engine::BatchFailure>().map(|e| &e.timing),
@@ -133,7 +141,7 @@ impl History {
                 | "windows" | "snapshot") => op,
                 _ => "invalid",
             };
-            self.entry(&format!("{n}. {label}"), state, point, elapsed)?;
+            self.entry(&attributed(&format!("{n}. {label}")), state, point, elapsed)?;
         }
         Ok(())
     }
@@ -329,7 +337,7 @@ fn paired_sessions() -> Result<()> {
     let mut ids = vec![];
     for device in [Some("a"), Some("a"), Some("b"), None, None] {
         h.begin("Same name", device)?;
-        let request = json!({"op":"batch","steps":[{"op":"click"},{"op":"setValue","text":"private"},{"op":"snapshot"}]});
+        let request = json!({"op":"batch","agent":"editor","steps":[{"op":"click"},{"op":"setValue","text":"private"},{"op":"snapshot"}]});
         h.activity(
             &request,
             &Err(anyhow!("Step 2 failed after 1 completed. password")),
@@ -357,6 +365,7 @@ fn paired_sessions() -> Result<()> {
     assert_eq!(page["entries"][0]["elapsedMs"], 91);
     for (i, k) in ["failed", "done", "failed", "skipped"].iter().enumerate() {
         assert_eq!(page["entries"][i]["outcome"], *k);
+        assert!(string(&page["entries"][i]["text"]).contains("editor · "));
     }
     h.handle("history:clear", &json!([ids[0]]))?;
     assert!(h.read(string(&ids[0]), 0).is_err());

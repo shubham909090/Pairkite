@@ -64,7 +64,7 @@ pub struct Engine {
     terminal: AsyncMutex<()>,
     windows: Mutex<VecDeque<(String, Arc<AsyncMutex<Window>>)>>,
     cancel: watch::Sender<bool>,
-    shell: Mutex<Option<crate::shell::Shell>>,
+    shell: Mutex<HashMap<String, crate::shell::Shell>>,
 }
 #[derive(Default)]
 struct Window {
@@ -109,14 +109,12 @@ impl Engine {
         let Ok(mut s) = self.shell.try_lock() else {
             return;
         };
-        if s.as_ref().is_some_and(crate::shell::Shell::expired) {
-            s.take();
-        }
+        s.retain(|_, session| !session.expired());
     }
     pub fn revoke(&self) {
         self.cancel.send_replace(true);
         if let Ok(mut s) = self.shell.try_lock() {
-            s.take();
+            s.clear();
         }
     }
     pub fn check(&self) -> Result<()> {
@@ -1389,7 +1387,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("Do not replay"));
-        assert!(e.shell.lock().unwrap().is_none());
+        assert!(e.shell.lock().unwrap().is_empty());
     }
     #[test]
     fn query_in_long_text() {
@@ -1465,7 +1463,7 @@ async fn project_reaches_only_new_session_processes() -> Result<()> {
         .await?;
     assert!(string(&result["output"]).contains(path.to_str().unwrap()));
     e.revoke();
-    assert!(e.shell.lock().unwrap().is_none());
+    assert!(e.shell.lock().unwrap().is_empty());
     let next = Engine::new("".into());
     let clean = next.run(&json!({"op":"terminal","command":line})).await?;
     assert_eq!(clean["stdout"], "");
@@ -1552,3 +1550,41 @@ esac
 #[cfg(all(test, target_os = "macos"))]
 #[path = "fixture.rs"]
 mod fixture;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn independent_shells_share_revocation() -> Result<()> {
+    let e = Engine::new("".into());
+    let open = |lane: &str| json!({"op":"shell","action":"open","lane":lane,"waitMs":0});
+    let a = e.run(&open("alpha")).await?;
+    let b = e.run(&open("beta")).await?;
+    assert_ne!(a["id"], b["id"]);
+    e.run(&open("c")).await?;
+    e.run(&open("d")).await?;
+    assert!(e.run(&open("fifth")).await.is_err());
+    assert!(
+        e.run(&json!({"op":"shell","action":"read","id":a["id"],"lane":"beta"}))
+            .await
+            .is_err()
+    );
+    let line = |lane: &str, id: &V, cmd: &str| json!({"op":"shell","action":"line","id":id,"lane":lane,"line":cmd,"waitMs":250});
+    let one = line("alpha", &a["id"], "export ZOOP_COLOR=amber");
+    let two = line("beta", &b["id"], "export ZOOP_COLOR=teal");
+    let (l, r) = tokio::join!(e.run(&one), e.run(&two));
+    l?;
+    r?;
+    let read = "echo color-$ZOOP_COLOR";
+    let one = line("alpha", &a["id"], read);
+    let two = line("beta", &b["id"], read);
+    let (l, r) = tokio::join!(e.run(&one), e.run(&two));
+    assert!(string(&l?["output"]).contains("color-amber"));
+    assert!(string(&r?["output"]).contains("color-teal"));
+    let pending = json!({"op":"shell","action":"read","lane":"alpha","id":a["id"],"waitMs":5000});
+    let (work, ()) = tokio::join!(e.run(&pending), async {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        e.revoke();
+    });
+    assert!(work.is_err());
+    assert!(e.shell.lock().unwrap().is_empty());
+    Ok(())
+}

@@ -162,9 +162,19 @@ async fn client_contracts() -> Result<()> {
     let dir = home.path().join("Library/Application Support/Zoop Lab");
     fs::create_dir_all(&dir)?;
     let h = home.path().to_owned();
+    let releases = std::sync::Arc::new(tokio::sync::Notify::new());
     let endpoint = serve_with(dir.clone(), move |r| {
+        let signal = releases.clone();
         let mode = fs::read_to_string(h.join("mode")).unwrap_or_default();
         async move {
+            if mode == "parallel" {
+                if r["request"]["team"] == "claim" {
+                    timeout(Duration::from_secs(2), signal.notified()).await?;
+                } else {
+                    signal.notify_one();
+                }
+                return Ok(r);
+            }
             if mode == "echo" {
                 return Ok(r);
             }

@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { Recording } from './recording';
 import { History } from './history';
 import { randomUUID } from 'node:crypto';
-import { Interactive } from './interactive';
+import {worker} from '../agent/team';
+import { Terminals } from './interactive';
 import { ControlOverlay } from './controlOverlay';
 import { Visual } from './visual';
 import { receiveCapture } from './receive';
@@ -208,7 +209,7 @@ function runDesktopApp(): void {
   // Remembered device behind the pending reconnect invite, then behind the active session.
   let hostInviteDevice: string | undefined;
   let hostSessionDevice: string | undefined;
-  const terminal = new Interactive();
+  const terminal = new Terminals();
   // A shortcut for the current consent only. Never put a selection in saved devices.
   let projectFolder: string | undefined;
   let folderEpoch=0;
@@ -316,8 +317,8 @@ function runDesktopApp(): void {
             let downloads:string;
             try{downloads=app.getPath('downloads')}catch{downloads=path.join(homedir(),'Downloads')}
             return path.join(downloads,'Zoop');
-          },(step,ok,result,elapsed)=>{
-            if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed));
+          },(step,ok,result,elapsed,agent)=>{
+            if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed,agent));
           },()=>visual.screenState);
           deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
           showBanner();
@@ -532,6 +533,7 @@ function runDesktopApp(): void {
     if (!helper.connected) throw new Error(`Pairkite is not connected to anyone yet. Nothing was sent. ${DISCONNECTED_HINT}`);
     if (helper.reconnecting) throw new Error(RECONNECTING_ERROR);
     if (ownerHasControl) throw new Error('The owner has control. Nothing was sent. Wait for them to give control back.');
+    const agent=worker(local.kind==='engine'?local.request.agent:undefined);
     const epoch = helperEpoch;
     const sessionId = history?.current;
     // Checked per request: a multi-step run stops the moment the session, grants or connection change.
@@ -545,7 +547,7 @@ function runDesktopApp(): void {
       const id = ++requestSeq;
       const start=performance.now();
       const stream=parsed.op==='visual' && parsed.action.endsWith('Video');
-      if(!stream)send('helper:activity', { at: Date.now(), summary: describeRequest(parsed), outcome: 'sent' });
+      if(!stream)send('helper:activity', { at: Date.now(), summary: (agent?agent+' · ':'')+describeRequest(parsed), outcome: 'sent' });
       const response = await new Promise<AgentResponse>((resolve) => {
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -555,7 +557,7 @@ function runDesktopApp(): void {
         send('helper:request', { id, request: parsed, turn: helperTurn });
       });
       if(parsed.op!=='visual'||parsed.action==='point'||!response.ok)
-        archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined,Math.round(performance.now()-start)));
+        archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined,Math.round(performance.now()-start),agent));
       if (!response.ok) throw new Error(response.error);
       return response.result;
     }
@@ -569,7 +571,7 @@ function runDesktopApp(): void {
         if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
         return result;
       },true);
-      if(request.action!=='point')archive(store=>store.record(sessionId,request,true));
+      if(request.action!=='point')archive(store=>store.record(sessionId,request,true,undefined,undefined,agent));
       if(request.action==='photo'&&raw.savePhoto!==true&&stored&&typeof stored==='object')
         Reflect.deleteProperty(stored,'path');
       return stored;
@@ -578,7 +580,7 @@ function runDesktopApp(): void {
       if(local.request.action==='record-status')return recording.status();
       if(local.request.action==='record-stop')return recording.stop();
       if(local.request.action==='record-start')return recording.start(getHistory(),false,sendEngineRequest);
-      return capture(local.request);
+      return workspace.visual(local.request,capture);
     }
     return workspace.run(local, sendEngineRequest,windowId=>{
       if(!helper.screen||helper.screen==='off')throw Error('Screen sharing is off. Use accessible controls or shortcuts.');
@@ -904,7 +906,7 @@ function runDesktopApp(): void {
       // Expire pending actions even on new grants. A running video may continue
       // on the same session only when nothing has been revoked.
       if (grantsReduced(helper.grants,next)) resetHelperWork(ownerHasControl && next.view);
-      else { helperEpoch++; workspace.reset(); }
+      else { helperEpoch++; workspace.reset(true); }
     }
     helper.grants = next;
   });

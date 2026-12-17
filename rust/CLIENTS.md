@@ -1,6 +1,10 @@
 # Zoop clients for 0.7.0-dev.1
 
-Use disposable profiles for these unsigned Lab builds. Keep the working 0.6.3 installation and its configuration. The clients use the local desktop's authenticated endpoint. Installing a client grants no access.
+Use disposable profiles for these unsigned Lab builds. Keep the working 0.6.3 installation and its configuration. The native console client and SDK use the local desktop’s authenticated endpoint. Installing a client grants no access.
+
+## CLI without a desktop install
+
+Use the [standalone Node CLI](../cli/README.md) from this source tree. Run `zoop join` and keep that terminal open, then use `zoop peer session` and `zoop peer mcp`. The owner uses the app to allow the session. For your own apps use `zoop here start`. Use an absolute executable path if the native console and the Node CLI are both installed. Native console binaries do not include Node or start their own peer connections.
 
 ## Install and select a desktop
 
@@ -16,7 +20,7 @@ zoop --user-data-dir="/absolute/disposable/profile" session
 
 Give the desktop the same first argument when launching a test profile. All new clients accept an absolute PAIRKITE_PROFILE environment variable. The first native profile flag takes precedence. Otherwise discovery requires a single endpoint among Zoop, Zoop Lab, Pairkite and WindowHarbor under Application Support or roaming AppData. With multiple profiles, explicitly select one. Never share a live Electron data directory with Rust. A stopped or stale endpoint needs a desktop restart. Inspect state after any uncertain delivery. Inputs are never retried by discovery.
 
-The released Node client needs Node 22 or newer and an explicit PAIRKITE_PROFILE for Lab. To install the new optional Node client and SDK offline, use an empty project and run `npm install --offline --ignore-scripts --no-audit --no-fund /absolute/path/pairkite-cli-0.7.0-dev.1.tgz`. Run the aliases under node_modules/.bin. Use `await require('@pairkite/cli').run('session')` in an async function. Native clients require no Node runtime. To use the Rust SDK, extract zoop-client-rust.tar.gz, add a path dependency on zoop-client and call `zoop_client::call(&zoop_client::discover()?, serde_json::json!({"kind":"session"})).await?` from a Tokio runtime with I/O and time enabled. Building the SDK offline needs the locked crates cached or vendored.
+The released Node client needs Node 22 or newer and an explicit PAIRKITE_PROFILE for Lab. To install just the Node desktop bridge and SDK offline, use an empty project and run `npm install --offline --omit=optional --ignore-scripts --no-audit --no-fund /absolute/path/pairkite-cli-0.7.0-dev.1.tgz`. Run the aliases under node_modules/.bin. Use `await require('@pairkite/cli').run('session')` in an async function. Native clients require no Node runtime. To use the Rust SDK, extract zoop-client-rust.tar.gz, add a path dependency on zoop-client and call `zoop_client::call(&zoop_client::discover()?, serde_json::json!({"kind":"session"})).await?` from a Tokio runtime with I/O and time enabled. Building the SDK offline needs the locked crates cached or vendored.
 
 ## Agent use
 
@@ -34,4 +38,4 @@ With the updated app and client, use `zoop window quit w-123 'Exact App'` only w
 
 For a Mac project use Choose folder at approval, or Take control before changing the selection. New command processes and shells receive the optional ZOOP_PROJECT path. Check it with `test -n "$ZOOP_PROJECT" && cd "$ZOOP_PROJECT" && pwd`. A folder hint does not limit command access or grant OS permission. Avoid broad folder searches and System Events. If an interactive shell expires after five idle minutes, inspect prior work before starting another.
 
-Watch live is a helper UI feature only. Both peers must support v1 and the owner must share screens. Close the viewer to stop pulls. Recording needs separate permission and a separate stop. Take control before entering any private information and handle OS prompts locally. Never request a photo of a password or a verification code.
+Use the desktop viewer for GUI sessions or `zoop watch` for a standalone Node session. Both peers must support v1 and the owner must share screens. Close the viewer to stop pulls. Recording needs separate permission and a separate stop. Take control before entering any private information and handle OS prompts locally. Never request a photo of a password or a verification code.

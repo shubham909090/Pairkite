@@ -1,88 +1,139 @@
-// Fast path for developers. Uses the same authenticated local endpoint as the
-// desktop bridge. There is no network listener or authority to join or approve.
-import {homedir} from 'node:os';
-import {existsSync,lstatSync,statSync} from 'node:fs';
-import {join,isAbsolute} from 'node:path';
-import {spawn} from 'node:child_process';
-import {readEndpoint,callAgentIpc,IpcUnavailableError} from '../main/agentIpc';
-import {legacyProfileDir} from '../main/profile';
-import {installSkill} from './skill';
-import {parseCliArgs,CLI_USAGE,type DeviceRequest} from './cli';
-import {serveStdio} from './mcpServer';
-import {guideMarkdown} from './guide';
-import type {LocalRequest} from './tools';
-import {version} from '../../package.json';
+// Keep explicit CLI-only targets separate from the installed desktop bridge.
+import { standalone, standaloneRun, usage } from '../standalone/commands';
+import { homedir } from 'node:os';
+import { existsSync, lstatSync, statSync } from 'node:fs';
+import { join, isAbsolute } from 'node:path';
+import { spawn } from 'node:child_process';
+import { readEndpoint, callAgentIpc, IpcUnavailableError } from '../main/agentIpc';
+import { legacyProfileDir } from '../main/profile';
+import { installSkill } from './skill';
+import { parseCliArgs, CLI_USAGE, type DeviceRequest } from './cli';
+import { serveStdio } from './mcpServer';
+import { guideMarkdown } from './guide';
+import type { LocalRequest } from './tools';
+import { version } from '../../package.json';
 
-const win=process.platform==='win32';
-const root=win?process.env.APPDATA:join(homedir(),'Library','Application Support');
-const download='https://github.com/shubham909090/Pairkite/releases';
-const appPaths=win?[process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','Zoop','zoop.exe'),process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','Zoop Lab','zoop.exe'),process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs','windowharbor','Pairkite.exe'),
-  process.env.ProgramFiles&&join(process.env.ProgramFiles,'Pairkite','Pairkite.exe')]:
-  ['/Applications/Zoop Lab.app','/Applications/Pairkite.app',join(homedir(),'Applications','Pairkite.app')];
-const installed=appPaths.filter((p):p is string=>!!p&&isAbsolute(p)&&existsSync(p));
-const app=installed.length===1?installed[0]:undefined;
-function profile(){
-  const override=process.env.PAIRKITE_PROFILE;
-  if(override){
-    if(!isAbsolute(override))throw Error('PAIRKITE_PROFILE must be an absolute folder path.');
+const win = process.platform === 'win32';
+const root = win ? process.env.APPDATA : join(homedir(), 'Library', 'Application Support');
+const download = 'https://github.com/shubham909090/Pairkite/releases';
+const appPaths = win
+  ? [
+      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'Zoop', 'zoop.exe'),
+      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'Zoop Lab', 'zoop.exe'),
+      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'windowharbor', 'Pairkite.exe'),
+      process.env.ProgramFiles && join(process.env.ProgramFiles, 'Pairkite', 'Pairkite.exe'),
+    ]
+  : ['/Applications/Zoop Lab.app', '/Applications/Pairkite.app', join(homedir(), 'Applications', 'Pairkite.app')];
+const installed = appPaths.filter((p): p is string => !!p && isAbsolute(p) && existsSync(p));
+const app = installed.length === 1 ? installed[0] : undefined;
+function profile() {
+  const override = process.env.PAIRKITE_PROFILE;
+  if (override) {
+    if (!isAbsolute(override)) throw Error('PAIRKITE_PROFILE must be an absolute folder path.');
     return override;
   }
-  if(!root||(!win&&process.platform!=='darwin'))throw Error('Use Pairkite on Windows or macOS.');
-  const active=['Zoop','Zoop Lab','Pairkite','WindowHarbor'].map(name=>join(root,name))
-    .filter(dir=>lstatSync(dir,{throwIfNoEntry:false})?.isDirectory() && existsSync(join(dir,'agent-endpoint.json')));
-  if(active.length>1)throw Error('Multiple profiles found. Select PAIRKITE_PROFILE explicitly.');
-  if(active.length===1)return active[0];
-  const userData=join(root,'Pairkite');
-  return legacyProfileDir({platform:process.platform,appData:root,userData,explicit:false,
-    isDirectory:p=>lstatSync(p,{throwIfNoEntry:false})?.isDirectory()===true,
-    isFile:p=>statSync(p,{throwIfNoEntry:false})?.isFile()===true})??userData;
+  if (!root || (!win && process.platform !== 'darwin')) throw Error('Use Zoop on Windows or macOS.');
+  const active = ['Zoop', 'Zoop Lab', 'Pairkite', 'WindowHarbor']
+    .map((name) => join(root, name))
+    .filter(
+      (dir) =>
+        lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() && existsSync(join(dir, 'agent-endpoint.json')),
+    );
+  if (active.length > 1) throw Error('Multiple profiles found. Select PAIRKITE_PROFILE explicitly.');
+  if (active.length === 1) return active[0];
+  const userData = join(root, 'Pairkite');
+  return (
+    legacyProfileDir({
+      platform: process.platform,
+      appData: root,
+      userData,
+      explicit: false,
+      isDirectory: (p) => lstatSync(p, { throwIfNoEntry: false })?.isDirectory() === true,
+      isFile: (p) => statSync(p, { throwIfNoEntry: false })?.isFile() === true,
+    }) ?? userData
+  );
 }
-export async function call(request:LocalRequest|DeviceRequest){
-  try{return await callAgentIpc(readEndpoint(profile()),request)}
-  catch(error){
-    if(request.kind==='device'&&error instanceof IpcUnavailableError)
-      throw Error('Open Zoop 0.6 or later on this computer first. '+(app&&!process.env.PAIRKITE_PROFILE?'Run zoop open.':'Check your installed app and profile.'));
+export async function call(request: LocalRequest | DeviceRequest) {
+  try {
+    return await callAgentIpc(readEndpoint(profile()), request);
+  } catch (error) {
+    if (request.kind === 'device' && error instanceof IpcUnavailableError)
+      throw Error(
+        'Open Zoop 0.6 or later on this computer first. ' +
+          (app && !process.env.PAIRKITE_PROFILE ? 'Run zoop open.' : 'Check your installed app and profile.'),
+      );
     throw error;
   }
 }
-export async function run(...args:string[]) {
-  const req=parseCliArgs(args);
-  if(req.kind==='guide')return guideMarkdown();
-  const data=await call(req);
-  if(req.kind==='engine' && ['visual','snapshot'].includes(String(req.request.op)) && data && typeof data==='object')Reflect.deleteProperty(data,'jpeg');
+export async function run(...args: string[]) {
+  if (args[0] === 'peer' || args[0] === 'here') return standaloneRun(args[0], args.slice(1));
+  const req = parseCliArgs(args);
+  if (req.kind === 'guide') return guideMarkdown();
+  const data = await call(req);
+  if (
+    req.kind === 'engine' &&
+    ['visual', 'snapshot'].includes(String(req.request.op)) &&
+    data &&
+    typeof data === 'object'
+  )
+    Reflect.deleteProperty(data, 'jpeg');
   return data;
 }
-async function main(args:string[]) {
-  const command=args[0];
-  if(command==='skill'){
-    if(args[1]!=='install'||args.length>3)throw Error('Use zoop skill install [codex|claude|agents]');
+async function main(args: string[]) {
+  const command = args[0];
+  if (['join', 'watch', 'here', 'peer', 'archive'].includes(command)) return standalone(args, version);
+  if (command === 'skill') {
+    if (args[1] !== 'install' || args.length > 3) throw Error('Use zoop skill install [codex|claude|agents]');
     return console.log(installSkill(args[2]));
   }
-  if(!command||['help','--help','-h'].includes(command)){
-    console.log('zoop '+version+'   ·   macOS / Windows\n\n  zoop skill install [codex|claude|agents]  Install the optional local and remote guide\n  zoop doctor     Check setup and connection\n  zoop open       Open the installed app\n  zoop mcp        Start the agent bridge\n\n'+CLI_USAGE.replaceAll('--cli ','zoop ').replace('--mcp ','zoop mcp '));
+  if (!command || ['help', '--help', '-h'].includes(command)) {
+    console.log(
+      'zoop ' +
+        version +
+        '   ·   macOS / Windows\n\n' +
+        usage +
+        '\n  zoop skill install [codex|claude|agents]  Install the optional local and remote guide\n  zoop doctor     Check setup and connection\n  zoop open       Open the installed app\n  zoop mcp        Start the agent bridge\n\n' +
+        CLI_USAGE.replaceAll('--cli ', 'zoop ').replace('--mcp ', 'zoop mcp '),
+    );
     return;
   }
-  if(command==='--version')return console.log(version);
-  if(command==='mcp'||command==='--mcp')return serveStdio(call,version,process.stdin,process.stdout);
-  if(command==='doctor'){
-    try{
-      const session=await run('session');
-      console.log(JSON.stringify({version,app,running:true,session},null,2));
-    }catch(e){
-      console.log(JSON.stringify({version,app:app??null,running:false,reason:String(e),next:app?'pairkite open':download},null,2));
-      process.exitCode=1;
+  if (command === '--version') return console.log(version);
+  if (command === 'mcp' || command === '--mcp') return serveStdio(call, version, process.stdin, process.stdout);
+  if (command === 'doctor') {
+    try {
+      const session = await run('session');
+      console.log(JSON.stringify({ version, app, running: true, session }, null, 2));
+    } catch (e) {
+      console.log(
+        JSON.stringify(
+          { version, app: app ?? null, running: false, reason: String(e), next: app ? 'pairkite open' : download },
+          null,
+          2,
+        ),
+      );
+      process.exitCode = 1;
     }
     return;
   }
-  if(command==='open'){
-    if(installed.length>1)throw Error('Multiple desktop installations found. Open the intended app manually.');
-    if(!app)throw Error('Install Pairkite first. '+download);
-    if(process.env.PAIRKITE_PROFILE)throw Error('Open the selected profile manually.');
-    const child=spawn(win?app:'/usr/bin/open',win?[]:[app],{stdio:'ignore',detached:true});
-    await new Promise<void>((resolve,reject)=>{child.once('error',reject);child.once('spawn',()=>{child.unref();resolve();});});
+  if (command === 'open') {
+    if (installed.length > 1) throw Error('Multiple desktop installations found. Open the intended app manually.');
+    if (!app) throw Error('Install Zoop first. ' + download);
+    if (process.env.PAIRKITE_PROFILE) throw Error('Open the selected profile manually.');
+    const child = spawn(win ? app : '/usr/bin/open', win ? [] : [app], { stdio: 'ignore', detached: true });
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    });
     return;
   }
-  const result=await run(...args);
-  console.log(typeof result==='string'?result:JSON.stringify(result,null,2));
+  const result = await run(...args);
+  console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
 }
-if(require.main===module)void main(process.argv.slice(2)).catch(e=>{console.error(e instanceof Error?e.message:String(e));process.exitCode=1;});
+if (require.main === module)
+  void main(process.argv.slice(2)).catch((e) => {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exitCode = 1;
+  });

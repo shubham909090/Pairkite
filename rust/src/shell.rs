@@ -12,6 +12,7 @@ pub struct Shell {
     #[cfg(windows)]
     _job: std::os::windows::io::OwnedHandle,
     id: String,
+    busy: Arc<tokio::sync::Mutex<()>>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     writer: std::sync::mpsc::SyncSender<Vec<u8>>,
     _master: Box<dyn portable_pty::MasterPty + Send>,
@@ -106,32 +107,53 @@ impl Shell {
             _master: pair.master,
             out,
             last: std::time::Instant::now(),
+            busy: Default::default(),
         })
     }
 }
 pub async fn run(
-    shell: &Mutex<Option<Shell>>,
+    shell: &Mutex<HashMap<String, Shell>>,
     r: &V,
     cancel: &watch::Sender<bool>,
     project: Option<&Path>,
 ) -> Result<V> {
     let mut watch = cancel.subscribe();
     let action = string(&r["action"]);
-    let id = {
+    let lane = match r.get("lane") {
+        None => "",
+        Some(v) => {
+            let s = v.as_str().context("Invalid shell lane")?;
+            ensure!(
+                s.len() <= 32
+                    && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)),
+                "Invalid shell lane"
+            );
+            s
+        }
+    };
+    let (id, _busy) = {
         let mut state = shell.lock().unwrap();
         ensure!(!*watch.borrow());
-        if state.as_ref().is_some_and(Shell::expired) {
-            state.take();
-        }
+        state.retain(|_, s| !s.expired());
         if action == "open" {
-            ensure!(state.is_none(), "Shell already open");
-            *state = Some(Shell::open(project)?)
+            ensure!(!state.contains_key(lane), "Shell already open");
+            ensure!(state.len() < 4, "Four terminals already open");
+            let session = Shell::open(project)?;
+            ensure!(!*watch.borrow(), "Shell revoked");
+            state.insert(lane.to_owned(), session);
         }
-        let s=state.as_mut().filter(|s|action=="open" || r["id"]==s.id)
+        let s=state.get_mut(lane).filter(|s|action=="open" || r["id"]==s.id)
             .context("Interactive terminal expired or closed. Inspect previous work before opening another. Do not replay commands.")?;
+        let busy = s
+            .busy
+            .clone()
+            .try_lock_owned()
+            .context("Terminal busy. Nothing was sent.")?;
         match action {
             "close" => {
-                state.take();
+                state.remove(lane);
                 return Ok(json!({"ok":true,"closed":true}));
             }
             "line" => {
@@ -150,12 +172,12 @@ pub async fn run(
             _ => bail!("Invalid shell action"),
         };
         s.last = std::time::Instant::now();
-        s.id.clone()
+        (s.id.clone(), busy)
     };
     tokio::select! {_=watch.changed()=>bail!("Shell revoked"),_=tokio::time::sleep(Duration::from_millis(r["waitMs"].as_u64().unwrap_or(400).min(5000)))=>{}}
     let mut state = shell.lock().unwrap();
     let s = state
-        .as_mut()
+        .get_mut(lane)
         .filter(|s| s.id == id)
         .context("Shell closed")?;
     let output = std::mem::take(&mut *s.out.lock().unwrap());
@@ -167,7 +189,7 @@ pub async fn run(
         .collect();
     let exit = s.child.try_wait()?.map(|e| e.exit_code());
     if exit.is_some() {
-        state.take();
+        state.remove(lane);
     }
     Ok(
         json!({"ok":true,"id":id,"idleTimeoutMs":300000,"exitCode":exit,"output":text,"truncated":output.truncated}),

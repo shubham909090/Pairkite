@@ -12,7 +12,7 @@ const mode=m=>writeFileSync(join(home,'mode'),m);
 const profile=dir=>({...process.env,PAIRKITE_PROFILE:dir});
 const released=join(process.env.ZOOP_BASELINE,'pairkite-cli-0.6.3.tgz');
 const clients=[native];
-for (const [name,pkg] of [['legacy',released],['current',resolve('../release/zoop-lab/pairkite-cli-0.7.0-dev.1.tgz')]]){
+for (const [name,pkg] of [['legacy',released],['current',process.env.ZOOP_CURRENT_CLI||resolve('../release/zoop-lab/pairkite-cli-0.7.0-dev.1.tgz')]]){
   const dest=join(home,name);
   mkdirSync(dest);
   execFileSync('npm',['install','--offline','--ignore-scripts','--no-fund','--no-audit','--cache',join(home,'cache'),pkg],{cwd:dest});
@@ -51,12 +51,39 @@ const oldWindow=schema.find(t=>t.name==='remote_window');
 const newWindow=current.find(t=>t.name==='remote_window');
 assert.deepEqual(newWindow.inputSchema.properties.action.enum,[...oldWindow.inputSchema.properties.action.enum,'quit']);
 assert.equal(newWindow.inputSchema.properties.expectedApp.type,'string');
-assert.deepEqual(current.filter(t=>t.name!=='remote_window'),schema.filter(t=>t.name!=='remote_window'));
+for(const before of schema){
+ const next=current.find(t=>t.name===before.name);
+ const props=next.inputSchema.properties;
+ if(before.name!=='local_history')assert.equal(props.agent.type,'string');
+ for(const [key,value] of Object.entries(before.inputSchema.properties)){
+   if(before.name!=='remote_window'||key!=='action')assert.deepEqual(props[key],value);
+ }
+ assert.deepEqual(next.inputSchema.required,before.inputSchema.required);
+}
+const teamCalls=[
+ {name:'remote_session',arguments:{team:'claim',agent:'web',resources:['w-1'],task:'Check',waitMs:100}},
+ {name:'remote_snapshot',arguments:{windowId:'w-1',agent:'web'}},
+ {name:'remote_session',arguments:{team:'release',agent:'web'}},
+];
+for(const bin of [native,clients.at(-1)]){
+ const replies=mcp(bin,teamCalls.map(params=>({method:'tools/call',params}))).map(m=>JSON.parse(m.result.content[0].text));
+ assert.deepEqual(replies[0],JSON.parse(run(bin,['--agent','web','team','claim','w-1','--task','Check','--wait','100'])));
+ assert.deepEqual(replies[1],JSON.parse(run(bin,['--agent','web','snapshot','w-1'])));
+ assert.deepEqual(replies[2].request,{op:'team',agent:'web',team:'release'});
+ assert.deepEqual(JSON.parse(run(bin,['local','--agent','web','photo','w-1'])).command.request,{op:'visual',action:'photo',agent:'web',windowId:'w-1',savePhoto:true});
+ mode('parallel');
+ const overlapping=mcp(bin,[{name:'remote_session',arguments:{team:'claim',resources:['w-1'],waitMs:1000}},{name:'remote_session',arguments:{team:'release'}}].map(params=>({method:'tools/call',params})));
+ assert.ok(overlapping.every(m=>!m.result.isError));
+ const ids=overlapping.map(m=>JSON.parse(m.result.content[0].text).request.agent);
+ assert.match(ids[0],/^mcp-[0-9a-f]{12}$/);
+ assert.equal(ids[0],ids[1]);
+ mode('echo');
+}
 const quit=['window','quit','w-123','Exact App'];
 const qr={kind:'engine',request:{op:'window',action:'quit',windowId:'w-123',expectedApp:'Exact App'}};
 for(const bin of [native,clients.at(-1)]){
  assert.deepEqual(JSON.parse(run(bin,quit)),qr);
- assert.deepEqual(JSON.parse(mcp(bin,[{method:'tools/call',params:{name:'remote_window',arguments:{action:'quit',windowId:'w-123',expectedApp:'Exact App'}}}])[0].result.content[0].text),qr);
+ assert.deepEqual(JSON.parse(mcp(bin,[{method:'tools/call',params:{name:'remote_window',arguments:{action:'quit',windowId:'w-123',expectedApp:'Exact App',agent:'web'}}}])[0].result.content[0].text),{...qr,request:{...qr.request,agent:'web'}});
  run(bin,quit.slice(0,3),profile(lab),false);
  for(const key of ['cmd+q','cmd+cmd+q','option+cmd+q'])run(bin,['press','w-123',key],profile(lab),false);
  run(bin,[...quit,'--force'],profile(lab),false);
@@ -66,7 +93,14 @@ const calls=schema.map(t=>{
  for(const [key,field] of Object.entries(t.inputSchema.properties))args[key]=({boolean:true,string:'test',array:[],integer:1,number:1})[field.type]??'test';
  return {method:'tools/call',params:{name:t.name,arguments:args}};
 });
-const wire=bin=>mcp(bin,calls).map(m=>JSON.parse(m.result.content[0].text));
+const wire=bin=>mcp(bin,calls).map(m=>{
+ const req=JSON.parse(m.result.content[0].text);
+ if(bin===native && req.kind==='engine'){
+  assert.match(req.request.agent,/^mcp-[0-9a-f]{12}$/);
+  delete req.request.agent;
+ }
+ return req;
+});
 assert.deepEqual(wire(native),wire(clients[1]));
 console.log(vectors.length,'CLI request pairs and',schema.length,'MCP request pairs matched, current quit extension confirmed');
 for (const bin of clients) {

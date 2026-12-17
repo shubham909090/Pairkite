@@ -1,5 +1,9 @@
 # Zoop verification
 
+## Unreleased source
+
+The standalone Node CLI, live viewer, named workers, separate shells, Mac project access and quit controls are under review. The [source review guide](docs/review.md) separates local checks from open release gates. The versioned checks below describe the packages originally published with each tag.
+
 ## Zoop 0.6.3 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.3) · [Windows x64 verification](https://github.com/shubham909090/Pairkite/actions/runs/50040367994) · [Source](https://github.com/shubham909090/Pairkite/commit/3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3)

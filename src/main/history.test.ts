@@ -12,7 +12,7 @@ test('local history survives restart, grants only one selected session and clear
   const h=new History(root);
   h.begin('Laptop','device-a');
   const first=h.current!;
-  h.record(first,{op:'terminal',command:'private contents'},true,{exitCode:0,stdout:'private output'});
+  h.record(first,{op:'terminal',command:'private contents'},true,{exitCode:0,stdout:'private output'},12,'build');
   h.record(first,{op:'setValue',ref:'ref',text:'private field'},true);
   assert.throws(()=>h.allow(first,true));
   const frame='a'.repeat(32);
@@ -35,6 +35,7 @@ test('local history survives restart, grants only one selected session and clear
   archive.allow(first,true);
   const page=archive.forAgent();
   assert.equal(page.entries.length,2);
+  assert.match(page.entries[0].text,/^build · Command/);
   assert.doesNotMatch(JSON.stringify(page),/private (contents|output|field)/);
   assert.equal(page.media.length,2);
   for(const file of page.media) assert.equal(readFileSync(archive.openFile(first,file.name)).length,4);

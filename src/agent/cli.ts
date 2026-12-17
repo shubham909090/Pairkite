@@ -10,11 +10,15 @@ export type CliCommand = DeviceRequest | LocalRequest | { kind: 'guide' };
 
 export const CLI_USAGE = `Zoop agent CLI
 
+  --cli [local] --agent <name> <command>   one name per worker (or ZOOP_AGENT)
+  --cli team status                  show window and job assignments
+  --cli --agent web team claim w-1 [--task "Test login"] [--wait 15000]
+  --cli --agent web team release [w-1]    omit resources to release all
   --cli local start | stop          approve local desktop testing or end it
   --cli local <command>             only this computer, e.g. local windows --group
   --cli history [offset]            local session shared in History, even after disconnect
   --cli record start|status|stop     background video in History (also --cli local record)
-  --cli photo | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
+  --cli photo [windowId] | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
   --cli launch <installed app name>  open an app, then list windows
   --cli window quit <windowId> "<exact app name>"  Mac only, check confirmed before reporting success
@@ -131,6 +135,16 @@ function shortBatch(args: string[]): LocalRequest {
 }
 
 export function parseCliArgs(args: string[]): CliCommand {
+  const explicit=args[0]==='--agent';
+  const agent=explicit?args[1]:process.env.ZOOP_AGENT;
+  if(explicit && !agent)throw Error('Expected an agent name.');
+  const req=parseCommand(explicit?args.slice(2):args);
+  if(req.kind==='engine' && agent!==undefined)req.request.agent=agent;
+  if(explicit && req.kind==='device')throw Error('Use local --agent NAME before a local command.');
+  return req;
+}
+
+function parseCommand(args:string[]):CliCommand {
   const [command, ...all] = args;
   const leadingOnly = command === 'set-value';
   const { options, rest } = command in ALLOWED ? splitOptions(command, all, leadingOnly) : { options: {}, rest: all };
@@ -138,6 +152,22 @@ export function parseCliArgs(args: string[]): CliCommand {
     if (rest.length < count) throw new Error(`Missing arguments.\n\n${CLI_USAGE}`);
   };
   switch (command) {
+    case 'team': {
+      const [team='status',...params]=all;
+      const resources:string[]=[];
+      const request:Record<string,unknown>={op:'team',team,resources};
+      for(let i=0;i<params.length;i++){
+        const arg=params[i];
+        if(arg==='--task'||arg==='--wait'){
+          const value=params[++i];
+          if(!value)throw Error('Missing team option.');
+          if(arg==='--task')request.task=value;
+          else if(/^\d+$/.test(value))request.waitMs=Number(value);
+          else throw Error('Invalid wait.');
+        }else resources.push(arg);
+      }
+      return {kind:'engine',request};
+    }
     case 'local': {
       if (all[0]==='start'||all[0]==='stop') {
         if(all.length!==1)throw Error('Use local start or local stop.');
@@ -156,8 +186,11 @@ export function parseCliArgs(args: string[]): CliCommand {
     case 'record':
       if(rest.length!==1||!['start','status','stop'].includes(rest[0]))throw Error('Use record start, record status or record stop.');
       return {kind:'engine',request:{op:'visual',action:'record-'+rest[0]}};
-    case 'clip': case 'photo':
-      return {kind:'engine',request:{op:'visual',action:command,savePhoto:command==='photo',seconds:rest.length?Number(rest[0]):undefined}};
+    case 'photo':
+      if(rest.length>1 || (rest.length && !/^w-\d{1,20}$/.test(rest[0])))throw Error('Use photo [windowId].');
+      return {kind:'engine',request:{op:'visual',action:'photo',savePhoto:true,...(rest.length?{windowId:rest[0]}:{})}};
+    case 'clip':
+      return {kind:'engine',request:{op:'visual',action:command,savePhoto:false,seconds:rest.length?Number(rest[0]):undefined}};
     case 'point':
       need(3);
       return {kind:'engine',request:{op:'visual',action:command,frame:rest[0],x:Number(rest[1]),y:Number(rest[2]),text:rest.length>3?rest.slice(3).join(" "):undefined}};

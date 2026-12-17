@@ -88,9 +88,9 @@ export class History {
     const row:Entry={at:started,text:interrupted?'Recording interrupted':'Recording',elapsedMs,video};
     appendFileSync(join(this.mediaDir(id),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
   }
-  record(id:string|undefined,request:EngineRequest,ok:boolean,result?:unknown,elapsedMs?:number){
+  record(id:string|undefined,request:EngineRequest,ok:boolean,result?:unknown,elapsedMs?:number,agent?:string){
     if(!id||id!==this.current||(request.op==='visual'&&!['point','clip','photo'].includes(request.action)))return;
-    const row={at:Date.now(),elapsedMs,text:(ok?'':'Failed · ')+describe(request,result),marker:this.marker?.()};
+    const row={at:Date.now(),elapsedMs,text:(agent?agent+' · ':'')+(ok?'':'Failed · ')+describe(request,result),marker:this.marker?.()};
     appendFileSync(join(this.dir(id),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
   }
   end(){

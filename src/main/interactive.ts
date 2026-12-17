@@ -25,6 +25,7 @@ export class Interactive {
   private active?:{id:string;pty:IPty;buffer:string;truncated:boolean;exit?:number};
   private timeout?:NodeJS.Timeout;
   private finish?:()=>void;
+  get open(){return !!this.active;}
   constructor(private start=createPty,private idleMs=300_000){}
   close(){
     const session=this.active;
@@ -71,5 +72,28 @@ export class Interactive {
     current.buffer='';current.truncated=false;
     if(current.exit!==undefined)this.close();
     return result;
+  }
+}
+
+// Each worker has its own cwd, environment, stdin and output buffer. The session
+// owns every PTY and can revoke all of them even during a pending read.
+export class Terminals {
+  private lanes=new Map<string,Interactive>();
+  constructor(private create=()=>new Interactive()){}
+  close(){
+    for(const terminal of this.lanes.values())terminal.close();
+    this.lanes.clear();
+  }
+  async run(request:ShellRequest,project?:string){
+    for(const [key,session] of this.lanes)if(!session.open)this.lanes.delete(key);
+    const key=request.lane??'';
+    let terminal=this.lanes.get(key);
+    if(!terminal){
+      if(request.action!=='open')throw Error('Terminal closed or belongs to another agent. Nothing was sent.');
+      if(this.lanes.size>=4)throw Error('Four terminals already open. Close an unused terminal first.');
+      terminal=this.create();
+      this.lanes.set(key,terminal);
+    }
+    return terminal.run(request,project);
   }
 }

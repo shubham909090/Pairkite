@@ -84,6 +84,13 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
     ensure!(matches!(action, "photo" | "point" | "clip"));
     let mut clean = r.clone();
     clean.as_object_mut().unwrap().remove("savePhoto");
+    clean.as_object_mut().unwrap().remove("agent");
+    let name = string(&r["agent"]);
+    let label = if name.is_empty() {
+        action.to_owned()
+    } else {
+        format!("{name} · {action}")
+    };
     if action == "clip" {
         clean["format"] = json!("mp4");
         clean["avcSamples"] = json!(true);
@@ -91,6 +98,12 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
     let first = send(app, epoch, clean).await?;
     let samples = action == "clip" && first["format"] == "avc1";
     if action == "point" {
+        let c = state.lock().unwrap();
+        ensure!(
+            c.epoch == epoch,
+            "Session changed. Inspect before continuing."
+        );
+        let _ = c.history.log(&label, true, c.recorder.marker());
         return Ok(first);
     }
     let id = handle(&first["frame"])?;
@@ -165,7 +178,7 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
         file.persist_noclobber(&path)?;
         result["path"] = json!(path);
     }
-    let _ = c.history.log(action, true, c.recorder.marker());
+    let _ = c.history.log(&label, true, c.recorder.marker());
     Ok(result)
 }
 struct Movie {

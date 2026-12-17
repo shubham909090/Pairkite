@@ -12,6 +12,7 @@ import {hmac} from '@noble/hashes/hmac';
 import {sha256} from '@noble/hashes/sha2';
 import {bytesToHex,randomBytes} from '@noble/hashes/utils';
 import { type EngineRequest, parseEngineRequest } from '../shared/protocol';
+import {Team,TeamBusy,worker} from './team';
 import type { LocalRequest } from './tools';
 
 type Send = (request: EngineRequest) => Promise<unknown>;
@@ -147,6 +148,11 @@ function shape(result: unknown, filter: Filter, budget: number): unknown {
 type Win = { windowId: string; app: string; title: string; [k: string]: unknown };
 
 export class AgentWorkspace {
+  private team = new Team();
+  private listing?:Promise<unknown>;
+  private frame?: {id:string;agent:string;target:string};
+  private readers = new Map<string,string>();
+  private shells = new Map<string,{id:string;until:number}>();
   private generation = 0;
   private snapshotWindows = new Map<string, string>();
   private signatures = new Map<string, Map<string,string>>();
@@ -157,8 +163,13 @@ export class AgentWorkspace {
   }
 
   /** Call when the session ends, pauses or changes: forgets ids and makes in-flight calls fail. */
-  reset(): void {
+  reset(keepShells=false): void {
     this.generation++;
+    this.team.reset();
+    this.listing=undefined;
+    this.frame=undefined;
+    this.readers.clear();
+    if(!keepShells)this.shells.clear();
     this.snapshotWindows.clear();
     this.signatures.clear();
     this.batchVerify.clear();
@@ -167,11 +178,71 @@ export class AgentWorkspace {
 
   async run(local: LocalRequest, send: Send, photo?: (windowId:string)=>Promise<unknown>): Promise<unknown> {
     if (local.kind !== 'engine') throw new Error('Unknown request');
-    const raw = local.request;
+    const {agent:name,...raw} = local.request;
+    const agent=worker(name);
+    if(raw.op==='team'){
+      const generation=this.generation;
+      const state=await this.team.command(agent,raw);
+      if(this.generation!==generation)throw Error('Session changed. Recheck the team.');
+      if(raw.team==='release' && this.frame?.agent===agent)this.frame=undefined;
+      return {...state,terminals:[...this.shells].filter(([,s])=>s.until>performance.now()).map(([name])=>name||'unlabelled')};
+    }
+    const scope=this.team.scope(agent);
+    try {
+      return await this.execute(raw,agent,scope.use,send,photo);
+    } finally {scope.done();}
+  }
+
+  async visual(raw: Obj, capture: (request:Obj)=>Promise<unknown>){
+    const {agent:name,...request}=raw;
+    const agent=worker(name);
+    const scope=this.team.scope(agent);
+    const generation=this.generation;
+    try {
+      if(request.action==='point'){
+        if(!this.frame || request.frame!==this.frame.id || this.frame.agent!==agent)
+          throw Error('Take a fresh photo as this agent. Nothing was sent.');
+        scope.use([this.frame.target]);
+        this.frame=undefined;
+        this.listing=undefined;
+      } else if(request.action==='photo'){
+        scope.use([typeof request.windowId==='string'?request.windowId:'screen']);
+      }
+      const result=await capture(request);
+      if(request.action==='point'&&generation===this.generation)this.listing=undefined;
+      if(generation!==this.generation)throw Error('Session changed. Inspect before continuing.');
+      if(request.action==='photo'&&isObj(result)&&typeof result.frame==='string'){
+        this.frame={id:result.frame,agent,target:typeof result.windowId==='string'?result.windowId:'screen'};
+      }
+      return result;
+    } finally {scope.done();}
+  }
+
+  private async execute(raw:Obj,agent:string,use:(ids:string[])=>void,send:Send,photo?: (windowId:string)=>Promise<unknown>):Promise<unknown>{
+    // Check all targets synchronously before sending even the first batch step.
+    const generation = this.generation;
+    const guard=(parsed:EngineRequest)=>{
+      const keys:string[]=[];
+      for(const op of parsed.op==='batch'?parsed.steps:[parsed]){
+        if(op.op==='launch'||op.op==='surface')this.team.checkFocus(agent);
+        if('windowId' in op && op.windowId)keys.push(op.windowId);
+        if(op.op==='window'&&op.action==='quit')keys.push('screen');
+        if('ref' in op){
+          const sid=REF_SNAPSHOT.exec(op.ref)?.[1];
+          const win=sid&&this.snapshotWindows.get(sid);
+          if(win)keys.push(win);
+          else if(agent)throw refusal('UNKNOWN_REF','Take a fresh snapshot with your agent label. Nothing was sent.',{delivered:false});
+          else keys.push('screen');
+          if(sid && this.readers.has(sid) && this.readers.get(sid)!==agent)
+            throw refusal('FOREIGN_REF','Take your own snapshot after handoff. Nothing was sent.',{
+              windowId:win,owner:win?this.team.owner(win):undefined,delivered:false});
+        }
+      }
+      use(keys);
+    };
     // "app" names the launch target. Only windows/snapshot use it as a filter.
     const extended = isObj(raw) && EXTRA_FIELDS.some(k =>
       raw[k] !== undefined && !(raw.op === 'launch' && k === 'app'));
-    const generation = this.generation;
     const step = async (request: Obj): Promise<unknown> => {
       if (generation !== this.generation) throw new SessionChanged();
       let result: unknown;
@@ -188,7 +259,47 @@ export class AgentWorkspace {
             }
           }
         }
-        result = await send(parsed);
+        guard(parsed);
+        if(parsed.op==='shell') {
+          delete parsed.lane;
+          if(agent)parsed.lane=agent;
+          // Older peers may ignore the lane. Never forward another agent's handle.
+          if(parsed.action!=='open' && parsed.id!==this.shells.get(agent)?.id)
+            throw refusal('FOREIGN_SHELL','Terminal expired or owned by a different worker. Nothing was sent.',{delivered:false});
+        }
+        // Collapse overlapping inventory requests without caching completed
+        // reads. A mutation always starts a new inventory generation.
+        if(parsed.op==='windows'){
+          const pending=this.listing??=send(parsed);
+          try { result=await pending; }
+          finally { if(this.listing===pending)this.listing=undefined; }
+        }else{
+          const mutates=parsed.op!=='snapshot'&&parsed.op!=='status';
+          if(mutates){
+            this.listing=undefined;
+            if(parsed.op!=='shell'&&parsed.op!=='terminal')this.frame=undefined;
+          }
+          try { result=await send(parsed); }
+          finally { if(mutates && generation===this.generation)this.listing=undefined; }
+        }
+        if(generation!==this.generation)throw new SessionChanged();
+        if(parsed.op==='shell' && isObj(result) && result.ok===true){
+          for(const [name,s] of this.shells)if(s.until<=performance.now())this.shells.delete(name);
+          if(parsed.action==='close'||typeof result.exitCode==='number')this.shells.delete(agent);
+          else if(typeof result.id==='string'&&/^[a-f0-9]{32}$/.test(result.id)){
+            this.shells.delete(agent);
+            this.shells.set(agent,{id:result.id,until:performance.now()+300_000});
+            while(this.shells.size>16)this.shells.delete(this.shells.keys().next().value!);
+          }
+        }
+        if(parsed.op==='windows' && isObj(result) && Array.isArray(result.windows)){
+          result={...result,windows:result.windows.map(w=>{
+            if(!isObj(w)||typeof w.windowId!=='string')return w;
+            const {claim:_peerClaim,...win}=w;
+            const claim=this.team.owner(w.windowId);
+            return claim?{...win,claim}:win;
+          })};
+        }
         if(parsed.op==='snapshot')result=protectRead(result);
         if(parsed.op==='batch' && isObj(result) && Array.isArray(result.results))
           result={...result,results:result.results.map(protectRead)};
@@ -232,8 +343,8 @@ export class AgentWorkspace {
         throw error;
       }
       if (generation !== this.generation) throw new SessionChanged();
-      if (request.op === 'batch' && isObj(result) && Array.isArray(result.results)) this.learn(result.results.at(-1));
-      this.learn(result);
+      if (request.op === 'batch' && isObj(result) && Array.isArray(result.results)) this.learn(result.results.at(-1),agent);
+      this.learn(result,agent);
       return result;
     };
     try {
@@ -241,7 +352,7 @@ export class AgentWorkspace {
         try {
           return await step(raw);
         } catch (error) {
-          if (error instanceof SessionChanged || error instanceof WorkspaceError) throw error;
+          if (error instanceof SessionChanged || error instanceof TeamBusy || error instanceof WorkspaceError) throw error;
           const failure = failureOf(error);
           const code = String(failure.error.code);
           if (!['click', 'rightClick', 'scroll', 'setValue'].includes(String(raw.op)) ||
@@ -272,7 +383,7 @@ export class AgentWorkspace {
         case 'snapshot':
           return await this.snapshot(raw, step, photo && (async id=>{
             if(this.generation!==generation)throw new SessionChanged();
-            try { return await photo(id); }
+            try { return await this.visual({agent:agent||undefined,action:'photo',windowId:id},()=>photo(id)); }
             finally { if(this.generation!==generation)throw new SessionChanged(); }
           }));
         case 'rightClick':
@@ -291,7 +402,7 @@ export class AgentWorkspace {
     }
   }
 
-  private learn(result: unknown): void {
+  private learn(result: unknown,agent:string): void {
     if (!isObj(result) || result.ok !== true || typeof result.snapshotId !== 'string' || typeof result.windowId !== 'string') return;
     const digests=new Map<string,string>();
     if(Array.isArray(result.controls))for(const c of result.controls.slice(0,1500)){
@@ -303,9 +414,11 @@ export class AgentWorkspace {
     this.signatures.set(result.snapshotId,digests);
     this.snapshotWindows.delete(result.snapshotId);
     this.snapshotWindows.set(result.snapshotId, result.windowId);
+    this.readers.set(result.snapshotId,agent);
     while (this.snapshotWindows.size > WORKSPACE_LIMITS.knownSnapshots) {
       const oldest=this.snapshotWindows.keys().next().value as string;
       this.signatures.delete(oldest);
+      this.readers.delete(oldest);
       this.batchVerify.delete(oldest);
       this.snapshotWindows.delete(oldest);
     }
@@ -368,6 +481,7 @@ export class AgentWorkspace {
           return shape(await step({ op: 'snapshot', windowId,...search }), filter, budget);
         } catch (error) {
           if (error instanceof SessionChanged) throw error;
+          if(error instanceof TeamBusy)return {windowId,ok:false,error:{code:'RESOURCE_BUSY',message:error.message}};
           const message = error instanceof Error ? error.message : String(error);
           const code = ENGINE_CODE.exec(message)?.[1];
           // A per-window engine failure (coded) lets the rest be read; anything else stops reading.
@@ -463,7 +577,7 @@ export class AgentWorkspace {
       }else action = await step(plain);
       if (!isObj(action) || action.ok !== true) failure = failureOf(undefined, action);
     } catch (error) {
-      if (error instanceof SessionChanged || error instanceof WorkspaceError) throw error;
+      if (error instanceof SessionChanged || error instanceof TeamBusy || error instanceof WorkspaceError) throw error;
       if(bundled && error instanceof Error && /^Step 2 failed after 1 completed\./.test(error.message)){
         throw new WorkspaceError({ok:false,delivered:true,verified:null,error:{message:error.message},
           next:'Input completed but verification failed. Read the current state. Do not repeat the action.'});

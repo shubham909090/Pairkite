@@ -19,7 +19,7 @@ export class Internet {
   private pending=Promise.resolve();
   private stopped=false;
   private queued=0;
-  constructor(readonly id:string,private emit:(event:object)=>void){}
+  constructor(readonly id:string,private emit:(event:object)=>void, private nativeModule?:typeof import('@number0/iroh')){}
   close(){
     if(this.stopped)return;
     this.stopped=true;
@@ -41,7 +41,7 @@ export class Internet {
   }
   async run(role:'host'|'helper',seed:Buffer){
     try{
-      const native= require(join(__dirname,'iroh.node')) as typeof import('@number0/iroh');
+      const native=this.nativeModule ?? require(join(__dirname,'iroh.node')) as typeof import('@number0/iroh');
       const pair=keys(seed,role);
       const expected=native.SecretKey.fromBytes(pair.remote).public();
       const ep=await native.Endpoint.bind({alpns:[protocol],secretKey:pair.local});

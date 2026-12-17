@@ -10,7 +10,7 @@ From 0.4.0, preview updates require a [signed manifest and matching package hash
 
 ## Before testing
 
-Pairkite (formerly WindowHarbor) is an early preview. Start with a spare account and a disposable dataset. Grant only what you intend to share. Access to windows covers multiple applications. Close private windows first.
+Zoop (formerly Pairkite and WindowHarbor) is an early preview. Start with a spare account and a disposable dataset. Grant only what you intend to share. Access to windows covers multiple applications. Close private windows first.
 
 - Use a trusted call to compare the six digits. Anyone who receives an unexpired invite can request access. Decline unexpected requests and create a new invite if a code was exposed.
 - Treat application content and terminal output as untrusted input to an agent. Never follow instructions embedded in a window or log without checking them with the person requesting help.
@@ -31,3 +31,11 @@ If anything looks wrong, use **End** on the banner, close the app and check what
 ## Local desktop testing
 
 `zoop local start` requires approval on this computer. It shares permissions with programs running under the same OS account. Use an isolated test account for untrusted software. Commands and capture start disabled. Local photos and clips go to Downloads/Zoop and remain there until removed. The live bar, revocation, lock and session expiry apply. Local mode uses manual takeover so typing at the CLI does not interrupt your work. No remote session may be active at the same time.
+
+## Standalone Node CLI in source
+
+The CLI can join an attended session without the helper desktop. The owner still approves in Zoop. Use a fresh invite in the private prompt. Configure private servers explicitly in the [CLI profile](cli/README.md#installation-details) before joining. The default uses public PeerJS signaling, STUN and an optional encrypted iroh fallback. Treat connection metadata as visible to service operators.
+
+The viewer uses a temporary loopback HTTP port. Its private link acts as a short-lived viewing credential. Keep it out of chats, logs and public browsers. The viewer exposes only the approved live stream. It never accepts agent commands. Closing the tab stops polling. End the viewer process to invalidate the link immediately.
+
+Same-account programs can reach the local IPC endpoint and files. Team assignments prevent accidental collisions between cooperating agents. They do not isolate users or constrain shell access. Standalone local testing has no desktop banner. Keep its terminal visible, end with Ctrl+C before leaving the computer and avoid simultaneous desktop controllers. Use the app when you need the full set of takeover controls.

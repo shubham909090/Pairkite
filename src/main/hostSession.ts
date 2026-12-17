@@ -68,6 +68,8 @@ function newCancellation(): Cancellation {
 export class HostSession {
   private grants: Grants = { ...NO_GRANTS };
   private engine: Engine | undefined;
+  private shellBusy=new Set<string>();
+  private runningCommands=new Map<symbol,string>();
   private terminalQueue: Promise<unknown> = Promise.resolve();
   private active = false;
   // The connection to the helper is interrupted: nothing runs until it is proven live again.
@@ -171,6 +173,8 @@ export class HostSession {
     this.cancellation = newCancellation();
     // Requests of the old generation refuse themselves; new ones never wait behind them.
     this.inputQueue = Promise.resolve();
+    this.shellBusy.clear();
+    this.runningCommands.clear();
     this.terminalQueue = Promise.resolve();
     cancellation.cancel();
     try {
@@ -189,13 +193,21 @@ export class HostSession {
     } catch (error) {
       return Promise.resolve({ ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' });
     }
-    if (GRANT_FOR_OP[request.op] === 'interact' || (request.op==='visual' && request.action==='point')) {
+    if (GRANT_FOR_OP[request.op] === 'interact' || (request.op==='visual' && (request.action==='point'||request.action==='photo'))) {
       // Native pointer actions are outside the accessibility engine's input lock.
       const task = this.inputQueue.then(() => this.process(request, generation, serial));
       this.inputQueue = task.catch(() => undefined);
       return task;
     }
-    if (request.op !== 'terminal' && request.op !== 'shell') return this.process(request, generation, serial);
+    if(request.op==='shell'){
+      const lane=request.lane??'';
+      if(this.shellBusy.has(lane))return Promise.resolve({ok:false,error:'Terminal busy. Nothing was sent.'});
+      this.shellBusy.add(lane);
+      return this.process(request,generation,serial).finally(()=>{
+        if(generation===this.generation)this.shellBusy.delete(lane);
+      });
+    }
+    if (request.op !== 'terminal') return this.process(request, generation, serial);
     const queued = Date.now();
     const run = this.terminalQueue.then(() => Date.now()-queued>90_000 ? {ok:false as const,error:'The command expired in the queue. Nothing was sent.'}:this.process(request, generation, serial));
     this.terminalQueue = run.catch(() => undefined);
@@ -285,9 +297,13 @@ export class HostSession {
     if (request.op==='shell' && !this.grants.terminalSession) return refuse('An interactive terminal needs Run commands for this session.');
     if (request.op==='visual' && request.action==='point' && !this.grants.interact) return refuse('Visual clicks require Use your apps.');
     const terminal=request.op==='terminal'||request.op==='shell';
+    const token=Symbol();
     const cancelled = this.cancellation.promise;
     try {
-      if (terminal) this.deps.running?.(summary);
+      if(terminal){
+        this.runningCommands.set(token,summary);
+        this.deps.running?.(summary);
+      }
       let task:Promise<unknown>;
       if (request.op==='shell'||request.op==='visual') {
         if (!this.deps.extra) return refuse('Update the host to use this tool.');
@@ -325,7 +341,10 @@ export class HostSession {
       this.deps.onActivity({ at: Date.now(), summary, outcome: 'failed', detail: message });
       return { ok: false, error: message };
     } finally {
-      if (terminal && !stale()) this.deps.running?.('');
+      if(terminal && !stale()){
+        this.runningCommands.delete(token);
+        this.deps.running?.([...this.runningCommands.values()].at(-1)??'');
+      }
     }
   }
 }

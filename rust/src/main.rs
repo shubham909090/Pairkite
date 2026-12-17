@@ -405,7 +405,9 @@ async fn agent(app: App, raw: &V) -> Result<V> {
         return c.history.agent(req["offset"].as_u64().unwrap_or(0));
     }
     ensure!(req["kind"] == "engine");
-    if req["request"]["op"] == "visual" {
+    if req["request"]["op"] == "visual"
+        && !matches!(string(&req["request"]["action"]), "point" | "photo")
+    {
         return recording::receive(
             &app,
             if local { Role::Local } else { Role::Helper },
@@ -417,7 +419,15 @@ async fn agent(app: App, raw: &V) -> Result<V> {
         let mut c = state.lock().unwrap();
         c.s.authorize(
             if local { Role::Local } else { Role::Helper },
-            string(&req["request"]["op"]),
+            if req["request"]["op"] == "team" {
+                if c.s.grants["view"] == true {
+                    "status"
+                } else {
+                    "terminal"
+                }
+            } else {
+                string(&req["request"]["op"])
+            },
         )?;
         ensure!(
             c.pending
@@ -468,6 +478,18 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
     let state = app.state::<State>();
     let r = if ch == "step" { &a[1] } else { &a[0] };
     let op = string(&r["op"]);
+    let who = if ch == "step" { string(&a[2]) } else { "" };
+    ensure!(
+        who.len() <= 32
+            && who
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    );
+    let prefix = if who.is_empty() {
+        String::new()
+    } else {
+        format!("{who} · ")
+    };
     if ch == "step" && op == "visual" {
         let role = {
             let c = state.lock().unwrap();
@@ -477,10 +499,14 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
                     .is_some_and(|(k, _)| *k == "workspace")
             );
             ensure!(matches!(c.s.role, Role::Local | Role::Helper));
-            ensure!(r["action"] == "photo" && r["windowId"].is_string());
+            ensure!(matches!(string(&r["action"]), "photo" | "point"));
             c.s.role
         };
-        return recording::receive(app, role, r).await;
+        let mut request = r.clone();
+        if !who.is_empty() {
+            request["agent"] = json!(who);
+        }
+        return recording::receive(app, role, &request).await;
     }
     let (engine, epoch, remote, review) = {
         let mut c = state.lock().unwrap();
@@ -548,10 +574,21 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
             bail!("Bar lost. Inspect before continuing.")
         }
     }
+    let labeled;
+    let event = if !who.is_empty() {
+        labeled = {
+            let mut v = r.clone();
+            v["agent"] = json!(who);
+            v
+        };
+        &labeled
+    } else {
+        r
+    };
     if op != "visual"
         && c.history
             .activity(
-                r,
+                event,
                 &v,
                 started.elapsed().as_millis() as u64,
                 c.recorder.marker(),
@@ -567,7 +604,7 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
         } else {
             "host:activity"
         },
-        json!({"at":now(),"summary":op,"outcome":if v.is_ok(){"done"}else{"failed"}}),
+        json!({"at":now(),"summary":format!("{prefix}{op}"),"outcome":if v.is_ok(){"done"}else{"failed"}}),
     );
     v
 }

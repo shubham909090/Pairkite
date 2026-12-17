@@ -4,6 +4,10 @@
 
 See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. **The [existing Lab packages](evidence/watch/SHA256SUMS) predate the Watch live fix for busy commands.** This follow-up changed source only.
 
+## Clients
+
+For a developer who wants no desktop install, the [Node client](../cli/README.md) supports independent sessions and local app testing. It shares the protocol with the desktop apps. The [native console and SDK](CLIENTS.md) use a running desktop. New source includes worker assignments and separate terminals. Existing Lab downloads and earlier test reports predate these additions.
+
 ## Architecture
 
 Tauri 2.13.1 uses WKWebView on macOS and WebView2 on Windows. The Rust executable owns the local endpoint, grants, request lifetimes, pairing proofs, cancellation, window state, native capture, transfers, storage, CLI and MCP. The desktop binary starts the GUI by default. The dedicated console binary has no WebView startup path. See [client installation and rollback](CLIENTS.md). The async Rust SDK lives in [client](client/src/lib.rs).

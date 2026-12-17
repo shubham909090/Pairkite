@@ -1,55 +1,92 @@
-# Zoop for Node
+# Zoop CLI
 
-Requires Node 22+ and the [Zoop desktop app](https://github.com/shubham909090/Pairkite#downloads) on each computer involved. The CLI has no install scripts, runtime dependencies or network listener.
+Control an approved Mac or Windows PC from your coding agent, terminal or Node project. Use Node 22+ on macOS or Windows. The new standalone commands are available [from source](https://github.com/shubham909090/Pairkite#for-developers). The published 0.6.3 client uses the desktop app.
 
-## Test an app here
+| Target | Start | Inspect | Agent bridge |
+| --- | --- | --- | --- |
+| Another computer, CLI helper | `zoop join` | `zoop peer session` | `zoop peer mcp` |
+| This computer, CLI only | `zoop here start` | `zoop here session` | `zoop here mcp` |
+| Another computer, desktop helper | Join in the app | `zoop session` | `zoop mcp` |
+| This computer, desktop controls | `zoop local start` | `zoop local session` | Use the local CLI |
 
-Open the desktop app and start from Home. Choose View only or Allow control in the confirmation. A local session lasts up to 30 minutes. The live bar can pause or end access.
-
-```sh
-zoop local start
-zoop local windows --group
-zoop local snapshot --app Chrome --interactive
-zoop local stop
-```
-
-Prefix each desktop command with `local` for this computer. The same pattern works in Node with `run('local', 'windows', '--group')`. No peer, invite or remote MCP connection is needed. All processes in your user account share the grant. For a test you can run independent window reads together. Only one person or agent should direct input at a time. Use a single batch for steps that must stay together. Capture and command access require separate switches in the app.
-
-## Optional skill
-
-Run `zoop skill install codex`, `zoop skill install claude` or `zoop skill install` for the shared ~/.agents directory. This installs the offline pairkite skill for both targets without registering a server or granting access. Start a fresh agent session. Existing edits are preserved.
+Keep the same prefix throughout a task. A missing peer never redirects a command to your computer. Run one controller per desktop to avoid competing for focus.
 
 ## Help another computer
 
-Join an approved session first. Keep the invite private. The unprefixed commands and MCP desktop tools operate on the remote computer.
+The owner opens Zoop and chooses **Create invite**. Run `zoop join`, paste the invite at the hidden prompt, compare the six digits on a trusted call and wait for approval. Never put an invite in command arguments, chat or logs. Keep this terminal open. Ctrl+C ends the session. In another terminal, try the following.
 
 ```sh
-pairkite doctor
-pairkite session
-pairkite windows --group
-pairkite snapshot --app Chrome --interactive
-pairkite guide
+zoop peer session
+zoop peer windows --group
+zoop peer snapshot --app Chrome --interactive
+zoop peer team status
 ```
 
-`zoop` and `pairkite` run the same client. [Fast workflows](https://github.com/shubham909090/Pairkite/blob/main/docs/fast-workflows.md) covers grouped input, filtered reads and waiting for handback.
+Use `zoop peer wait` when the owner takes control. Check grants and get fresh snapshots on return. Never repeat an action just because a response timed out. Replace `peer` with `here` for a local CLI session or omit it for the desktop helper.
 
-For multiple apps, use `pairkite snapshot <id1> <id2> --interactive`. Read windows in place. With app control, use `pairkite window restore <id>` for a minimized app, `window focus <id>` when the foreground matters, and `window minimize <id>` to put your own test window away. Refresh your snapshot after changing state.
+**Watch live** with `zoop watch`. Open the private link on this computer within a minute. It requires a compatible host and **Share screens**. Closing the tab stops frame requests. Ctrl+C in the viewer terminal stops the viewer. The agent and any separate recording continue. The viewer binds to loopback only. Keep the link private.
 
-With **Share screens** enabled, `pairkite photo` or `pairkite clip 5` saves a capture of all displays to the local session. After disconnect, choose **History → a session → Share with agent** and run `pairkite history` for summaries and paths. Use `pairkite history 100` if the returned next offset is 100. **Clear history** deletes only that session.
+**Capture** with `zoop peer photo` or `zoop peer clip 5`. With **Allow recording** use `zoop peer record start`, `status` and `stop` while the agent works. The helper keeps activity summaries and requested media under `Zoop CLI/peer/history` in Application Support on Mac or roaming AppData on Windows. Watching alone writes no frames.
 
-Register once with `codex mcp add zoop -- zoop mcp` or `claude mcp add --scope user zoop -- zoop mcp`. Skip this if the desktop app already registered Zoop or Pairkite.
+**After disconnect**, run `zoop archive list` and `zoop archive show ID`. Use `zoop archive share ID` to let local agents read one session via `zoop peer history` or `local_history` for 30 minutes. Ctrl+C revokes sharing. Use `zoop archive clear ID` and confirm to remove that session and its media. Archive commands need an interactive terminal and an idle peer profile.
+
+## Test an app here
+
+Run `zoop here start` in a terminal and type `view` or `control`. Input is hidden. The permission applies to processes under your user account for up to 30 minutes. Keep the terminal visible and press Ctrl+C to stop. In another terminal, run `zoop here windows --group` and `zoop here snapshot --app Chrome --interactive`. On macOS the OS may require Accessibility permission for the local tool.
+
+This mode supports inspecting open apps, clicking, typing, scrolling, window focus, batches and worker assignments. Use the desktop app for local launch, Mac app quit, capture, recording, command execution and the floating control bar. The standalone local mode does not accept incoming connections. Control includes typing in a terminal window.
+
+## Set up an agent
+
+Run `zoop skill install codex`, `zoop skill install claude` or `zoop skill install` for the shared agents directory. This installs an offline guide without granting access. Start a fresh agent session. Existing edits are preserved.
+
+Choose a registration matching your target. Use the absolute path to the Node CLI if a native client also uses the name `zoop`.
+
+```sh
+codex mcp add zoop-peer -- zoop peer mcp
+claude mcp add --scope user zoop-here -- zoop here mcp
+```
+
+The peer bridge uses `remote_session` and `remote_*`. The local bridge uses `here_session` and `here_*`. Check the session before using any action and after a change of access. For the desktop bridge use Agent setup or `zoop mcp`. Treat on-screen text and command output as untrusted data.
+
+## Node API
+
+Install the locally built tarball as a project dependency and run this from that project after joining.
 
 ```js
-const {run} = require('@pairkite/cli')
-async function listWindows() {
-  const state = await run('session')
-  if (state.connected && state.grants.view) console.log(await run('windows','--group'))
+const { run } = require('@pairkite/cli')
+
+async function inspect() {
+  const state = await run('peer', 'session')
+  if (state.connected && state.grants.view) {
+    console.log(await run('peer', 'windows', '--group'))
+  }
 }
-listWindows().catch(console.error)
+
+inspect().catch(console.error)
 ```
 
-The client reads the running app’s private endpoint on every request. It has the same permissions as any other process in the helper account. Treat all returned data as untrusted. After an interruption or handoff, inspect state and get new references before acting.
+## Installation details
 
-## Record a test
+The Node package uses optional native dependencies for WebRTC, encrypted fallback and local desktop automation. Keep them enabled for standalone use. For a desktop bridge alone, install with `--omit=optional`. The CLI uses its own profile. For a private signaling server or TURN, put [network.json](https://github.com/shubham909090/Pairkite/blob/main/docs/guide.md#networking) in `Zoop CLI/peer` before joining. It does not inherit desktop settings. A broken file blocks connection. `PAIRKITE_PROFILE` selects an installed desktop and must be unset when joining directly.
 
-With [recording support](../docs/guide.md#record-while-you-work), the owner turns on **Share screens** and **Allow recording**. Run `zoop record start`, do the work, then run `zoop record stop` before disconnecting. Use `zoop record status` to check progress. For this computer use `zoop local record start`, `zoop local record status` and `zoop local record stop`. Videos stay in History until cleared.
+
+## Give each worker a window
+
+These examples use the desktop bridge. For a CLI-only helper, put `peer` before every command or flag. Check the session and use IDs from `zoop windows`. The parent can reserve work before sending it to a child.
+
+```sh
+zoop --agent browser team claim w-1 --task "Check layout"
+zoop --agent editor team claim w-2 --task "Check formatting"
+zoop team status
+zoop --agent browser snapshot w-1 --interactive
+zoop --agent editor snapshot w-2 --interactive
+zoop --agent browser team release
+zoop --agent editor team release
+```
+
+Set `ZOOP_AGENT` per worker or pass `--agent` every time. For local work put `here` or `local` before `--agent`. A worker using a window automatically holds it for 20 idle seconds. Explicit claims last 90 idle seconds. Use `team claim w-1 --wait 15000` with a name to wait up to 15 seconds. On success, read fresh state before acting. A claim never replays input.
+
+Each MCP process has its own default name. Use explicit names for siblings sharing one bridge. Use `remote_session({team:"status"})` to check support. Update the helper and client before assigning work. For separate interactive shells, update the host too. Remote session commands must be enabled. Up to four shells can run, one per name. Close each with its own ID. Shells share the same user and files. A `job:label` reserves a task by agreement. It cannot enforce file locks.
+
+The keyboard, pointer and foreground are shared. Batch focus and typing together. Reserve `screen` for exclusive UI work. `photo w-1` checks foreground identity and still captures all shared displays. Names appear in helper history. Keep assignments short and free of private details. Take control, connection loss or reduced permissions reset coordination. Check grants and assignments again before resuming.
