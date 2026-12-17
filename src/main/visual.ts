@@ -51,14 +51,28 @@ export class Visual {
     return this.screenState==='off' ? null : this.generation;
   }
   get status(){return this.ready ? (this.clipActive||this.video.recording?'Capturing':'Sharing') : '';}
+  private soundSource?:DesktopCapturerSource;
+  async armSound(){
+    const token=this.generation;
+    if(!this.ready||!this.deps.allowed()||this.video.recording)throw Error('Not sharing');
+    const [source]=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0}});
+    if(!source||token!==this.generation||!this.ready||!this.deps.allowed())throw Error('Sharing changed');
+    this.soundSource=source;
+    setTimeout(()=>{if(this.soundSource===source)this.soundSource=undefined;},3000);
+  }
   mayCapture(wc: WebContents|null,permission:string){
     return permission==='display-capture' && !!wc && wc===this.deps.contents() &&
-      !!this.active && !this.ready && this.deps.allowed();
+      !!this.active && (!this.ready || !!this.soundSource) && this.deps.allowed();
   }
   install(s:Session){
     s.setDisplayMediaRequestHandler((req,callback)=>{
-      if(!this.active || req.frame!==this.deps.contents()?.mainFrame || !req.userGesture || req.audioRequested ||
+      if(!this.active || req.frame!==this.deps.contents()?.mainFrame || !req.userGesture ||
         !req.videoRequested || !this.deps.allowed())return callback(null);
+      if(req.audioRequested){
+        const source=this.soundSource;
+        this.soundSource=undefined;
+        return callback(this.ready && source ? {video:source,audio:'loopback'} : null);
+      }
       const source=this.remaining.shift();
       callback(source ? {video:source} : null);
     });
@@ -93,6 +107,7 @@ export class Visual {
     this.deps.changed();
   }
   private cancelRequests(){
+    this.soundSource=undefined;
     this.generation++;
     clearTimeout(this.expiry);
     this.job?.kill();

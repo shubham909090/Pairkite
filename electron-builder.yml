@@ -67,6 +67,8 @@ extraResources:
     to: skills/pairkite/SKILL.md
 
 mac:
+  extendInfo:
+    NSAudioCaptureUsageDescription: Include computer sound in recordings you allow.
   category: public.app-category.utilities
   target:
     - target: dmg

@@ -559,6 +559,8 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         // Least privilege by default: only "see". Using apps and running commands are opt-in.
         $<HTMLInputElement>('g-share').checked=false;
         $<HTMLInputElement>('g-video').checked=false;
+        $<HTMLInputElement>('g-audio').checked=false;
+        $('g-audio-row').hidden=true;
         selectedProject=undefined;
         writeGrants('g', saved ? saved.grants : { view: true, interact: false, terminal: false });
         const allow = $<HTMLButtonElement>('approve-allow');
@@ -574,6 +576,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           deny.disabled = true;
           const share=$<HTMLInputElement>('g-share').checked;
           const record=$<HTMLInputElement>('g-video').checked;
+          const audio=record && $<HTMLInputElement>('g-audio').checked;
           let granted: Awaited<ReturnType<typeof api.host.approve>>;
           // First pairing: the person's choice. A saved helper is already remembered.
           const remember = canRemember && $<HTMLInputElement>('g-remember').checked;
@@ -650,7 +653,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           renderConnection('host', 'live', false);
           show('host-active');
           if (share && granted.grants.view && $<HTMLInputElement>('g-share').checked) {
-            void beginSharing(record && $<HTMLInputElement>('g-video').checked);
+            void beginSharing(record && $<HTMLInputElement>('g-video').checked,audio && $<HTMLInputElement>('g-audio').checked);
           }
         };
         deny.onclick = () => {
@@ -1008,7 +1011,7 @@ function showOwner(local:boolean){
   renderMacRows();
   $('active-control').textContent=local?'Give back':'Take control';
   // During a private turn the owner may still withdraw existing permission.
-  for(const id of ['a-share','a-video']){
+  for(const id of ['a-share','a-video','a-audio']){
     const input=$<HTMLInputElement>(id);
     input.disabled=local&&!input.checked;
   }
@@ -1542,9 +1545,15 @@ async function init(): Promise<void> {
   $('g-share').onchange=()=>{
     queueMicrotask(()=>{renderMacRows();void checkScreenPermission();});
     if ($<HTMLInputElement>('g-share').checked) $<HTMLInputElement>('g-view').checked=true;
-    else $<HTMLInputElement>('g-video').checked=false;
+    else {
+      $<HTMLInputElement>('g-video').checked=false;
+      $<HTMLInputElement>('g-audio').checked=false;
+      $('g-audio-row').hidden=true;
+    }
   };
   $('g-video').onchange=()=>{
+    $('g-audio-row').hidden=!$<HTMLInputElement>('g-video').checked;
+    if($('g-audio-row').hidden)$<HTMLInputElement>('g-audio').checked=false;
     queueMicrotask(()=>{renderMacRows();void checkScreenPermission();});
     if ($<HTMLInputElement>('g-video').checked) {
       $<HTMLInputElement>('g-share').checked=true;

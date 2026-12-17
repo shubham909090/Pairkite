@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {EngineRequest} from '../shared/protocol';
 
@@ -150,6 +150,12 @@ export class History {
     return {name,path,at:stat.mtimeMs};
   }
   openFile(id:string,name:string){this.header(id);return this.file(id,name).path;}
+  deleteRecording(id:string,name:string){
+    if(id===this.current)throw Error('Finish the session first.');
+    const match=typeof name==='string' && /^Pairkite-(.+)\.(mp4|webm)$/.exec(name);
+    if(!match||!idPattern.test(match[1]))throw Error('Invalid recording.');
+    unlinkSync(this.openFile(id,name));
+  }
   read(id:string,offset=0):HistoryPage {
     if(!Number.isSafeInteger(offset)||offset<0)throw Error('Invalid page.');
     const session=this.header(id),dir=this.dir(id);
@@ -168,6 +174,8 @@ export class History {
       const marker=entry.marker;
       delete entry.marker;
       delete entry.playback;
+      // Retain the activity event, but never return a dead file reference.
+      if(entry.video && (typeof entry.video!=='string'||videos.get(entry.video.split('.')[0])!==entry.video))delete entry.video;
       const file=marker && videos.get(marker.base);
       if(file && marker && Number.isSafeInteger(marker.offsetMs) && marker.offsetMs>=0)
         entry.playback={file,offsetMs:marker.offsetMs};
