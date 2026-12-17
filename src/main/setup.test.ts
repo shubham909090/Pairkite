@@ -54,10 +54,10 @@ test('status only reads files and finds CLIs outside the minimal Finder PATH', (
   assert.equal(claude.canRegister, true);
   assert.equal(claude.registration, 'not-registered');
   assert.match(claude.scope, /\/Users\/me\/\.claude\.json/);
-  assert.equal(claude.manualCommand, 'claude mcp add --scope user pairkite -- /Applications/Pairkite.app/Contents/MacOS/Pairkite --mcp');
+  assert.equal(claude.manualCommand, 'claude mcp add --scope user zoop -- /Applications/Pairkite.app/Contents/MacOS/Pairkite --mcp');
   assert.equal(codex.cliPath, '/opt/homebrew/bin/codex');
   assert.match(codex.scope, /\/Users\/me\/\.codex\/config\.toml/);
-  assert.deepEqual(JSON.parse(status.jsonSnippet), { mcpServers: { pairkite: MAC_AGENT } });
+  assert.deepEqual(JSON.parse(status.jsonSnippet), { mcpServers: { zoop: MAC_AGENT } });
   assert.match(status.t3Prompt, /t3_mcp_server_update/);
   assert.match(status.t3Prompt, /Do not edit any config files directly/);
 });
@@ -78,12 +78,12 @@ test('registration asks first, names the scope, and runs the official CLI withou
   assert.equal(result.outcome, 'added');
   assert.equal(prompts.length, 1);
   assert.match(prompts[0].detail, /Claude Code user settings \(\/Users\/me\/\.claude\.json\)/);
-  assert.match(prompts[0].detail, /claude mcp remove --scope user pairkite/);
+  assert.match(prompts[0].detail, /claude mcp remove --scope user zoop/);
   assert.match(prompts[0].detail, /Program that will run:\n\/Users\/me\/\.local\/bin\/claude(\n|$)/);
   assert.doesNotMatch(prompts[0].detail, /resolves to/, 'no link note when the path is already real');
   assert.equal(runs.length, 1);
   assert.equal(runs[0].file, '/Users/me/.local/bin/claude');
-  assert.deepEqual(runs[0].args, ['mcp', 'add', '--scope', 'user', 'pairkite', '--', MAC_AGENT.command, '--mcp']);
+  assert.deepEqual(runs[0].args, ['mcp', 'add', '--scope', 'user', 'zoop', '--', MAC_AGENT.command, '--mcp']);
   assert.ok(runs[0].env.PATH!.startsWith('/Users/me/.local/bin:'));
 });
 
@@ -108,7 +108,7 @@ test('an entry added while the dialog was open blocks the run', async () => {
   const files: Record<string, string> = {};
   const { deps, runs } = fakes({ bins: ['/usr/bin/codex'], files });
   deps.confirm = async () => {
-    files['/Users/me/.codex/config.toml'] = '[mcp_servers."pairkite"]\n';
+    files['/Users/me/.codex/config.toml'] = '[mcp_servers."zoop"]\n';
     return true;
   };
   const result = await registerClient('codex', MAC_AGENT, deps, true);
@@ -130,10 +130,10 @@ test('codex config detection', () => {
   const { deps } = fakes();
   const read = (text: string) => readRegistration('codex', '/c', { ...deps, readFile: () => text });
   assert.equal(read('[mcp_servers.other]\ncommand="x"\n'), 'not-registered');
-  assert.equal(read('[mcp_servers.pairkite.env]\nA="1"\n'), 'registered');
-  assert.equal(read("[ mcp_servers.'pairkite' ]\n"), 'registered');
-  assert.equal(read('mcp_servers = { pairkite = { command = "x" } }\n'), 'unknown');
-  assert.equal(read('# [mcp_servers.pairkite]\n'), 'not-registered');
+  assert.equal(read('[mcp_servers.zoop.env]\nA="1"\n'), 'registered');
+  assert.equal(read("[ mcp_servers.'zoop' ]\n"), 'registered');
+  assert.equal(read('mcp_servers = { zoop = { command = "x" } }\n'), 'unknown');
+  assert.equal(read('# [mcp_servers.zoop]\n'), 'not-registered');
   assert.equal(read('[mcp_servers.windowharbor]\n'), 'not-registered');
   assert.equal(readRegistration('codex', '/c', { ...deps, readFile: () => '[mcp_servers.windowharbor]\n' }, 'windowharbor'), 'registered');
 });
@@ -159,7 +159,7 @@ test('Windows: runs a real .exe, but only gives instructions for npm .cmd shims'
   assert.equal(findCli('codex', shim.deps)?.runnable, false);
   const status = setupStatus(WIN_AGENT, shim.deps, true).clients[1];
   assert.equal(status.canRegister, false);
-  assert.equal(status.manualCommand, 'codex mcp add pairkite -- C:\\Users\\me\\AppData\\Local\\Programs\\windowharbor\\Pairkite.exe --mcp');
+  assert.equal(status.manualCommand, 'codex mcp add zoop -- C:\\Users\\me\\AppData\\Local\\Programs\\windowharbor\\Pairkite.exe --mcp');
   assert.equal((await registerClient('codex', WIN_AGENT, shim.deps, true)).outcome, 'unavailable');
   assert.equal(shim.runs.length, 0);
 });
@@ -227,7 +227,7 @@ test('an entry for an earlier WindowHarbor install is reported, not trusted or r
   assert.equal(codex.registration, 'unknown');
   assert.equal(codex.stale, true);
   assert.equal(codex.canRegister, false);
-  assert.match(codex.reason!, /earlier WindowHarbor install \(\/Old\/WindowHarbor --mcp\), so Pairkite will not change it.*codex mcp remove windowharbor/);
+  assert.match(codex.reason!, /earlier WindowHarbor install \(\/Old\/WindowHarbor --mcp\), so Zoop will not change it.*codex mcp remove windowharbor/);
   assert.equal((await registerClient('codex', MAC_AGENT, deps, true)).outcome, 'unavailable');
   assert.equal(prompts.length + runs.length, 0);
   // The current command is recognised as set up.
@@ -298,25 +298,27 @@ test('Copy for agent: Windows lines use the PowerShell call operator and literal
 const PROFILE = '/Users/me/QA Profiles/pairkite one';
 const PROFILE_AGENT = buildAgentCommand({ execPath: MAC_AGENT.command, userDataDir: PROFILE });
 
-test('a legacy "windowharbor" entry for this app still counts as set up and is never duplicated', async () => {
-  const claudeJson = JSON.stringify({ mcpServers: { windowharbor: MAC_AGENT } });
-  const { deps, runs, prompts } = fakes({ bins: ['/usr/bin/claude'], files: { '/Users/me/.claude.json': claudeJson } });
-  const claude = setupStatus(MAC_AGENT, deps, true).clients[0];
-  assert.equal(claude.registration, 'registered');
-  assert.equal(claude.entryName, 'windowharbor');
-  assert.equal(claude.removeCommand, 'claude mcp remove --scope user windowharbor');
-  assert.equal((await registerClient('claude', MAC_AGENT, deps, true)).outcome, 'exists');
-  assert.equal(prompts.length + runs.length, 0);
-});
+for (const legacy of ['pairkite', 'windowharbor']) {
+  test(`an existing ${legacy} server for this app is never duplicated`, async () => {
+    const claudeJson = JSON.stringify({ mcpServers: { [legacy]: MAC_AGENT } });
+    const { deps, runs, prompts } = fakes({ bins: ['/usr/bin/claude'], files: { '/Users/me/.claude.json': claudeJson } });
+    const claude = setupStatus(MAC_AGENT, deps, true).clients[0];
+    assert.equal(claude.registration, 'registered');
+    assert.equal(claude.entryName, legacy);
+    assert.equal(claude.removeCommand, `claude mcp remove --scope user ${legacy}`);
+    assert.equal((await registerClient('claude', MAC_AGENT, deps, true)).outcome, 'exists');
+    assert.equal(prompts.length + runs.length, 0);
+  });
+}
 
-test('a new "pairkite" entry is added next to other servers without touching them', async () => {
+test('a new "zoop" entry is added next to other servers without touching them', async () => {
   const claudeJson = JSON.stringify({ mcpServers: { other: { command: '/x' } }, keep: 1 });
   const { deps, runs, prompts } = fakes({ bins: ['/usr/bin/claude'], files: { '/Users/me/.claude.json': claudeJson } });
   const result = await registerClient('claude', MAC_AGENT, deps, true);
   assert.equal(result.outcome, 'added');
-  assert.equal(result.status.entryName, 'pairkite');
-  assert.match(prompts[0].detail, /one entry named "pairkite"/);
-  assert.equal(runs[0].args[4], 'pairkite');
+  assert.equal(result.status.entryName, 'zoop');
+  assert.match(prompts[0].detail, /one entry named "zoop"/);
+  assert.equal(runs[0].args[4], 'zoop');
 });
 
 test('an explicit --user-data-dir with spaces reaches MCP, CLI, T3 and Copy for agent as one argument', async () => {
@@ -329,11 +331,11 @@ test('an explicit --user-data-dir with spaces reaches MCP, CLI, T3 and Copy for 
   assert.equal(status.cliGuide, `/Applications/Pairkite.app/Contents/MacOS/Pairkite ${quotedArg} --cli guide`);
   assert.equal(status.cliSession, `/Applications/Pairkite.app/Contents/MacOS/Pairkite ${quotedArg} --cli session`);
   assert.ok(status.agentPrompt.includes(status.cliGuide) && status.agentPrompt.includes(status.cliSession));
-  assert.match(status.agentPrompt, /instead of any Pairkite MCP tools/);
+  assert.match(status.agentPrompt, /instead of any Zoop MCP tools/);
   assert.ok(!status.agentPrompt.includes('call remote_session'), 'no MCP step that could reach another profile');
   assert.ok(status.t3Prompt.includes(`Args: ${JSON.stringify(PROFILE_AGENT.args)}`));
-  assert.deepEqual(JSON.parse(status.jsonSnippet).mcpServers.pairkite.args, PROFILE_AGENT.args);
-  assert.equal(status.clients[0].manualCommand, `claude mcp add --scope user pairkite -- /Applications/Pairkite.app/Contents/MacOS/Pairkite '--user-data-dir=${PROFILE}' --mcp`);
+  assert.deepEqual(JSON.parse(status.jsonSnippet).mcpServers.zoop.args, PROFILE_AGENT.args);
+  assert.equal(status.clients[0].manualCommand, `claude mcp add --scope user zoop -- /Applications/Pairkite.app/Contents/MacOS/Pairkite '--user-data-dir=${PROFILE}' --mcp`);
   // Never via the environment.
   for (const text of [status.cliGuide, status.agentPrompt, status.t3Prompt, status.clients[0].manualCommand]) assert.doesNotMatch(text, /\b[A-Z_]+=|\$\{?[A-Z_]|\benv\b/);
   // The registration runs with the profile as one argv element.
@@ -343,7 +345,7 @@ test('an explicit --user-data-dir with spaces reaches MCP, CLI, T3 and Copy for 
 });
 
 test('an entry for the default profile is stale for a window with its own profile, and is not changed', async () => {
-  const claudeJson = JSON.stringify({ mcpServers: { pairkite: MAC_AGENT } });
+  const claudeJson = JSON.stringify({ mcpServers: { zoop: MAC_AGENT } });
   const { deps, runs } = fakes({ bins: ['/usr/bin/claude'], files: { '/Users/me/.claude.json': claudeJson } });
   const claude = setupStatus(PROFILE_AGENT, deps, true).clients[0];
   assert.equal(claude.stale, true);
@@ -369,7 +371,7 @@ test('only well-formed profile arguments are accepted', () => {
     ['/app', '/extra', '--mcp'],
     ['--user-data-dir=/a\nrm', '--mcp'],
   ];
-  for (const args of bad) assert.throws(() => validateAgentCommand({ command: '/x', args }, 'darwin'), /Pairkite/, JSON.stringify(args));
+  for (const args of bad) assert.throws(() => validateAgentCommand({ command: '/x', args }, 'darwin'), /Zoop/, JSON.stringify(args));
 });
 
 test('a temporary pk-trial-* profile is never registered permanently; Copy for agent instead', async () => {
@@ -401,8 +403,8 @@ test('normal installs still register automatically under the default profile', a
   assert.equal(status.temporaryProfile, false);
   assert.equal(status.profile, undefined);
   assert.equal(status.clients[1].canRegister, true);
-  assert.match(status.agentPrompt, /server "pairkite", or "windowharbor" from before/);
-  assert.match(status.t3Prompt, /Name: pairkite\..*\(or windowharbor, its earlier name\) already exists, leave it unchanged/);
+  assert.match(status.agentPrompt, /server "zoop", or "pairkite" or "windowharbor" from before/);
+  assert.match(status.t3Prompt, /Name: zoop\..*\(or pairkite or windowharbor\) already exists, leave it unchanged/);
   const result = await registerClient('codex', normal, deps, true);
   assert.equal(result.outcome, 'added');
   assert.equal(result.status.registration, 'registered');

@@ -397,10 +397,10 @@ function Assert-Mcp([string]$Version) {
     $init = $replies[1]['result']
     if (-not ($init -is [hashtable] -and $init['serverInfo'] -is [hashtable])) { Fail "MCP initialize result has no serverInfo: $(Hide-Sensitive ($init | ConvertTo-Json -Depth 4 -Compress))" }
     if ($init['protocolVersion'] -ne '2025-11-25') { Fail "MCP initialize negotiated '$($init['protocolVersion'])', expected 2025-11-25." }
-    if ($init['serverInfo']['name'] -ne 'pairkite') { Fail "MCP serverInfo.name is '$($init['serverInfo']['name'])', expected pairkite." }
+    if ($init['serverInfo']['name'] -ne 'zoop') { Fail "MCP serverInfo.name is '$($init['serverInfo']['name'])', expected zoop." }
     if ($init['serverInfo']['version'] -ne $Version) { Fail "MCP serverInfo.version is '$($init['serverInfo']['version'])', installer is $Version." }
     if (-not ($init['capabilities'] -is [hashtable] -and $init['capabilities'].ContainsKey('tools'))) { Fail 'MCP initialize does not advertise the tools capability.' }
-    Pass "MCP initialize: pairkite $Version, protocol 2025-11-25"
+    Pass "MCP initialize: zoop $Version, protocol 2025-11-25"
 
     $names = @($replies[2]['result']['tools'] | ForEach-Object { $_['name'] } | Sort-Object)
     if (($names -join ',') -ne (($ExpectedTools | Sort-Object) -join ',')) { Fail "MCP tools/list returned [$($names -join ', ')], expected exactly [$($ExpectedTools -join ', ')]." }

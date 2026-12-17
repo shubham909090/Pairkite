@@ -37,7 +37,7 @@ For multiple apps, use `pairkite snapshot <id1> <id2> --interactive`. Read windo
 
 With **Share screens** enabled, `pairkite photo` or `pairkite clip 5` saves a capture of all displays to the local session. After disconnect, choose **History → a session → Share with agent** and run `pairkite history` for summaries and paths. Use `pairkite history 100` if the returned next offset is 100. **Clear history** deletes only that session.
 
-Register once with `codex mcp add pairkite -- pairkite mcp` or `claude mcp add --scope user pairkite -- pairkite mcp`. Skip this if the desktop app already registered Pairkite.
+Register once with `codex mcp add zoop -- zoop mcp` or `claude mcp add --scope user zoop -- zoop mcp`. Skip this if the desktop app already registered Zoop or Pairkite.
 
 ```js
 const {run} = require('@pairkite/cli')

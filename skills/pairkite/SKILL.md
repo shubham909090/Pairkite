@@ -4,7 +4,7 @@ description: Test apps on this Mac or Windows PC with Zoop, or help another pers
 license: MIT
 ---
 
-# Pairkite
+# Zoop
 
 ## Pick the computer first
 
@@ -23,7 +23,7 @@ Start with `remote_session` or its CLI equivalent, `--cli session`. If the user 
 
 ## Choose an interface
 
-If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands for that session. Keep the profile argument before `--cli` for every call. An existing MCP connection may point to another window. Otherwise use the Pairkite MCP (`pairkite`) tools when present, or use the executable and arguments from **Copy for agent** in the helper's terminal. The CLI returns JSON and exits nonzero on error. The offline guide is also available as the MCP resource `pairkite://guide` (older clients may still read `windowharbor://guide`) or Markdown from `--cli guide` in builds that include it.
+If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands for that session. Keep the profile argument before `--cli` for every call. An existing MCP connection may point to another window. Otherwise use the Zoop MCP tools (`zoop`, formerly `pairkite` or `windowharbor`) when present, or use the executable and arguments from **Copy for agent** in the helper's terminal. The CLI returns JSON and exits nonzero on error. The offline guide is also available as the MCP resource `pairkite://guide` (older clients may still read `windowharbor://guide`) or Markdown from `--cli guide` in builds that include it.
 
 | MCP tool | Arguments after `--cli` | Required permission |
 | --- | --- | --- |

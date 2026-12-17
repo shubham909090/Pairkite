@@ -1,6 +1,6 @@
 import { directions, surfaces } from '../shared/navigation';
 // Agent-facing tools, shared by the stdio MCP server and the CLI. Each tool maps
-// to one local IPC request; the helper's Pairkite window forwards it to the
+// to one local IPC request; the helper's Zoop window forwards it to the
 // remote host, where the person's grants and terminal prompts apply.
 
 export type LocalRequest = {kind:'history';offset?:number} | { kind: 'session'; waitMs?:number } | { kind: 'engine'; request: Record<string, unknown> };
@@ -40,7 +40,7 @@ export const TOOLS: ToolSpec[] = [
       'Call this first and after any failure. Returns the actual state: connected (true/false), who you are helping, and the granted permissions ' +
       '(view, interact, terminal). Use only granted tools. If connected is false, follow the returned hint; an optional stage tells how far ' +
       'joining got on this side (e.g. ready = pasted but Join not pressed, approval, failed_*). It is advisory only. First time: the user pastes ' +
-      'the invite (WH2-…; older WH1-… still works) in Pairkite\'s "Give help", presses Join and waits for the other person to Allow. ' +
+      'the invite (WH2-…; older WH1-… still works) in Zoop\'s "Give help", presses Join and waits for the other person to Allow. ' +
       'Saved devices reconnect without an invite, but the other person still selects Allow every session. Never ask for or share the invite code.',
     inputSchema: { type: 'object', properties: {waitMs:{type:'integer',minimum:0,maximum:60000,description:'While owner has control, wait up to this many ms for handback or a session change. Recheck grants and take fresh snapshots.'}}, additionalProperties: false },
     toRequest: a => a.waitMs===undefined ? {kind:'session'} : {kind:'session',waitMs:a.waitMs as number},
@@ -189,13 +189,13 @@ export const TOOLS: ToolSpec[] = [
 
 export const SERVER_INSTRUCTIONS = [
   "For known steps use remote_batch in one trip. On owner-control, stop and wait using remote_session({waitMs:25000}). After handback recheck grants and take fresh snapshots. Nothing is replayed. Capture and interactive shell must be opened again.",
-  "Pairkite gives you attended access to another person's computer. They Allow every session (saved devices included), watch a banner, " +
+  "Zoop gives you attended access to another person's computer. They Allow every session (saved devices included), watch a banner, " +
     'choose permissions and can end it at any time. The terminal is off unless they enable it; then they approve each command, unless they ' +
     'allowed commands for the current session (grants.terminalSession), which lasts only until that session ends. ' +
     'Full guide: resource pairkite://guide (or `--cli guide`); it works offline.',
   '1. Call remote_session first and after any failure; trust only its connected state and grants. If not connected: first time, the ' +
     'person needing help chooses Create invite (a short WH2-… code; older WH1-… codes are still accepted) and sends it privately; the user ' +
-    'pastes it in Pairkite\'s "Give help", presses Join, compares the six-digit code and waits for the other person to Allow. Saved devices ' +
+    'pastes it in Zoop\'s "Give help", presses Join, compares the six-digit code and waits for the other person to Allow. Saved devices ' +
     'reconnect without an invite: the host selects the saved helper, the helper selects the saved host, and the host still selects Allow ' +
     'every session. Then you check once (no polling). If unreachable, see the guide. Never ask for, paste or share invite codes.',
   '2. Pick the window with remote_windows (app/title filters, group: true per app), or snapshot directly by app/title when exactly ' +

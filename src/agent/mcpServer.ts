@@ -9,7 +9,7 @@ import { type LocalRequest, SERVER_INSTRUCTIONS, TOOLS } from './tools';
 const GUIDE_RESOURCE = {
   uri: GUIDE_URI,
   name: 'pairkite-guide',
-  title: 'Pairkite agent guide',
+  title: 'Zoop agent guide',
   description: 'How to join, check grants, pick a window, act safely and verify results. Read before using the tools.',
   mimeType: GUIDE_MIME,
 };
@@ -32,7 +32,7 @@ export function createMcpHandler(call: Call, version: string) {
         return reply({
           protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[0],
           capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
-          serverInfo: { name: 'pairkite', version },
+          serverInfo: { name: 'zoop', title: 'Zoop', version },
           instructions: SERVER_INSTRUCTIONS,
         });
       }

@@ -242,6 +242,14 @@ try {
   for (const { app, resources } of apps) {
     log(`app ${path.relative(out, app)}`);
     checkAppPayload(resources);
+    if (platform === 'darwin') {
+      // Finder may choose en_GB even when NSBundle falls back to en (e.g. en-IN).
+      for (const locale of ['en', 'en_GB']) {
+        const strings = path.join(resources, locale + '.lproj', 'InfoPlist.strings');
+        const display = spawnSync('/usr/bin/plutil', ['-extract', 'CFBundleDisplayName', 'raw', '-o', '-', strings], { encoding: 'utf8' });
+        if (display.status !== 0 || display.stdout.trim() !== 'Zoop') fail('Incorrect Mac display name for ' + locale);
+      }
+    }
     const unpacked=path.join(resources,'app.asar.unpacked','dist');
     const native=spawnSync(process.execPath,['-e',
       'const n=require(process.argv[1]); if(n.SecretKey.generate().public().toBytes().length!==32)process.exit(2)',

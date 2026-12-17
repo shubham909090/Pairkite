@@ -1,4 +1,4 @@
-// Agent setup: tells the person how to add Pairkite to their coding agent, and
+// Agent setup: tells the person how to add Zoop to their coding agent, and
 // (only after an explicit click and a native confirmation) runs the agent's own
 // official CLI to add it. Pure logic with injected effects so it can be tested
 // with fakes; Electron wiring lives in setupIpc.ts.
@@ -6,13 +6,13 @@
 // Safety rules enforced here:
 //  - Only two known clients (Claude Code, Codex); the renderer can name one, nothing else.
 //  - The server entry is always this app's own executable with --mcp (from main).
-//  - Never overwrite: an existing "pairkite" entry, a legacy "windowharbor" one (or an unreadable
+//  - Never overwrite: an existing "zoop" entry, a legacy "pairkite" or "windowharbor" one (or an unreadable
 //    config) blocks registration.
 //  - No shell. On Windows only a real .exe is run; npm .cmd shims get manual instructions,
 //    unless the official package's own native .exe sits behind the shim.
 //  - Detection only reads files and folders. Nothing is executed until the person confirms.
 //  - An entry for a different copy (stale path, e.g. an earlier WindowHarbor install) is reported, never replaced.
-//  - New entries are named "pairkite". A legacy "windowharbor" entry for this same command still
+//  - New entries are named "zoop". A legacy entry for this same command still
 //    counts as set up, so earlier registrations keep working and are never duplicated.
 //  - A window started with --user-data-dir gets that exact folder in every command (MCP, CLI, T3,
 //    Copy for agent) as one --user-data-dir=<path> argument: no environment variables, spaces kept.
@@ -21,9 +21,9 @@
 
 import path from 'node:path';
 
-export const SERVER_NAME = 'pairkite';
+export const SERVER_NAME = 'zoop';
 /** Names used before the rename. Still recognised, never written. */
-export const LEGACY_SERVER_NAMES: readonly string[] = ['windowharbor'];
+export const LEGACY_SERVER_NAMES: readonly string[] = ['pairkite', 'windowharbor'];
 
 const USER_DATA_PREFIX = '--user-data-dir=';
 
@@ -105,7 +105,7 @@ export interface ClientStatus {
   registration: Registration;
   /** True when an entry exists but points to a different copy, e.g. an earlier WindowHarbor (reported as 'unknown'). */
   stale?: boolean;
-  /** Name of the existing entry: "pairkite", or a legacy name such as "windowharbor". */
+  /** Name of the existing entry: "zoop", or a legacy name such as "windowharbor". */
   entryName?: string;
   /** The command line of an existing entry, when it could be read. */
   registeredCommand?: string;
@@ -192,17 +192,17 @@ export function agentPromptText(agent: AgentCommand, platform: NodeJS.Platform):
   // Registered MCP tools may start a different profile; the CLI lines name this window's exact folder.
   const steps = profileDir(agent)
     ? [
-        `This Pairkite window uses its own profile folder, so use exactly these commands in ${shell} ` +
-          'instead of any Pairkite MCP tools you may have: the guide (read it), then the session check.',
+        `This Zoop window uses its own profile folder, so use exactly these commands in ${shell} ` +
+          'instead of any Zoop MCP tools you may have: the guide (read it), then the session check.',
         ...cli,
       ]
     : [
-        `1. If you have the Pairkite MCP tools (server "${SERVER_NAME}", or "${LEGACY_SERVER_NAMES[0]}" from before), call remote_session.`,
+        `1. If you have the Zoop MCP tools (server "${SERVER_NAME}", or "${LEGACY_SERVER_NAMES.join('" or "')}" from before), call remote_session.`,
         `2. Otherwise, run these in ${shell}: the guide (read it), then the session check.`,
         ...cli,
       ];
   return [
-    'Connect to Pairkite, which lets you help on another computer with that person\'s approval.',
+    'Connect to Zoop, which lets you help on another computer with that person\'s approval.',
     '',
     ...steps,
     '',
@@ -278,13 +278,13 @@ export function readEntry(id: ClientId, file: string, deps: SetupDeps, serverNam
       return { registration: 'unknown' };
     }
   }
-  // TOML: [mcp_servers.pairkite], quoted forms, or a sub-table like [mcp_servers.pairkite.env].
+  // TOML: [mcp_servers.zoop], quoted forms, or a sub-table like [mcp_servers.zoop.env].
   const n = escapeRegex(serverName);
   const name = `(?:${n}|"${n}"|'${n}')`;
   const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}\\s*[\\].]`, 'm');
   const inline = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*(?:${n}|"${n}")\\s*[.=]`, 'm');
   if (header.test(text) || inline.test(text)) return { registration: 'registered', name: serverName, ...codexEntry(text, name) };
-  // An inline table form (mcp_servers = { pairkite = ... }) is rare; refuse to guess.
+  // An inline table form (mcp_servers = { zoop = ... }) is rare; refuse to guess.
   if (/^\s*mcp_servers\s*=/m.test(text)) return { registration: 'unknown' };
   return { registration: 'not-registered' };
 }
@@ -304,8 +304,8 @@ function tomlString(token: string): string | undefined {
 const TOML_STRING = `"(?:[^"\\\\\\n]|\\\\.)*"|'[^'\\n]*'`;
 
 /**
- * The entry that counts for this client: "pairkite" if present (or if the config cannot be read),
- * otherwise a legacy "windowharbor" entry, otherwise not registered.
+ * The entry that counts for this client: "zoop" if present (or if the config cannot be read),
+ * otherwise a legacy "pairkite" or "windowharbor" entry, otherwise not registered.
  */
 export function findEntry(id: ClientId, file: string, deps: SetupDeps): RegisteredEntry {
   const current = readEntry(id, file, deps, SERVER_NAME);
@@ -536,14 +536,14 @@ export function findCli(id: ClientId, deps: SetupDeps): FoundCli | undefined {
 
 export function validateAgentCommand(agent: AgentCommand, platform: NodeJS.Platform): void {
   const p = platform === 'win32' ? path.win32 : path.posix;
-  if (!p.isAbsolute(agent.command)) throw new Error('The Pairkite path is not absolute.');
+  if (!p.isAbsolute(agent.command)) throw new Error('The Zoop path is not absolute.');
   const [last, ...rest] = [...agent.args].reverse();
   rest.reverse();
   // [app path (dev builds)] [--user-data-dir=<absolute path>] --mcp, in that order.
   const profile = rest.at(-1)?.startsWith(USER_DATA_PREFIX) ? rest.pop()!.slice(USER_DATA_PREFIX.length) : undefined;
-  if (last !== '--mcp' || rest.length > 1 || rest.some((arg) => !p.isAbsolute(arg))) throw new Error('Unexpected Pairkite command.');
-  if (profile !== undefined && !p.isAbsolute(profile)) throw new Error('The Pairkite profile folder is not absolute.');
-  if ([agent.command, ...agent.args].some((part) => /[\0\r\n]/.test(part))) throw new Error('Unexpected Pairkite command.');
+  if (last !== '--mcp' || rest.length > 1 || rest.some((arg) => !p.isAbsolute(arg))) throw new Error('Unexpected Zoop command.');
+  if (profile !== undefined && !p.isAbsolute(profile)) throw new Error('The Zoop profile folder is not absolute.');
+  if ([agent.command, ...agent.args].some((part) => /[\0\r\n]/.test(part))) throw new Error('Unexpected Zoop command.');
 }
 
 export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps, allowRegister: boolean): ClientStatus {
@@ -552,7 +552,7 @@ export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps,
   const entryName = entry.name ?? SERVER_NAME;
   const temporary = isTemporaryProfile(profileDir(agent));
   const stale = entry.registration === 'registered' && sameEntry(entry, agent, deps.platform) === false;
-  // A stale entry is not "Ready": the agent would start a Pairkite that is not this one.
+  // A stale entry is not "Ready": the agent would start a Zoop that is not this one.
   const registration: Registration = stale ? 'unknown' : entry.registration;
   const registeredCommand = entry.command !== undefined ? commandLine([entry.command, ...(entry.args ?? [])], deps.platform) : undefined;
   const removeCommand = commandLine([id, ...removeArgs(id, entryName)], deps.platform);
@@ -562,16 +562,16 @@ export function clientStatus(id: ClientId, agent: AgentCommand, deps: SetupDeps,
   if (registration === 'registered') reason = undefined;
   else if (stale)
     reason =
-      `${CLIENT_NAMES[id]} already has a "${entryName}" entry for a different copy of Pairkite or an earlier WindowHarbor install (${registeredCommand}), so Pairkite will not change it. ` +
+      `${CLIENT_NAMES[id]} already has a "${entryName}" entry for a different copy of Zoop or an earlier WindowHarbor install (${registeredCommand}), so Zoop will not change it. ` +
       `To update it, run: ${removeCommand} and then the command below.`;
   else if (temporary)
     reason =
-      `This window uses a temporary test profile (${profileDir(agent)}), so Pairkite does not add it to ${CLIENT_NAMES[id]} permanently. ` +
+      `This window uses a temporary test profile (${profileDir(agent)}), so Zoop does not add it to ${CLIENT_NAMES[id]} permanently. ` +
       'Use Copy for agent instead.';
   else if (!allowRegister) reason = 'One-click setup is available in the installed app.';
-  else if (registration === 'unknown') reason = `Could not read ${file}, so Pairkite will not change it.`;
+  else if (registration === 'unknown') reason = `Could not read ${file}, so Zoop will not change it.`;
   else if (!cli) reason = `${CLIENT_NAMES[id]} was not found on this computer.`;
-  else if (!cli.runnable) reason = `${CLIENT_NAMES[id]} is installed as a script, which Pairkite does not run for you.`;
+  else if (!cli.runnable) reason = `${CLIENT_NAMES[id]} is installed as a script, which Zoop does not run for you.`;
   return {
     id,
     name: CLIENT_NAMES[id],
@@ -609,7 +609,7 @@ export function setupStatus(agent: AgentCommand, deps: SetupDeps, allowRegister:
       : `Please add a stdio MCP server for T3 Code's agents using t3_mcp_server_update. ` +
         `Name: ${SERVER_NAME}. Command: ${JSON.stringify(agent.command)}. Args: ${argsJson}. ` +
         `Use these args exactly as given, each as one argument. ` +
-        `If a server named ${SERVER_NAME} (or ${legacy}, its earlier name) already exists, leave it unchanged and tell me. ` +
+        `If a server named ${SERVER_NAME} (or ${legacy}) already exists, leave it unchanged and tell me. ` +
         `Do not edit any config files directly. ` +
         `Then call remote_session once (start a new chat if its tools are not available here yet), ` +
         `tell me only whether it is connected and which permissions were granted, and wait for my task.`,
@@ -636,10 +636,10 @@ export function confirmPrompt(status: ClientStatus, program?: ResolvedProgram): 
       (program.resolved && program.resolved !== program.path ? `\n(resolves to ${program.resolved})` : '')
     : '';
   return {
-    title: `Add Pairkite to ${status.name}?`,
-    message: `Add Pairkite to ${status.name}?`,
+    title: `Add Zoop to ${status.name}?`,
+    message: `Add Zoop to ${status.name}?`,
     detail:
-      `Pairkite will run ${status.name}'s own setup command once:\n\n${status.manualCommand}${programText}\n\n` +
+      `Zoop will run ${status.name}'s own setup command once:\n\n${status.manualCommand}${programText}\n\n` +
       `This adds one entry named "${SERVER_NAME}" to ${status.scope}. Nothing else is changed.\n\n` +
       `Your agent can only reach another computer while this window is connected and that person has approved it. ` +
       `To undo later, run: ${status.removeCommand}`,
@@ -669,7 +669,7 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
   const clientId = id as ClientId;
   const before = clientStatus(clientId, agent, deps, allowRegister);
   if (before.registration === 'registered') {
-    return { outcome: 'exists', message: `Pairkite is already set up in ${before.name}. Nothing was changed.`, status: before };
+    return { outcome: 'exists', message: `Zoop is already set up in ${before.name}. Nothing was changed.`, status: before };
   }
   if (!before.canRegister || !before.cliPath) {
     return { outcome: 'unavailable', message: before.reason ?? 'Use the command below instead.', status: before };
@@ -685,7 +685,7 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
     const fresh = clientStatus(clientId, agent, deps, allowRegister);
     // The program shown must be the program run: a path or link that moved while the dialog was open runs nothing.
     if (fresh.registration !== 'not-registered' || fresh.cliPath !== before.cliPath || !fresh.canRegister || realpath(before.cliPath, deps) !== program.resolved) {
-      return { outcome: 'exists', message: `${fresh.name}'s settings changed. Nothing was changed by Pairkite.`, status: fresh };
+      return { outcome: 'exists', message: `${fresh.name}'s settings changed. Nothing was changed by Zoop.`, status: fresh };
     }
     const result = await deps.run(before.cliPath, addArgs(clientId, agent), { env: runEnv(before.cliPath, deps), timeoutMs: 30_000 });
     const after = clientStatus(clientId, agent, deps, allowRegister);
@@ -699,7 +699,7 @@ export async function registerClient(id: unknown, agent: AgentCommand, deps: Set
       const why = after.stale ? `it points to ${after.registeredCommand}` : `it was not found in ${after.configPath}`;
       return {
         outcome: 'failed',
-        message: `${before.name} reported success, but the Pairkite entry could not be confirmed (${why}). Check with: ${commandLine([clientId, 'mcp', 'list'], deps.platform)}`,
+        message: `${before.name} reported success, but the Zoop entry could not be confirmed (${why}). Check with: ${commandLine([clientId, 'mcp', 'list'], deps.platform)}`,
         status: after,
       };
     }

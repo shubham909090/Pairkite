@@ -53,7 +53,7 @@ started.
    endpoint and never prints it.
 4. CLI with no session: `--cli session` returns `connected: false` with a hint. `--cli status` fails with
    "not connected".
-5. Private stdio MCP (`--mcp`): `initialize` (protocol `2025-11-25`, `serverInfo` is `pairkite` with the
+5. Private stdio MCP (`--mcp`): `initialize` (protocol `2025-11-25`, `serverInfo` is `zoop` with the
    installer's version), `tools/list` returns the expected `remote_*` tools plus `local_history`, `remote_session` returns
    `connected: false`, and `remote_status` is an error that says "not connected". The server exits with code 0
    after stdin closes.

@@ -43,7 +43,7 @@ test('initialize, list and call tools', async () => {
 
   const init = (await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })) as any;
   assert.equal(init.result.protocolVersion, '2025-06-18');
-  assert.equal(init.result.serverInfo.name, 'pairkite');
+  assert.equal(init.result.serverInfo.name, 'zoop');
 
   const list = (await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' })) as any;
   assert.ok(list.result.tools.some((t: { name: string }) => t.name === 'remote_snapshot'));
@@ -107,7 +107,7 @@ process.stderr.write(kind);`,
     const deadline = Date.now() + 10_000;
     while (!stdout.includes('\n') && !exited && Date.now() < deadline) await sleep(20);
     assert.ok(stdout.includes('\n'), `no reply from the child (exited: ${exited}): ${stderr}`);
-    assert.equal(JSON.parse(stdout.split('\n')[0]).result.serverInfo.name, 'pairkite', stderr);
+    assert.equal(JSON.parse(stdout.split('\n')[0]).result.serverInfo.name, 'zoop', stderr);
     await sleep(200);
     assert.equal(exited, false, 'server must stay up while stdin is open');
 

@@ -843,7 +843,7 @@ async function rehearse() {
   await cliFails(helper, /not connected/i, 'status');
   {
     const [init, list, sess, status] = await mcp(helper, mcpCalls);
-    assert.equal(init.serverInfo.name, 'pairkite');
+    assert.equal(init.serverInfo.name, 'zoop');
     assert.deepEqual(list.tools.map((t) => t.name).sort(), [
       'local_history', 'remote_batch', 'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_window', 'remote_windows',
     ]);
@@ -935,7 +935,7 @@ async function rehearse() {
     await helper.page.locator('#setup-t3').filter({ hasText: 't3_mcp_server_update' }).waitFor();
     await helper.page.locator('#setup-t3-card summary').click();
   }
-  const entry = JSON.parse(await helper.page.textContent('#setup-json')).mcpServers.pairkite;
+  const entry = JSON.parse(await helper.page.textContent('#setup-json')).mcpServers.zoop;
   assert.equal(entry.args.at(-1), '--mcp');
   assert.ok(path.isAbsolute(entry.command));
   assert.equal(realpathSync(entry.command), realpathSync(exe));
@@ -1032,7 +1032,7 @@ async function rehearse() {
       await box.waitFor();
       const line = await box.textContent();
       assert.ok(line.includes(entry.args[1]));
-      if (id !== 'snip-raw') assert.match(line, /\bpairkite --/);
+      if (id !== 'snip-raw') assert.match(line, /\bzoop --/);
       assert.ok(await box.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), id + ' clips');
       assert.equal(await copyPrompt('[data-copy="' + id + '"]'), line);
     }

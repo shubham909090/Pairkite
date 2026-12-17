@@ -77,7 +77,13 @@ mac:
   # Signs the agent-desktop executables first and reseals their sidecars, then signs the
   # app (only runs when a signing identity exists).
   sign: ./scripts/mac-sign.cjs
+  # Finder and Dock localize the display name when the base name matches the
+  # bundle on disk. Keep that path stable for existing MCP clients and updates.
   extraResources:
+    - from: build/InfoPlist.strings
+      to: en.lproj/InfoPlist.strings
+    - from: build/InfoPlist.strings
+      to: en_GB.lproj/InfoPlist.strings
     - from: node_modules/agent-desktop/bin
       to: agent-desktop
       filter:
@@ -87,7 +93,7 @@ mac:
         - agent-desktop-macos-helper-darwin-${arch}.sha256
 
 dmg:
-  title: Pairkite
+  title: Zoop
 
 win:
   target:

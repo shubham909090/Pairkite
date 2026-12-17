@@ -6,7 +6,7 @@
 
 ![Zoop showing the two ways to connect and example saved devices](docs/zoop-home.png)
 
-**Test your own apps** with the [local CLI](#test-this-computer), or use the same [fast sequences and window search](docs/fast-workflows.md) to help someone online. Installed apps, saved devices, the updater and MCP keep their Pairkite identifiers.
+**Test your own apps** with the [local CLI](#test-this-computer), or use the same [fast sequences and window search](docs/fast-workflows.md) to help someone online. New MCP registrations use `zoop`. Existing `pairkite` and `windowharbor` registrations still work when they point to the installed executable. The executable path and updater keep the Pairkite name.
 
 [![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4)
 
