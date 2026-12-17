@@ -1,0 +1,146 @@
+[
+  {
+    "drawUs": 1962,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9957
+  },
+  {
+    "drawUs": 24966,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 33013
+  },
+  {
+    "drawUs": 24363,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 32493
+  },
+  {
+    "drawUs": 2105,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 10167
+  },
+  {
+    "drawUs": 1787,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9807
+  },
+  {
+    "drawUs": 24206,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 32234
+  },
+  {
+    "drawUs": 25034,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 33100
+  },
+  {
+    "drawUs": 1869,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9874
+  },
+  {
+    "drawUs": 1766,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9829
+  },
+  {
+    "drawUs": 23917,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 32030
+  },
+  {
+    "drawUs": 24268,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 32333
+  },
+  {
+    "drawUs": 2064,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 10060
+  },
+  {
+    "drawUs": 1732,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9733
+  },
+  {
+    "drawUs": 23909,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 31927
+  },
+  {
+    "drawUs": 23500,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 31629
+  },
+  {
+    "drawUs": 3199,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 11298
+  },
+  {
+    "drawUs": 1730,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9743
+  },
+  {
+    "drawUs": 23569,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 31576
+  },
+  {
+    "drawUs": 23372,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 31330
+  },
+  {
+    "drawUs": 2038,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 10008
+  },
+  {
+    "drawUs": 1730,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9682
+  },
+  {
+    "drawUs": 23372,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 31366
+  },
+  {
+    "drawUs": 23826,
+    "fused": false,
+    "jpegBytes": 110254,
+    "totalUs": 31838
+  },
+  {
+    "drawUs": 1813,
+    "fused": true,
+    "jpegBytes": 110254,
+    "totalUs": 9786
+  }
+]

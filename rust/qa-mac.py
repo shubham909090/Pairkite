@@ -133,6 +133,19 @@ with tempfile.TemporaryDirectory(prefix="zoop-test-") as d:
     for target in ["agents","claude","codex"]:
         run(bins[0],"skill","install",target)
         run(bins[0],"skill","install",target)
+    # A corrupted, untrusted pending tree must be consumed once and bypassed.
+    profile=root/"failed-update"
+    flag="--user-data-dir="+str(profile)
+    updates=profile/"Updates"
+    tree=updates/"9.9.9"
+    tree.mkdir(parents=True)
+    (tree/"zoop-release.json").write_text('{"payload":"bad","signature":"bad"}')
+    pending=updates/"pending.json"
+    pending.write_text('"9.9.9"')
+    pending.chmod(0o600)
+    measure(bins[0],bins[1],True)
+    assert not pending.exists() and json.loads((updates/"failed.json").read_text())=="9.9.9"
+    assert not (updates/"active.json").exists()
     for i in range(3):
         for idx in ([0,1] if i%2==0 else [1,0]):
             profile=root/f'p-{i}-{idx}'

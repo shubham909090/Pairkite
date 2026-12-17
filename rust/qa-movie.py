@@ -46,4 +46,4 @@ assert track["codec_name"]=="h264"
 clip_seconds = float(track["duration"])
 assert abs(clip_seconds - 2) <= 0.01
 subprocess.run(["ffmpeg","-nostdin","-v","error","-xerror","-i",clip,"-f","null","-"],check=True)
-print(json.dumps(dict(**metrics, clipSeconds=clip_seconds, seconds=duration, decoded=len(frames), privateFrames=0, seek=True)))
+print(json.dumps(dict(**metrics, clipSeconds=clip_seconds,fps=round(len(frames)/duration,2),bytes=Path(video).stat().st_size, seconds=duration, decoded=len(frames), privateFrames=0, seek=True)))

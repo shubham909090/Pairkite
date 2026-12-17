@@ -1,14 +1,14 @@
-Zoop Lab 0.7.0-dev.1, 17 December 2026, local macOS arm64
-npm run check
-1..277
-# tests 304
+Zoop Lab 0.7.0-dev.1 | 17 December 2026 | macOS arm64
+npm run check including TypeScript
+1..279
+# tests 306
 # suites 8
-# pass 304
+# pass 306
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 5534.93525
+# duration_ms 5422.449042
 node --test scripts/relay/*.test.mjs qa/packaged/native-resources.test.cjs
 1..22
 # tests 22
@@ -18,74 +18,87 @@ node --test scripts/relay/*.test.mjs qa/packaged/native-resources.test.cjs
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 153.452583
-TypeScript proof vectors matched rust/contract.json
-cargo fmt --all -- --check passed
-cargo clippy --locked --release --all-targets -- -D warnings
-    Finished `release` profile [optimized] target(s) in 1.47s
-cargo clippy --locked --release --all-targets --target x86_64-pc-windows-gnullvm -- -D warnings
-    Finished `release` profile [optimized] target(s) in 1.56s
-cargo test --release --locked with ZOOP_TEST_WEBM
-running 27 tests
-test engine::fixture::views ... ignored, run through qa-views.sh on Mac
+# duration_ms 175.276042
+Rust release profile with locked dependencies, rustfmt check passed
+Clippy all targets, warnings denied, Mac arm64 then Windows x64
+    Finished `release` profile [optimized] target(s) in 1.24s
+    Finished `release` profile [optimized] target(s) in 1.63s
+cargo test --release --locked with FFmpeg-generated VP8 fixture
+running 35 tests
+test capture::frame_cost ... ignored, synthetic frame cost in the optimized binary
 test capture::permissions ... ok
 test cli::verbatim ... ok
 test cli::scoped_visual_option ... ok
+test capture::tile_boundaries ... ok
+test devices::edits_replace_permissions ... ok
+test engine::fixture::views ... ignored, run through qa-views.sh on Mac
 test capture::fallback_target ... ok
-test auth::tests::electron_contract ... ok
-test engine::tests::privacy ... ok
 test auth::tests::vectors ... ok
+test devices::sealed ... ok
+test engine::duplicated_targets ... ok
+test engine::tests::privacy ... ok
+test auth::tests::electron_contract ... ok
 test engine::tests::query_in_long_text ... ok
 test movie::tests::native_fixture ... ignored, run with rust/qa-movie.sh
-test devices::sealed ... ok
+test devices::migration_contract ... ok
 test engine::tests::boundaries ... ok
 test cli::shorthand ... ok
-test recording::actual_container_and_hold_clock ... ok
 test movie::tests::reject_invalid ... ok
+test redacted_activity ... ok
+test recording::actual_container_and_hold_clock ... ok
+test ipc::reject_link_and_loose_file ... ok
 test tests::origins ... ok
 test tests::peer_names ... ok
-test ipc::reject_link_and_loose_file ... ok
 test tests::scopes ... ok
-test migration::backup ... ok
 test setup::config_guard ... ok
-test tests::history_lifetime ... ok
+test migration::backup ... ok
 test relay::pinned_loopback_disconnect ... ok
-test recording::ordered_transfer ... ok
+test tests::history_lifetime ... ok
+test upgrade::signed_inventory_and_rollback ... ok
 test engine::tests::stop_running ... ok
+test history::paired_sessions ... ok
+test recording::ordered_transfer ... ok
 test engine::shell_backpressure ... ok
 test engine::snapshot_scoping_and_single_delivery ... ok
-
-test result: ok. 25 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.33s
-
-bash rust/qa-views.sh
+test result: ok. 32 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.34s
+Separate runs of all three ignored tests
+test capture::frame_cost ... ok
 test engine::fixture::views ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 1.15s
-bash rust/qa-movie.sh
-Transferred 44 fragments, duration 3406 ms
+test engine::fixture::views ... ok
 test movie::tests::native_fixture ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.01s
+test movie::tests::native_fixture ... ok
 AVFoundation decoded three random seeks including the last 50 ms
-Transferred 27 fragments, duration 2000 ms
-test movie::tests::native_fixture ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.01s
-{"draws": 13, "duration": 3431, "wall": 4780, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "seconds": 3.406, "decoded": 10, "privateFrames": 0, "seek": true}
-bash rust/package-mac.sh
-Generated DMG is VALID
-bash rust/package-windows.sh
+{"draws": 172, "sourceTimeMs": 776, "duration": 14112, "wall": 15263, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "fps": 11.98, "bytes": 50309, "seconds": 14.104, "decoded": 169, "privateFrames": 0, "seek": true}
+Mixed-source framing and recovery
+0.6.2 host, Lab helper passed framing and simulated loss, pause, narrower grants and resume
+Lab host, 0.6.2 helper passed framing and simulated loss, pause, narrower grants and resume
+Chromium and WKWebView, disposable signaling files, local test relay
+wk host passed direct RTC, matching transcript, 200 kB framing and single counted request across forced resync
+electron host passed direct RTC, matching transcript, 200 kB framing and single counted request across forced resync
+wk host passed relay-only with 2 s outage RTC, matching transcript, 200 kB framing and single counted request across forced resync
+electron host passed relay-only with 2 s outage RTC, matching transcript, 200 kB framing and single counted request across forced resync
+Mac arm64 internal archive and image, ad hoc only
+hdiutil: verify: checksum of Lab.dmg is VALID
+Windows x64 cross-build, unsigned
 Everything is Ok
 Files: 8
-Size:       21789287
-Compressed: 6467236
-python3 rust/qa-artifacts.py
+Size:       21903975
+Compressed: 6512790
+python3 rust/qa-artifacts.py including deterministic inventory of both packages
 Mac image copy, signature, import, Windows package contents passed
-python3 rust/qa-mac.py
-0 {'firstStatusMs': 184.69, 'cliSessionMs': [6.33, 4.85, 4.85, 4.96, 4.99], 'processes': 1, 'rssKiB': 116256, 'cpuPercent': 0.0}
-1 {'firstStatusMs': 201.08, 'cliSessionMs': [150.8, 138.49, 140.12, 141.44, 139.22], 'processes': 4, 'rssKiB': 456272, 'cpuPercent': 0.0}
-1 {'firstStatusMs': 193.73, 'cliSessionMs': [153.86, 144.64, 140.3, 138.93, 140.34], 'processes': 4, 'rssKiB': 455120, 'cpuPercent': 0.0}
-0 {'firstStatusMs': 172.69, 'cliSessionMs': [10.73, 7.64, 6.07, 5.75, 5.38], 'processes': 1, 'rssKiB': 117376, 'cpuPercent': 0.0}
-0 {'firstStatusMs': 179.02, 'cliSessionMs': [11.47, 8.63, 6.62, 5.73, 5.29], 'processes': 1, 'rssKiB': 116976, 'cpuPercent': 0.0}
-1 {'firstStatusMs': 191.22, 'cliSessionMs': [154.24, 139.08, 138.87, 142.69, 138.53], 'processes': 4, 'rssKiB': 457088, 'cpuPercent': 0.0}
+rust/qa-bridge.ts with a disposable Ed25519 key
+win32-x64 fixture signature, size, digest and production key rejection passed
+darwin-arm64 fixture signature, size, digest and production key rejection passed
+python3 rust/qa-mac.py with a failed pending update trial before comparison
+Alternating runs with temporary profiles. 0 = Rust and 1 = Electron 0.6.2
+0 {'firstStatusMs': 177.23, 'cliSessionMs': [10.96, 7.53, 6.98, 5.84, 5.55], 'processes': 1, 'rssKiB': 119008, 'cpuPercent': 0.0}
+1 {'firstStatusMs': 194.08, 'cliSessionMs': [157.65, 140.3, 136.89, 140.71, 138.74], 'processes': 4, 'rssKiB': 450336, 'cpuPercent': 0.0}
+1 {'firstStatusMs': 193.28, 'cliSessionMs': [146.08, 139.46, 136.25, 141.46, 145.94], 'processes': 4, 'rssKiB': 458496, 'cpuPercent': 0.0}
+0 {'firstStatusMs': 175.91, 'cliSessionMs': [11.48, 8.13, 6.3, 5.68, 5.16], 'processes': 1, 'rssKiB': 118960, 'cpuPercent': 0.0}
+0 {'firstStatusMs': 183.3, 'cliSessionMs': [11.5, 7.48, 6.15, 5.98, 5.36], 'processes': 1, 'rssKiB': 118928, 'cpuPercent': 0.0}
+1 {'firstStatusMs': 187.56, 'cliSessionMs': [151.08, 136.39, 136.48, 136.98, 135.35], 'processes': 4, 'rssKiB': 457248, 'cpuPercent': 0.0}
 Zoop-Lab-arm64.dmg: OK
 Zoop-Lab-arm64.zip: OK
 Zoop-Lab-Setup-x64.exe: OK
-No native Windows run. Mac signing was ad hoc. Windows EXE is unsigned.
+No Windows runtime, live desktop access, real profile migration or production signing.
+Optional NSIS WebView2 embedding branch compiled and archive-tested with inert test input. No redistributable installed or run.

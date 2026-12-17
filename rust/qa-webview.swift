@@ -37,5 +37,11 @@ guard !FileManager.default.fileExists(atPath:file),
 harness.output = handle
 let js = try String(contentsOfFile:CommandLine.arguments[1], encoding:.utf8)
 view.loadHTMLString("<canvas width=960 height=540></canvas><script>"+js+"</script>", baseURL: URL(string:"https://fixture.invalid/"))
-DispatchQueue.main.asyncAfter(deadline:.now()+25) { print("fixture timeout");exit(4) }
+var busy=false
+let pulse=Timer.scheduledTimer(withTimeInterval:1.0/12.0,repeats:true){_ in
+    if busy {return}
+    busy=true
+    view.evaluateJavaScript("window.dispatchEvent(new Event('zoop-frame'))"){_,_ in busy=false}
+}
+DispatchQueue.main.asyncAfter(deadline:.now()+60) { print("fixture timeout");exit(4) }
 app.run()

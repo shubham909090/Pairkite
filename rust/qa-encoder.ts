@@ -15,6 +15,7 @@ async function test(){
     el.hidden=true;
     document.body.append(el);
   }
+  let sourceMs=0;
   let phase=0, draws=0, started=0;
   let video:(event:any)=>void, take:(event:any)=>void, hold:(value:boolean)=>void, end:()=>void;
   const bridge=new Media((channel,event:any)=>{
@@ -32,11 +33,14 @@ async function test(){
     onStatus:()=>{},onRunning:()=>{},started:async()=>{},
     arm:async()=>({width:960,height:540,tiles:[{},{}]}),
     nativeFrame:async()=>{
+      const t=performance.now();
       ctx.fillStyle=['#0000ff','#ff0000','#00ff00'][phase];
       ctx.fillRect(0,0,960,540);
       ctx.fillStyle='white';
       ctx.fillText(String(++draws),40,40);
-      return canvas.toDataURL('image/jpeg',0.85).split(',')[1];
+      const frame=canvas.toDataURL('image/jpeg',0.85).split(',')[1];
+      sourceMs+=performance.now()-t;
+      return frame;
     },
     videoData:async(id:string,data:unknown)=>bridge.push(id,data),
     deliver:async(id:string,data:unknown)=>bridge.deliver(id,data),
@@ -47,7 +51,7 @@ async function test(){
   const start=()=>bridge.run({action:'beginVideo',format:'mp4',avcSamples:true});
   await begin(true);
   const first=await start() as {frame:string};
-  await delay(1500);
+  await delay(7000);
   handoff(true);
   const paused=performance.now(), count=draws;
   phase=1;
@@ -56,7 +60,7 @@ async function test(){
   phase=2;
   handoff(false);
   const resumed=performance.now();
-  await delay(1500);
+  await delay(7000);
   const duration=performance.now()-resumed+paused-started;
   const wall=performance.now()-started;
   await bridge.run({action:'endVideo',frame:first.frame});
@@ -68,7 +72,7 @@ async function test(){
       break;
     }
   }
-  const firstDraws=draws;
+  const firstDraws=draws,sourceTimeMs=sourceMs;
   const second=await start() as {frame:string};
   if(first.frame===second.frame)throw Error('Frame reused');
   handoff(true);
@@ -81,6 +85,6 @@ async function test(){
   report('clip:'+short.data);
   end!();
   bridge.stop();
-  report('done:'+JSON.stringify({draws:firstDraws,duration,wall,secondStart:true,revokedDuringHold:true}));
+  report('done:'+JSON.stringify({draws:firstDraws,sourceTimeMs,duration,wall,secondStart:true,revokedDuringHold:true}));
 }
 void test().catch(e=>report(String(e)));

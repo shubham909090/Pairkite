@@ -6,7 +6,7 @@
 
 Tauri 2.13.1 uses WKWebView on macOS and WebView2 on Windows. The Rust executable owns the local endpoint, grants, request lifetimes, pairing proofs, cancellation, window state, native capture, transfers, storage, CLI and MCP. The same binary starts the GUI by default. The async Rust SDK lives in [client](client/src/lib.rs).
 
-The renderer, AgentWorkspace, WebRTC signaling and recovery, browser media encoder and tool descriptions reuse TypeScript. The build bundles assets and replaces the Electron preload dependency with a Tauri adapter. The distribution contains no Node or Electron runtime. The build needs Node. The native desktop helper is pinned by scripts/agent-desktop-checksums.json. The existing Swift and C# point helpers verify foreground targets. Windows also needs an installed WebView2 runtime. The distribution does not include an offline installer for that runtime.
+The renderer, AgentWorkspace, WebRTC signaling and recovery, browser media encoder and tool descriptions reuse TypeScript. The build bundles assets and replaces the Electron preload dependency with a Tauri adapter. The distribution contains no Node or Electron runtime. The build needs Node. The native desktop helper is pinned by scripts/agent-desktop-checksums.json. The existing Swift and C# point helpers verify foreground targets. Windows also needs an installed WebView2 runtime. The measured distribution requires WebView2 to be present. An optional build takes a hash-pinned standalone runtime.
 
 The renderer still handles trusted approval UI. A review must cover the native command boundary and all consent controls before use with private data. Share screens can expose everything visible across displays, including other apps and notifications. Take control before private input. Until physical handoff is verified, end the session before working with sensitive content.
 
@@ -58,7 +58,7 @@ python3 rust/qa-mac.py "$ZOOP_BASELINE"
 
 The Mac comparison extracts both ZIPs, launches each in fresh temporary profiles with temporary home and skill paths, installs the original Node CLI tarball offline and checks both aliases and SDK against disconnected endpoints. It never grants desktop control. The artifact check mounts the image read-only, copies and verifies the app, checks a synthetic backup and extracts the Windows installers. Run with Python assertions enabled.
 
-On a clean disposable x64 Windows VM, disconnect the network and run the following after staging the installer and a separately verified digest. The script writes a Lab shortcut and per-user uninstall entry, checks readiness and access denial, then uninstalls. This script has not run on Windows.
+On a clean disposable x64 Windows VM, disconnect the network and run the following after staging the installer and a separately verified digest. The script writes a Lab shortcut and per-user uninstall entry, checks readiness and access denial, then uninstalls. Add `-Attended` for the Edge and WinForms workload in the [rehearsal](REHEARSAL.md). This script has not run on Windows.
 
 ```powershell
 .\rust\qa-windows.ps1 -DisposableVM -Installer .\release\zoop-lab\Zoop-Lab-Setup-x64.exe -ExpectedSHA256 $digest
@@ -70,25 +70,25 @@ On a clean disposable x64 Windows VM, disconnect the network and run the followi
 - Invoke the installed executable as `zoop` below. On Mac the relative path is `Zoop Lab.app/Contents/MacOS/zoop`. The first argument can be `--user-data-dir=/absolute/test/path`. Use the same profile for the test app and its clients. A real Electron profile must stay separate.
 - Run `zoop --cli guide`, `zoop --cli session` or `zoop --mcp`. Agent setup checks for Codex and Claude Code. It offers native confirmation before running a detected client and also provides manual commands and JSON. The registration path has only been checked with synthetic config data. Review the resolved executable before registering anything. Skill install writes to the selected client home. Test it only with temporary home variables. The SDK accepts an explicit profile and a JSON request, for example `zoop_client::call(profile, serde_json::json!({"kind":"session"})).await?`.
 - In a disposable account only, request `zoop local start` and use the on-screen approval. Initially choose View only. Check `zoop local windows`, then end with the bar or `zoop local stop`. For remote use both people must compare the six digits and the owner must approve each connection. Do not replay an ambiguous action.
-- For a closed, trusted test backup use `zoop import-backup /absolute/backup /absolute/new-directory`. The destination must be absent. The import copies recognized History-v1 records, media and network.json. Treat the latter as sensitive because it can include TURN credentials. Device secrets, browser state, live endpoint, permissions and approvals stay out. Re-pair explicitly. Never point Lab at the live installation or reset TCC.
-- `zoop verify-package MANIFEST VERSION ARCHIVE` verifies the existing product ID, signature, stable version, exact file name, size and SHA-256. It does not install anything. The app update feed is disabled. The legacy verifier requires at least 10,000,000 bytes. The Windows Lab installer falls below that floor. Neither Lab package has production naming or a signed update manifest.
-- To return to 0.6.2, end access and quit Lab. Remove only the copied Lab bundle or use its own uninstaller. Keep all profile directories intact. Use the original Electron app with its original profile. This side-by-side fallback has no automated data merge or transaction rollback. Lab credentials and exported media require separate owner-managed removal.
+- For a closed, trusted test backup use `zoop import-backup /absolute/backup /absolute/new-directory`. The destination must be absent. The import copies recognized History-v1 records, media and network.json. Treat the latter as sensitive because it can include TURN credentials. Device secrets, browser state, live endpoint, permissions and approvals stay out. Re-pair explicitly or use the separate encrypted migration bridge. Never point Lab at the live installation or reset TCC.
+- `zoop verify-package MANIFEST VERSION ARCHIVE` verifies the existing product ID, signature, stable version, exact file name, size and SHA-256. It does not install anything. Settings checks an offline signed tree and can restart into a verified release. The original Electron updater still needs a transitional release for smaller installers. See the [migration, update and rollback rehearsal](REHEARSAL.md). Neither Lab package has production naming or a signed update manifest.
+- To return to 0.6.2, end access and quit Lab. Remove only the copied Lab bundle or use its own uninstaller. Keep all profile directories intact. Use the original Electron app with its original profile. An unhealthy staged Lab startup falls back to the previous executable. Data stays separate across the two products. Lab credentials and exported media require separate owner-managed removal.
 
 ## Local observations
 
-See the [Windows demonstration follow-up](DEMO.md) for the new consent, capture, focus, and batch contracts, timing evidence and outstanding native checks.
+Use the [additional test and recovery procedures](REHEARSAL.md). See the [Windows demonstration follow-up](DEMO.md) for the new consent, capture, focus, and batch contracts, timing evidence and outstanding native checks.
 
 [Raw measurements](evidence/measurements.json), [package evidence](evidence/artifacts.json), [checksums](evidence/SHA256SUMS) and [test record](evidence/checks.txt) cover the builds from 17 December 2026. Sizes are regular file bytes. Mac totals exclude symlinks. Windows payload totals exclude generated uninstallers and independently provided OS components.
 
 | Observed quantity | Electron 0.6.2 | Rust Lab |
 |---|---:|---:|
-| Mac DMG bytes | 115,169,236 | 11,252,680 |
-| Mac ZIP bytes | 121,229,382 | 10,145,899 |
-| Mac extracted app bytes | 278,903,193 | 29,658,475 |
-| Windows setup bytes | 108,830,527 | 6,467,236 |
-| Windows archive payload bytes | 348,201,270 | 21,789,287 |
-| Mac median launch to first authenticated status, 3 runs | 193.73 ms | 179.02 ms |
-| Mac median fresh CLI session query, 15 runs | 140.30 ms | 5.75 ms |
+| Mac DMG bytes | 115,169,236 | 11,295,074 |
+| Mac ZIP bytes | 121,229,382 | 10,185,042 |
+| Mac extracted app bytes | 278,903,193 | 29,759,115 |
+| Windows setup bytes | 108,830,527 | 6,512,790 |
+| Windows archive payload bytes | 348,201,270 | 21,903,975 |
+| Mac median launch to first authenticated status, 3 runs | 193.28 ms | 177.23 ms |
+| Mac median fresh CLI session query, 15 runs | 139.46 ms | 6.30 ms |
 
 The Mac trials alternated order on the same machine. They used fresh profiles and normal filesystem caches. First status can precede a responsive UI. Process-tree samples at three seconds omit system-managed WebKit services and include a different number of processes. They cannot establish comparable total memory or CPU. No physical cold-start, production desktop workload latency, recording overhead, Windows installed footprint or Windows runtime measurements are available.
 
@@ -96,6 +96,7 @@ The Mac trials alternated order on the same machine. They used fresh profiles an
 
 - [x] Preserve baseline, isolate Lab, lock dependencies, verify helper hashes, compile both targets and inspect packages.
 - [x] Run local Rust, TypeScript, relay and resource tests, synthetic media decode, cross-client status and negative authorization checks.
+- [x] Run mixed Chromium and WKWebView direct and relay-only test channels in both roles, including a two-second TURN outage. Verify a corrupt pending tree falls back during packaged Mac startup.
 - [ ] Close every remaining native gate in [MATRIX.md](MATRIX.md). Include actual physical handoff, private input, lock, lost connections and failure under load.
 - [ ] Complete installed-client setup, browser coverage, trusted consent review, offline WebView2 provisioning, storage transition and permission continuity. Audit dependencies, licenses and bundled notices.
 - [ ] Establish a signed upgrade path accepted by 0.6.2. Verify staged artifacts, retain the previous app and data, check startup and restore on failure. Rehearse missing disk space, bad signatures, interrupted installation, relaunch failure and uninstall on both platforms.

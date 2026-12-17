@@ -63,6 +63,17 @@ with tempfile.TemporaryDirectory(prefix="zoop-check-") as name:
     run(seven, "t", installer)
     extracted = root / "windows"
     run(seven, "x", "-o" + str(extracted), installer)
+    for tree, target in [(extracted, "win32-x64"), (root / "mac-release", "darwin-arm64")]:
+        if target == "darwin-arm64":
+            tree.mkdir()
+            run("ditto", "-x", "-k", out / "Zoop-Lab-arm64.zip", tree)
+        def inventory():
+            return subprocess.check_output(["node", "rust/release-inventory.mjs", tree, target, "1.0.0"])
+        payload = inventory()
+        assert inventory() == payload
+        for name, entry in json.loads(payload)["files"].items():
+            assert entry["sha256"] == info(tree / name)["sha256"]
+            assert entry["size"] == (tree / name).stat().st_size
     files = {}
     for file in ["zoop.exe", "PairkitePoint.exe", "agent-desktop-win32-x64.exe", "WebView2Loader.dll",
                  "LICENSE", "THIRD_PARTY_NOTICES.md", "SKILL.md"]:

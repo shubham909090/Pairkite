@@ -1,1 +1,1 @@
-{"draws": 13, "duration": 3431, "wall": 4780, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "seconds": 3.406, "decoded": 10, "privateFrames": 0, "seek": true}
+{"draws": 172, "sourceTimeMs": 776, "duration": 14112, "wall": 15263, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "fps": 11.98, "bytes": 50309, "seconds": 14.104, "decoded": 169, "privateFrames": 0, "seek": true}

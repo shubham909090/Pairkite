@@ -13,18 +13,21 @@ Run the [build steps](README.md) first through the frontend build. Then run the 
 
 Each row is the median of six trials. Serial and concurrent order alternated. [Raw samples](evidence/views.json) include launch counts where instrumented. Timings start at Rust engine dispatch and end after the result, excluding CLI startup and transport.
 
-| Workload | Median | Adapter launches |
-|---|---:|---:|
-| Three windows read serially | 34.198 ms | 9 |
-| Same windows read concurrently | 9.897 ms | 5 |
-| Focus, press and find | 21.828 ms | 6 |
-| Click and wait for Ready | 18.293 ms | Uncounted |
+| Workload | Separate run | During synthetic recording | Adapter launches |
+|---|---:|---:|---:|
+| Three windows read serially | 39.538 ms | 34.495 ms | 9 |
+| Same windows read concurrently | 13.352 ms | 10.861 ms | 5 |
+| Focus, press and find | 24.352 ms | 23.418 ms | 6 |
+| Click and wait for Ready | 20.166 ms | 20.252 ms | Uncounted |
 
-One inventory can serve overlapping readers. A new input turn takes an exclusive lock and clears that inventory. Inputs still get fresh lists. The two windows sharing a browser PID exposed an overstrict rejection in the first test. The final run allowed one unambiguous foreground window and denied no focus, double focus, changed PID and a protected prompt. Six counted clicks succeeded, with no additional clicks after six stale attempts. A toolbar-only result exposed no actionable refs. Native OS focus theft during dispatch remains a release gate.
+The [overlapping run](evidence/views-recording.json) uses separate processes on the same Mac. The recording source is synthetic. Six short trials and different scheduling do not establish an overhead percentage.
+One inventory can serve overlapping readers. A new input turn takes an exclusive lock and clears that inventory. Inputs still get fresh lists. The two windows sharing a browser PID exposed an overstrict rejection in the first test. The final run allowed one unambiguous foreground window and denied no focus, double focus, changed PID and a protected prompt. Six counted clicks succeeded, with no additional clicks after six stale attempts. A transient toolbar-only result recovered after a single scoped read. Persistent missing content and duplicate refs exposed no actionable target. The fixture also tested one checked focus attempt before a shortcut. Native OS focus theft during dispatch remains a release gate.
 
 ### Recording
 
-The [media trace](evidence/movie.json) measured 4.780 s wall time and 3.431 s active fixture time. The silent H.264 movie was 3.406 s long. The difference from the independent active timer was 25 ms. All 10 frames decoded, with zero red private markers and zero source reads during the hold. The second start received a different handle. Revocation during the second hold blocked a third start. The separately requested two-second clip measured 2.000 s after bounding the timeline against late WebView timers. The offscreen encoder produced about three frames per active second here. Its 12 fps target is unproven on a minimized or live desktop.
+The [media trace](evidence/movie.json) measured 15.263 s wall time and 14.112 s active fixture time. The silent H.264 movie ran for 14.104 s, 8 ms below the separate active clock. All 169 frames decoded at 11.98 fps. No red private markers appeared and there were zero source reads during the hold. The second start received a different handle. Revocation during the second hold blocked a third start. The separate clip measured 2.000 s. The earlier 39ec3ce run decoded 10 frames in 3.406 s. A native timer now drives the WebView during recording. The fixture uses a Swift timer for the same event the packaged Rust runtime emits.
+
+The [Rust frame benchmark](evidence/frame-cost.json) feeds two synthetic 3840 × 2160 RGBA tiles into one 1920 × 540 RGB image. Each of 12 alternating pairs produced identical JPEG bytes. Median composition took 23.913 ms in the earlier path and 1.841 ms after sampling directly into RGB. Including JPEG encoding and base64, the medians were 31.979 ms and 9.852 ms. Source acquisition, IPC, WebView decoding, video encoding and disk writes are outside these timings.
 
 This covers the media bridge, codec, Rust receiver, muxer and native playback using test data. It does not exercise a real monitor, a peer connection, a physical takeover or a Windows decoder. The clip check uses the same Rust muxer via the fixture receiver. Test the actual multipart clip path with large, changing displays before release.
 
@@ -33,7 +36,7 @@ This covers the media bridge, codec, Rust receiver, muxer and native playback us
 - Use `zoop batch focus w-1 press w-1 ctrl+l find w-1 Address` or `zoop batch click @abc:e4 wait-for w-1 Ready` with live IDs. Prefix local commands with `zoop local`. Up to 12 steps are validated before dispatch. Only a final observation can poll. Snapshots advertise `batchVerify:true` so supported clients can use a single action-plus-observation batch. Older peers retain the separate read path. No action is automatically retried after a failed verification.
 - A stale or ambiguous ref can trigger a read of its previously known window. Matching uses short keyed role and name digests, discarded on reset. Inspect fresh candidates before deciding. A missing page or filter miss can request `snapshot w-1 --visual-fallback` or MCP `visualFallback:true`. This may show **all shared displays**. It requires current screen sharing and a single verified foreground target before and after capture. It never initiates input. Do not request it during private entry.
 - Recording permission lasts for the current share. Only clean explicit completion can retain it for another separately requested video. Take control pauses work and recording. Give back requires the same live approval. Revocation, network interruption, sharing end and display changes invalidate capture. The media receiver discards interrupted partial transfers. Recovery removes only recognized Lab partial files under valid History directories while holding the profile lock.
-- New helpers request `format:"mp4"` for clips and movies. Lab peers additionally negotiate `avcSamples:true` and an `avc1` reply for framed AVC samples. The helper writes the MP4 index. An ordinary MP4 request uses MediaRecorder where available. Older requests use the WebM path. For raw containers, the helper selects the extension from the returned bytes and rejects unknown headers. Mixed-version media calls remain untested.
+- New helpers request `format:"mp4"` for clips and movies. Lab peers additionally negotiate `avcSamples:true` and an `avc1` reply for framed AVC samples. The helper writes the MP4 index. An ordinary MP4 request uses MediaRecorder where available. Older requests use the WebM path. For raw containers, the helper selects the extension from the returned bytes and rejects unknown headers. The [mixed-engine tests](REHEARSAL.md) cover transport and recovery. Mixed-version media calls remain untested.
 - History resolves `playback.file` and `playback.offsetMs` only against a finalized movie in that session. A monotonic clock excludes held time and stops before final transfer. The UI seeks with a short lead-in. The local agent must have a valid, explicit History share to retrieve markers. Real peer latency can affect alignment.
 
 ## Open acceptance checks

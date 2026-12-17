@@ -4,7 +4,8 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$ExpectedSHA256,
-    [switch]$DisposableVM
+    [switch]$DisposableVM,
+    [switch]$Attended
 )
 $ErrorActionPreference = "Stop"
 if (!$DisposableVM -or ![Environment]::Is64BitProcess) { throw "Use 64-bit PowerShell in a disposable VM" }
@@ -23,7 +24,8 @@ function Invoke-ZoopCheck([string]$Command, [bool]$ShouldPass) {
     $stdout = Join-Path $root.FullName "stdout"
     $stderr = Join-Path $root.FullName "stderr"
     $client = Start-Process -FilePath $exe -ArgumentList "$arg --cli $Command" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    if (!$client.WaitForExit(12000)) {
+    $timeout = if ($Command -eq "local start") { 95000 } else { 30000 }
+    if (!$client.WaitForExit($timeout)) {
         $client.Kill()
         throw "CLI timeout"
     }
@@ -62,6 +64,11 @@ try {
     Invoke-ZoopCheck "record start" $false
     Invoke-ZoopCheck "local record start" $false
     Invoke-ZoopCheck "windows" $false
+    $trials = @()
+    if ($Attended) {
+        . "$PSScriptRoot\qa-windows-workload.ps1"
+        $trials = @(Measure-ZoopWorkload)
+    }
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw "Quit failed" }
     if (Test-Path -LiteralPath $endpoint) { throw "Stale endpoint" }
 } finally {
@@ -75,4 +82,4 @@ try {
 foreach ($item in @($install, $reg, $shortcut)) {
     if (Test-Path -LiteralPath $item) { throw "Uninstall left $item" }
 }
-[pscustomobject]@{InstalledFileBytes=$bytes; InstallerSHA256=$ExpectedSHA256; Uninstalled=$true} | ConvertTo-Json
+[pscustomobject]@{InstalledFileBytes=$bytes; InstallerSHA256=$ExpectedSHA256; Uninstalled=$true; Workload=$trials} | ConvertTo-Json
