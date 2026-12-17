@@ -4,10 +4,11 @@ import {join} from 'node:path';
 import type {EngineRequest} from '../shared/protocol';
 
 const idPattern=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-const mediaPattern=/^Pairkite-[0-9a-f-]{36}\.(jpg|webm)$/;
+const mediaPattern=/^Pairkite-[0-9a-f-]{36}\.(jpg|webm|mp4)$/;
 
 export type Summary={id:string; device:string; name:string; started:number; ended?:number; interrupted?:boolean};
-type Entry={at:number; text:string; elapsedMs?:number; video?:string};
+type Entry={at:number; text:string; elapsedMs?:number; video?:string; playback?:{file:string;offsetMs:number}};
+type Marker={base:string;offsetMs:number};
 type Media={name:string; at:number; path:string};
 export type HistoryPage={session:Summary; entries:Entry[]; media:Media[]; next:number|null; sharedUntil:number};
 
@@ -34,6 +35,10 @@ function describe(request:EngineRequest, result:any):string {
 
 export class History {
   private active?: Summary;
+  private marker?:()=>Marker|undefined;
+  timeline(id:string,marker?:()=>Marker|undefined){
+    if(id===this.current)this.marker=marker;
+  }
   private shared?:{id:string;until:number};
   constructor(private root:string){
     mkdirSync(root,{recursive:true,mode:0o700});
@@ -85,12 +90,13 @@ export class History {
   }
   record(id:string|undefined,request:EngineRequest,ok:boolean,result?:unknown,elapsedMs?:number){
     if(!id||id!==this.current||(request.op==='visual'&&!['point','clip','photo'].includes(request.action)))return;
-    const row:Entry={at:Date.now(),elapsedMs,text:(ok?'':'Failed · ')+describe(request,result)};
+    const row={at:Date.now(),elapsedMs,text:(ok?'':'Failed · ')+describe(request,result),marker:this.marker?.()};
     appendFileSync(join(this.dir(id),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
   }
   end(){
     const s=this.active;
     this.active=undefined;
+    this.marker=undefined;
     if(s)this.save({...s,ended:Date.now()});
   }
   list(){
@@ -113,7 +119,7 @@ export class History {
     if(!Number.isSafeInteger(offset)||offset<0)throw Error('Invalid page.');
     const session=this.header(id),dir=this.dir(id);
     const activity=join(dir,'activity.jsonl');
-    const entries:Entry[]=[],media:Media[]=[];
+    const entries:(Entry & {marker?:Marker})[]=[],media:Media[]=[];
     if(lstatSync(activity,{throwIfNoEntry:false})?.isFile()){
       for(const line of readFileSync(activity,'utf8').split('\n')){
         if(line)try{entries.push(JSON.parse(line));}catch{/* incomplete final event after a crash */}
@@ -121,6 +127,17 @@ export class History {
     }
     for(const file of readdirSync(dir)){
       if(mediaPattern.test(file))media.push(this.file(id,file));
+    }
+    // Resolve against this session only, after successful finalization. An
+    // interrupted transfer or missing file must never link to a later video.
+    const videos=new Map(media.filter(m=>/\.(mp4|webm)$/.test(m.name)).map(m=>[m.name.split('.')[0],m.name]));
+    for(const entry of entries){
+      const marker=entry.marker;
+      delete entry.marker;
+      delete entry.playback;
+      const file=marker && videos.get(marker.base);
+      if(file && marker && Number.isSafeInteger(marker.offsetMs) && marker.offsetMs>=0)
+        entry.playback={file,offsetMs:marker.offsetMs};
     }
     entries.sort((a,b)=>a.at-b.at);
     media.sort((a,b)=>a.at-b.at);

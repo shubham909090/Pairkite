@@ -99,13 +99,18 @@ export function historyView(api:HarborApi){
     const preview=make('div','','history-video');
     preview.hidden=true;
     list.append(preview,files,events,more);
-    const play=async(name:string)=>{
+    const play=async(name:string,offsetMs=0)=>{
       const url=await api.history.play(s.id,name);
       if(token!==version){if(url.startsWith('blob:'))URL.revokeObjectURL(url);return;}
       unload();
       const video=player=make('video');
       video.controls=true;
       video.muted=true;
+      if(offsetMs>0)video.onloadedmetadata=()=>{
+        if(player!==video)return;
+        const limit=Number.isFinite(video.duration)?Math.max(0,video.duration-0.1):Infinity;
+        video.currentTime=Math.min(limit,offsetMs/1000);
+      };
       video.src=url;
       video.onerror=()=>{if(video===player)error.textContent='Unable to play this video. Choose Show file to open it elsewhere.'};
       const speeds=make('div','','history-actions');
@@ -125,7 +130,7 @@ export function historyView(api:HarborApi){
       if(p.media.length && files.hidden){files.hidden=false;files.append(make('h2','Captures'));}
       for(const file of p.media){
         const open=button('',async()=>{
-          if(file.name.endsWith('.webm'))return play(file.name);
+          if(/\.(webm|mp4)$/.test(file.name))return play(file.name);
           if(await api.history.open(s.id,file.name))throw Error();
         },'history-row');
         open.append(make('span',file.name.endsWith('.jpg')?'Screenshot':'Play video'),make('span',time(file.at)+'  ↗','muted'));
@@ -137,7 +142,18 @@ export function historyView(api:HarborApi){
       }
       for(const entry of p.entries){
         const row=make('div','','history-row');
-        row.append(make('span',entry.text),make('span',time(entry.at)+(typeof entry.elapsedMs==='number'?' · '+(entry.elapsedMs<1000?entry.elapsedMs+' ms':(entry.elapsedMs/1000).toFixed(1)+' s'):''),'muted'));events.append(row);
+        row.append(make('span',entry.text));
+        if(entry.playback){
+          const {file,offsetMs}=entry.playback;
+          const seconds=Math.floor(offsetMs/1000);
+          const stamp=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+          const jump=button('▶ '+stamp,()=>play(file,Math.max(0,offsetMs-(entry.elapsedMs??0)-250)));
+          jump.setAttribute('aria-label','Play '+entry.text+' at '+stamp);
+          jump.classList.add('history-jump');
+          row.append(jump);
+        }
+        row.append(make('span',time(entry.at)+(typeof entry.elapsedMs==='number'?' · '+(entry.elapsedMs<1000?entry.elapsedMs+' ms':(entry.elapsedMs/1000).toFixed(1)+' s'):''),'muted'));
+        events.append(row);
       }
       if(!events.querySelector('div') && !p.next)events.append(make('p','No actions recorded.','muted'));
       more.replaceChildren();

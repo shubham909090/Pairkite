@@ -2,8 +2,32 @@ use crate::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::io::Write;
 use tempfile::NamedTempFile;
+fn tick() -> u64 {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    ORIGIN
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
 const WEBM: &[u8] = &[0x1a, 0x45, 0xdf, 0xa3];
 const PHOTO: &[u8] = &[0xff, 0xd8, 0xff];
+fn video_extension(header: &[u8]) -> Result<&'static str> {
+    if header.starts_with(WEBM) {
+        return Ok("webm");
+    }
+    ensure!(
+        header.len() >= 12 && &header[4..8] == b"ftyp",
+        "Unexpected video format"
+    );
+    Ok("mp4")
+}
+pub(super) fn partial(dir: &Path) -> Result<NamedTempFile> {
+    Ok(tempfile::Builder::new()
+        .prefix(".zoop-transfer-")
+        .suffix(".part")
+        .rand_bytes(24)
+        .tempfile_in(dir)?)
+}
 fn handle(v: &V) -> Result<String> {
     let id = string(v);
     ensure!(
@@ -55,7 +79,12 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
     ensure!(matches!(action, "photo" | "point" | "clip"));
     let mut clean = r.clone();
     clean.as_object_mut().unwrap().remove("savePhoto");
+    if action == "clip" {
+        clean["format"] = json!("mp4");
+        clean["avcSamples"] = json!(true);
+    }
     let first = send(app, epoch, clean).await?;
+    let samples = action == "clip" && first["format"] == "avc1";
     if action == "point" {
         return Ok(first);
     }
@@ -65,6 +94,10 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
     let mut result = json!({"ok":true});
     if photo {
         ensure!(
+            r.get("windowId").is_none() || first["windowId"] == r["windowId"],
+            "Foreground changed"
+        );
+        ensure!(
             bytes.starts_with(PHOTO)
                 && ["width", "height"]
                     .iter()
@@ -73,7 +106,7 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
         result = json!({"ok":true,"frame":id,"width":first["width"],"height":first["height"],"clickable":first["clickable"]==true,"windowId":first["windowId"],"jpeg":first["data"]})
     } else {
         let count = first["parts"].as_u64().context("Missing clip length")?;
-        ensure!((1..=22).contains(&count) && bytes.starts_with(WEBM));
+        ensure!((1..=22).contains(&count) && (samples || video_extension(&bytes).is_ok()));
         for i in 1..count {
             let next = send(
                 app,
@@ -89,7 +122,7 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
     let c = state.lock().unwrap();
     ensure!(epoch == c.epoch);
     if !photo || r["savePhoto"] == true {
-        let dir = if role == Role::Local {
+        let dir = if role == Role::Local && photo {
             dirs::download_dir()
                 .context("Downloads unavailable")?
                 .join("Zoop")
@@ -101,14 +134,33 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
         let path = dir.join(format!(
             "Pairkite-{}.{}",
             uuid::Uuid::new_v4(),
-            if photo { "jpg" } else { "webm" }
+            if photo {
+                "jpg"
+            } else if samples {
+                "mp4"
+            } else {
+                video_extension(&bytes)?
+            }
         ));
-        let mut file = NamedTempFile::new_in(dir)?;
-        file.write_all(&bytes)?;
+        let mut file = if role == Role::Local && photo {
+            NamedTempFile::new_in(dir)?
+        } else {
+            partial(&dir)?
+        };
+        if samples {
+            let mut mux = movie::Mux::new(file.reopen()?)?;
+            mux.push(&bytes)?;
+            let ms = mux.finish()?;
+            ensure!(ms <= 19_000, "Invalid clip duration");
+            result["elapsedMs"] = json!(ms);
+            result["bytes"] = json!(file.as_file().metadata()?.len());
+        } else {
+            file.write_all(&bytes)?;
+        }
         file.persist_noclobber(&path)?;
         result["path"] = json!(path);
     }
-    let _ = c.history.log(action, true);
+    let _ = c.history.log(action, true, c.recorder.marker());
     Ok(result)
 }
 struct Movie {
@@ -116,6 +168,7 @@ struct Movie {
     frame: String,
     path: PathBuf,
     file: NamedTempFile,
+    mux: Option<movie::Mux>,
     bytes: usize,
     start: u64,
     paused: Option<u64>,
@@ -129,9 +182,19 @@ pub struct Recorder {
     last: V,
 }
 impl Recorder {
+    pub fn marker(&self) -> V {
+        let Some(m) = self
+            .active
+            .as_ref()
+            .filter(|m| !m.frame.is_empty() && m.stop.is_none() && m.paused.is_none())
+        else {
+            return V::Null;
+        };
+        json!({"base":m.path.file_stem().and_then(|s|s.to_str()),"offsetMs":tick().saturating_sub(m.start+m.held)})
+    }
     fn status(&self) -> V {
         if let Some(m) = &self.active {
-            return json!({"recording":true,"paused":m.paused.is_some(),"bytes":m.bytes,"elapsedMs":m.paused.unwrap_or_else(now).saturating_sub(m.start+m.held)});
+            return json!({"recording":true,"paused":m.paused.is_some(),"bytes":m.bytes,"elapsedMs":m.stop.or(m.paused).unwrap_or_else(tick).saturating_sub(m.start+m.held)});
         }
         if self.last.is_object() {
             self.last.clone()
@@ -146,16 +209,42 @@ impl Recorder {
             return;
         }
         if held {
-            m.paused.get_or_insert_with(now);
+            m.paused.get_or_insert_with(tick);
         } else if let Some(t) = m.paused.take() {
-            m.held += now().saturating_sub(t)
+            m.held += tick().saturating_sub(t)
         }
         emit(app, "video:state", self.status())
     }
     pub fn finish(&mut self, app: &App, interrupted: bool) {
+        if self.finalize(interrupted) {
+            emit(app, "video:state", self.last.clone())
+        }
+    }
+    fn finalize(&mut self, interrupted: bool) -> bool {
         let mut status = self.status();
-        let Some(m) = self.active.take() else { return };
-        let saved = m.bytes > 0 && m.file.persist_noclobber(&m.path).is_ok();
+        let Some(mut m) = self.active.take() else {
+            return false;
+        };
+        let valid = if interrupted || m.bytes == 0 {
+            false
+        } else if let Some(mux) = m.mux.take() {
+            if let Ok(ms) = mux.finish() {
+                status["elapsedMs"] = json!(ms);
+                status["bytes"] = json!(
+                    m.file
+                        .as_file()
+                        .metadata()
+                        .map(|meta| meta.len())
+                        .unwrap_or(0)
+                );
+                true
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        let saved = valid && m.file.persist_noclobber(&m.path).is_ok();
         if saved {
             status["path"] = json!(m.path)
         }
@@ -163,18 +252,21 @@ impl Recorder {
         status["paused"] = json!(false);
         status["interrupted"] = json!(interrupted || !saved);
         self.last = status;
-        emit(app, "video:state", self.last.clone())
+        true
     }
     fn append(&mut self, v: &V) -> Result<bool> {
         let m = self.active.as_mut().context("Recording stopped")?;
-        ensure!(m.next <= 10000 && v["index"] == m.next && v["done"].is_boolean());
+        ensure!(m.next <= 100000 && v["index"] == m.next && v["done"].is_boolean());
         let data = chunk(v, 262144)?;
-        ensure!(
-            data.is_empty() || m.bytes > 0 || data.starts_with(WEBM),
-            "Unexpected video format"
-        );
+        if m.mux.is_none() && m.bytes == 0 && !data.is_empty() {
+            m.path.set_extension(video_extension(&data)?);
+        }
         ensure!(m.bytes + data.len() <= 512 * 1024 * 1024);
-        m.file.write_all(&data)?;
+        if let Some(mux) = &mut m.mux {
+            mux.push(&data)?
+        } else {
+            m.file.write_all(&data)?
+        }
         m.bytes += data.len();
         m.next += 1;
         Ok(v["done"] == true)
@@ -197,15 +289,20 @@ pub async fn command(app: &App, role: Role, action: &str) -> Result<V> {
                     id,
                     frame: String::new(),
                     path: dir.join(format!("Pairkite-{}.webm", uuid::Uuid::new_v4())),
-                    file: NamedTempFile::new_in(dir)?,
+                    file: partial(&dir)?,
+                    mux: None,
                     bytes: 0,
-                    start: now(),
+                    start: tick(),
                     paused: None,
                     held: 0,
                     stop: None,
                     next: 0,
                 });
-                (c.epoch, id, json!({"op":"visual","action":"beginVideo"}))
+                (
+                    c.epoch,
+                    id,
+                    json!({"op":"visual","action":"beginVideo","format":"mp4","avcSamples":true}),
+                )
             }
             "stop" => {
                 let epoch = c.epoch;
@@ -213,7 +310,7 @@ pub async fn command(app: &App, role: Role, action: &str) -> Result<V> {
                     return Ok(c.recorder.status());
                 };
                 ensure!(m.stop.is_none() && !m.frame.is_empty());
-                m.stop = Some(now());
+                m.stop = Some(tick());
                 (
                     epoch,
                     m.id,
@@ -232,7 +329,13 @@ pub async fn command(app: &App, role: Role, action: &str) -> Result<V> {
         }
         let result = result.and_then(|v| {
             if action == "start" {
-                handle(&v["frame"])
+                let frame = handle(&v["frame"])?;
+                if v["format"] == "avc1" {
+                    let m = c.recorder.active.as_mut().context("Recording ended")?;
+                    m.path.set_extension("mp4");
+                    m.mux = Some(movie::Mux::new(m.file.reopen()?)?);
+                }
+                Ok(frame)
             } else {
                 Ok(String::new())
             }
@@ -245,7 +348,9 @@ pub async fn command(app: &App, role: Role, action: &str) -> Result<V> {
             }
         };
         if action == "start" {
-            c.recorder.active.as_mut().unwrap().frame = frame;
+            let m = c.recorder.active.as_mut().unwrap();
+            m.frame = frame;
+            m.start = tick();
             emit(app, "video:state", c.recorder.status());
             tokio::spawn(pull(app.clone(), id));
             return Ok(c.recorder.status());
@@ -273,7 +378,7 @@ async fn pull(app: App, id: u64) {
             let Some(m) = c.recorder.active.as_ref().filter(|m| m.id == id) else {
                 return;
             };
-            if now().saturating_sub(m.start) > 3610000 {
+            if tick().saturating_sub(m.start) > 3610000 {
                 c.recorder.finish(&app, true);
                 return;
             }
@@ -296,7 +401,9 @@ async fn pull(app: App, id: u64) {
         match result.and_then(|v| c.recorder.append(&v)) {
             Ok(false) => {}
             r => {
-                c.recorder.finish(&app, r.is_err());
+                let interrupted =
+                    r.is_err() || c.recorder.active.as_ref().is_none_or(|m| m.stop.is_none());
+                c.recorder.finish(&app, interrupted);
                 return;
             }
         }
@@ -312,8 +419,9 @@ fn ordered_transfer() -> Result<()> {
             frame: "f".into(),
             path: tmp.path().join("test.webm"),
             file: NamedTempFile::new_in(tmp.path())?,
+            mux: None,
             bytes: 0,
-            start: now(),
+            start: tick(),
             paused: None,
             held: 0,
             stop: None,
@@ -354,5 +462,95 @@ fn ordered_transfer() -> Result<()> {
             .status()?;
         ensure!(status.success(), "Playback decode failed");
     }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn fixture_transfer(bytes: &[u8], path: &Path) -> Result<()> {
+    let file = partial(path.parent().context("output")?)?;
+    let mux = Some(movie::Mux::new(file.reopen()?)?);
+    let mut recorder = Recorder {
+        active: Some(Movie {
+            id: 1,
+            frame: "fixture".into(),
+            path: path.to_owned(),
+            file,
+            mux,
+            bytes: 0,
+            start: tick(),
+            paused: None,
+            held: 0,
+            stop: None,
+            next: 0,
+        }),
+        last: V::Null,
+    };
+    assert!(recorder.marker()["offsetMs"].is_number());
+    let chunks = bytes.chunks(113);
+    let count = chunks.len();
+    for (i, data) in chunks.enumerate() {
+        let last = i + 1 == count;
+        if last {
+            recorder.active.as_mut().unwrap().stop = Some(tick());
+        }
+        let v = json!({"index":i,"data":STANDARD.encode(data),"done":last});
+        assert_eq!(recorder.append(&v)?, last);
+        assert!(recorder.append(&v).is_err());
+    }
+    assert!(recorder.marker().is_null());
+    assert!(recorder.finalize(false));
+    assert_eq!(recorder.status()["interrupted"], false);
+    assert_eq!(recorder.status()["path"], json!(path));
+    println!(
+        "Transferred {count} fragments, duration {} ms",
+        recorder.status()["elapsedMs"]
+    );
+    Ok(())
+}
+
+#[test]
+fn actual_container_and_hold_clock() -> Result<()> {
+    assert_eq!(video_extension(WEBM)?, "webm");
+    assert_eq!(video_extension(b"\x00\x00\x00\x18ftypisom")?, "mp4");
+    assert!(video_extension(b"fake").is_err());
+    let dir = tempfile::tempdir()?;
+    let file = partial(dir.path())?;
+    let mut recorder = Recorder {
+        active: Some(Movie {
+            id: 1,
+            frame: "fixture".into(),
+            path: dir.path().join("movie.webm"),
+            file,
+            mux: None,
+            bytes: 0,
+            start: 100,
+            paused: Some(400),
+            held: 50,
+            stop: None,
+            next: 0,
+        }),
+        last: V::Null,
+    };
+    assert!(recorder.marker().is_null());
+    assert_eq!(recorder.status()["elapsedMs"], 250);
+    let m = recorder.active.as_mut().unwrap();
+    m.paused = None;
+    m.held += 200;
+    m.stop = Some(800);
+    assert!(recorder.marker().is_null());
+    assert_eq!(recorder.status()["elapsedMs"], 450);
+    recorder.append(
+        &json!({"index":0,"data":STANDARD.encode(b"\x00\x00\x00\x18ftypisom"),"done":false}),
+    )?;
+    assert!(
+        recorder
+            .active
+            .as_ref()
+            .unwrap()
+            .path
+            .ends_with("movie.mp4")
+    );
+    assert!(recorder.finalize(true));
+    assert_eq!(fs::read_dir(dir.path())?.count(), 0);
     Ok(())
 }

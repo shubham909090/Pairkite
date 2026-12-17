@@ -41,10 +41,18 @@ test('records in background across chunks, finalizes after stop, preserves timin
   assert.equal(result.interrupted,false);
   assert.equal(host.recording,false);
   assert.deepEqual(readFileSync(result.path!),Buffer.concat([video,Buffer.from('tail')]));
+  assert.equal(host.allowed,true);
+  assert.equal((await start()).recording,true);
+  assert.ok(push());
+  await turn();
+  const second=await receiver.stop();
+  assert.notEqual(second.path,result.path);
+  assert.equal(second.interrupted,false);
+  host.allow(false);
   await assert.rejects(start(),/Allow recording/);
   h.end();
   const page=h.allow(id,true);
-  assert.equal(page.media.length,1);
+  assert.equal(page.media.length,2);
   assert.ok(page.entries.some(r=>r.elapsedMs===43));
   assert.ok(page.entries.some(r=>r.video===page.media[0].name));
   h.clear(id);
@@ -120,6 +128,8 @@ test('takeover freezes a pull and give back continues the same WebM without a se
   const session=h.current!;
   h.end();
   assert.equal(h.allow(session,true).media.length,1);
+  assert.equal(host.allowed,true);
+  host.reset();
   assert.equal(host.allowed,false);
 });
 
@@ -154,4 +164,33 @@ test('when a chunk is in flight at takeover only its unacknowledged index can be
   assert.equal(host.recording,false);
   assert.equal(host.allowed,false);
   await assert.rejects(host.run({...req,index:1}),/interrupted/);
+});
+
+test('revocation during the final drain wins over a clean stop and invalidates the old handle',async t=>{
+  const {host}=setup(t);
+  host.allow(true);
+  const started=await host.run({op:'visual',action:'beginVideo'});
+  assert.ok('frame' in started && started.frame);
+  const frame=started.frame;
+  await host.run({op:'visual',action:'endVideo',frame});
+  host.allow(false);
+  await assert.rejects(host.run({op:'visual',action:'readVideo',frame,index:0}),/interrupted/);
+  await assert.rejects(host.run({op:'visual',action:'beginVideo'}),/Allow recording/);
+  host.allow(true);
+  const next=await host.run({op:'visual',action:'beginVideo'});
+  assert.ok('frame' in next && next.frame!==frame);
+  assert.equal(host.push(frame,'done'),false);
+  assert.equal(host.recording,true);
+});
+
+test('unsolicited encoder completion does not grant another recording',async t=>{
+  const {host}=setup(t);
+  host.allow(true);
+  const started=await host.run({op:'visual',action:'beginVideo'});
+  assert.ok('frame' in started && started.frame);
+  const frame=started.frame;
+  host.push(frame,'done');
+  await host.run({op:'visual',action:'endVideo',frame});
+  await host.run({op:'visual',action:'readVideo',frame,index:0});
+  assert.equal(host.allowed,false);
 });

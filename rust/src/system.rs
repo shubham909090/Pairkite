@@ -2,7 +2,7 @@ use crate::*;
 use std::sync::atomic::{AtomicU8, Ordering};
 static EVENTS: AtomicU8 = AtomicU8::new(0);
 pub fn safe() -> bool {
-    EVENTS.load(Ordering::Acquire) & 3 == 0
+    EVENTS.load(Ordering::Acquire) == 0
 }
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
@@ -138,7 +138,17 @@ pub fn poll(app: &App, c: &mut Core) {
     if !unlocked() {
         EVENTS.fetch_or(1, Ordering::Release);
     }
-    let events = EVENTS.swap(0, Ordering::AcqRel);
+    // Do not clear the fast denial flag before cancelled work sees revocation.
+    let events = EVENTS.load(Ordering::Acquire);
+    if events == 0 {
+        return;
+    }
+    if events & 1 != 0
+        || (events & 2 != 0 && matches!(c.s.role, Role::Host | Role::Local) && !c.s.owner)
+    {
+        c.engine.revoke();
+    }
+    EVENTS.fetch_and(!events, Ordering::AcqRel);
     if events & 4 != 0 {
         c.recorder.finish(app, true);
         c.capture.stop(app);
@@ -152,7 +162,10 @@ pub fn poll(app: &App, c: &mut Core) {
             emit(app, "host:forceEnd", V::Null);
             emit(app, "locked", V::Null)
         }
-    } else if events & 2 != 0 && c.s.role == Role::Host && !c.s.owner {
+    } else if events & 2 != 0 && matches!(c.s.role, Role::Host | Role::Local) && !c.s.owner {
+        if c.s.role == Role::Local {
+            c.recorder.handoff(app, true)
+        }
         c.capture.handoff(app, true);
         c.s.owner = true;
         c.s.turn = json!(uuid::Uuid::new_v4().to_string());
@@ -167,5 +180,21 @@ pub fn poll(app: &App, c: &mut Core) {
             c.end(app);
             emit(app, "host:forceEnd", V::Null)
         }
+    }
+}
+
+// Called on a blocking worker immediately before handing a shortcut to the
+// native backend. Absence of accessibility evidence always denies the key.
+pub fn keyboard_target(pid: u32, wid: usize) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn zoop_can_type(pid: u32, wid: u32) -> i32;
+        }
+        u32::try_from(wid).is_ok_and(|id| unsafe { zoop_can_type(pid, id) == 1 })
+    }
+    #[cfg(windows)]
+    {
+        unlocked() && windows::keyboard_target(pid, wid).unwrap_or(false)
     }
 }

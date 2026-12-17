@@ -8,6 +8,7 @@ function encode(data: Uint8Array) {
   return btoa(s);
 }
 export class Media {
+  private format?: 'avc1' | 'mp4';
   private stream: VideoStream;
   private pending?: { id: string; finish: (data: any) => void };
   private clip?: { frame: string; bytes: Uint8Array; index: number };
@@ -15,7 +16,7 @@ export class Media {
     private emit: Emit,
     changed: () => void,
   ) {
-    this.stream = new VideoStream((action, id) => emit('visual:video', { action, id }), changed);
+    this.stream = new VideoStream((action, id) => emit('visual:video', { action, id, format: this.format }), changed);
   }
   hold(held: boolean) {
     this.pending?.finish(null);
@@ -36,7 +37,16 @@ export class Media {
     if (this.pending?.id === id) this.pending.finish(data);
   }
   async run(r: any) {
-    if (['beginVideo', 'readVideo', 'endVideo'].includes(r.action)) return this.stream.run(r);
+    const format = r.format === 'mp4' ? (r.avcSamples === true ? 'avc1' : 'mp4') : undefined;
+    if (r.action === 'beginVideo') {
+      if (this.pending || this.stream.recording) throw Error('Already recording');
+      this.format = format;
+      return {...await this.stream.run(r), format: this.format};
+    }
+    if (r.action === 'readVideo' || r.action === 'endVideo') {
+      const result = await this.stream.run(r);
+      return 'done' in result && result.done ? {...result, clean:this.stream.allowed} : result;
+    }
     if (this.pending) throw Error('Capture busy');
     if (r.action === 'part') {
       const c = this.clip;
@@ -57,7 +67,7 @@ export class Media {
           resolve(data);
         },
       };
-      this.emit('visual:take', { ...r, id, seconds: r.seconds ?? 5 });
+      this.emit('visual:take', { ...r, format, id, seconds: r.seconds ?? 5 });
     });
     if (!data) throw Error('Capture failed');
     if (r.action === 'point') return { match: data.match === true };
@@ -69,6 +79,7 @@ export class Media {
     return {
       ok: true,
       frame: id,
+      format: data.format,
       parts: Math.ceil(data.bytes.length / CHUNK),
       data: encode(data.bytes.subarray(0, CHUNK)),
     };

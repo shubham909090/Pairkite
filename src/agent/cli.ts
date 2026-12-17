@@ -1,6 +1,7 @@
 // `Pairkite --cli <command> [args]` for agents and people who prefer a shell
 // over MCP. Prints JSON on stdout (markdown for `guide`); exits non-zero on failure.
 
+import { parseEngineRequest } from '../shared/protocol';
 import type { LocalRequest } from './tools';
 
 /** `guide` is answered locally (no connection needed); everything else goes to the window. */
@@ -18,7 +19,9 @@ export const CLI_USAGE = `Zoop agent CLI
   --cli launch <installed app name>  open an app, then list windows
   --cli window <action> <windowId>  focus, minimize or restore one window
   --cli surface <name>              open start-menu, taskbar or notification-center
-  --cli batch '<JSON array>' [--wait-for TEXT]   UI steps and optional final snapshot
+  --cli batch focus w-1 press w-1 ctrl+l find w-1 Address   one trip, up to 12 steps
+  --cli batch click REF wait-for w-1 "Ready"   repeat reads only, never actions
+  --cli batch '<JSON array>' [--wait-for TEXT]   same queue, optional final snapshot
   --cli press <windowId> <combo>    send a shortcut to one app instance
   --cli scroll <ref> <direction> [amount]   up/down/left/right, 1–30
   --cli right-click <ref>           open a control's context menu
@@ -34,6 +37,7 @@ export const CLI_USAGE = `Zoop agent CLI
                                     the one matching window; if several match,
                                     nothing is read and candidates are listed
         --deep for partial pages     allow extra time to identify controls
+        --visual-fallback: save an all-display photo if one foreground window lacks matching controls (Share screens required)
         snapshot filters: --interactive (only controls with refs)
                           --query TEXT  --role ROLE
   --cli click [--verify] [--expect TEXT] <ref>
@@ -54,10 +58,10 @@ export const CLI_USAGE = `Zoop agent CLI
 `;
 
 const VALUE_OPTIONS = new Set(['app', 'title', 'query', 'role', 'expect']);
-const FLAG_OPTIONS = new Set(['group', 'interactive', 'verify', 'deep']);
+const FLAG_OPTIONS = new Set(['group', 'interactive', 'verify', 'deep','visual-fallback']);
 const ALLOWED: Record<string, string[]> = {
   windows: ['app', 'title', 'group'],
-  snapshot: ['app', 'title', 'deep', 'interactive', 'query', 'role'],
+  snapshot: ['visual-fallback','app', 'title', 'deep', 'interactive', 'query', 'role'],
   click: ['verify', 'expect', 'interactive', 'query', 'role'],
   'set-value': ['verify', 'expect', 'interactive', 'query', 'role'],
 };
@@ -81,7 +85,8 @@ function splitOptions(command: string, args: string[], leadingOnly: boolean): { 
     if (!allowed.includes(name)) throw new Error(`Unknown option --${name} for ${command}.\n\n${CLI_USAGE}`);
     if (FLAG_OPTIONS.has(name)) {
       if (eq >= 0) throw new Error(`--${name} takes no value.`);
-      options[name] = true;
+      if(name==='visual-fallback'){options.visualFallback=true;options.savePhoto=true;}
+      else options[name] = true;
     } else if (VALUE_OPTIONS.has(name)) {
       const value = eq >= 0 ? arg.slice(eq + 1) : args[++i];
       if (value === undefined) throw new Error(`--${name} needs a value.`);
@@ -89,6 +94,39 @@ function splitOptions(command: string, args: string[], leadingOnly: boolean): { 
     }
   }
   return { options, rest };
+}
+
+// Fixed arity keeps quoted values opaque, including text that looks like more steps.
+// Compile the whole sequence before sending anything. The host validates it again.
+function shortBatch(args: string[]): LocalRequest {
+  const steps: Record<string, unknown>[] = [];
+  let waitFor: string | undefined;
+  let index = 0;
+  function take() {
+    if (index >= args.length) throw Error('Incomplete batch step. Quote each text value as one argument.');
+    return args[index++];
+  }
+  while (index < args.length) {
+    const op = take();
+    switch (op) {
+      case 'focus': case 'restore': case 'minimize':
+        steps.push({op:'window', action:op, windowId:take()}); break;
+      case 'press': steps.push({op, windowId:take(), key:take()}); break;
+      case 'click': case 'right-click':
+        steps.push({op:op === 'click' ? op : 'rightClick', ref:take()}); break;
+      case 'set-value': steps.push({op:'setValue', ref:take(), text:take()}); break;
+      case 'scroll': steps.push({op, ref:take(), direction:take(), amount:Number(take())}); break;
+      case 'windows': steps.push({op}); break;
+      case 'snapshot': case 'find': case 'wait-for': {
+        const windowId = take();
+        if (op === 'wait-for') waitFor = take();
+        steps.push({op:'snapshot', windowId, ...(op === 'find' ? {query:take()} : {})});
+        break;
+      }
+      default: throw Error('Unknown batch step. Try batch focus w-1 press w-1 ctrl+l find w-1 Address.');
+    }
+  }
+  return {kind:'engine', request:parseEngineRequest({op:'batch', steps, waitFor})};
 }
 
 export function parseCliArgs(args: string[]): CliCommand {
@@ -133,6 +171,7 @@ export function parseCliArgs(args: string[]): CliCommand {
       return {kind:'engine',request:{op:'surface',surface:rest[0]}};
     case 'batch':
       need(1);
+      if (!rest[0].trimStart().startsWith('[')) return shortBatch(rest);
       if (rest.length!==1 && (rest.length!==3 || rest[1]!=='--wait-for')) throw Error('Use batch JSON [--wait-for TEXT].');
       return {kind:'engine', request:{op:'batch',steps:JSON.parse(rest[0]),waitFor:rest[2]}};
     case 'press':

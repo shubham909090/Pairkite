@@ -5,7 +5,7 @@ function base64(bytes:Uint8Array){
 }
 import type { VisualRequest } from '../shared/extra';
 
-// The owner grants a single recording. No disk writes on the shared computer.
+// Consent lasts only for the current screen share. No disk writes on the shared computer.
 // One outstanding pull bounds both traffic and the host's memory on slow links.
 const CHUNK = 192 * 1024;
 const MAX_QUEUED = 3 * 1024 * 1024;
@@ -13,17 +13,19 @@ type Stream = {
   id: string; queue: Uint8Array[]; bytes: number; index: number;
   epoch:number; held?:boolean; retry?:boolean;
   last?:{index:number;data:string;done:boolean};
-  started: boolean; stopping: boolean; ended: boolean;
+  started: boolean; stopping: boolean; ended: boolean; requestedStop?: boolean;
   wake?: () => void; watchdog?: NodeJS.Timeout; limit?: NodeJS.Timeout;
 };
 
 export class VideoStream {
   private armed = false;
   private stream?: Stream;
-  constructor(private signal: (action: 'start' | 'stop' | 'reset', id: string) => void,
+  constructor(private signal: (action: 'start' | 'stop' | 'reset' | 'finished', id: string) => void,
               private changed: () => void) {}
   get allowed() { return this.armed; }
-  get recording() { return !!this.stream && !this.stream.ended; }
+  // Keep the indicator until the final bytes have drained. This also avoids
+  // briefly telling the helper that recording permission has been revoked.
+  get recording() { return !!this.stream; }
 
   // Keep the same encoder and one-hour limit. The helper may have lost the
   // response to its last pull when control changed, so keep just that chunk.
@@ -46,15 +48,16 @@ export class VideoStream {
     if (this.stream) throw Error('Already recording.');
     this.armed = true;
   }
-  reset() {
-    this.armed = false;
+  reset() { this.release(false); }
+  private release(keepConsent: boolean) {
+    this.armed = keepConsent;
     const s = this.stream;
     this.stream = undefined;
     if (!s) return;
     clearTimeout(s.limit);
     clearTimeout(s.watchdog);
     s.wake?.();
-    this.signal('reset', s.id);
+    this.signal(keepConsent ? 'finished' : 'reset', s.id);
     this.changed();
   }
   private watch(s: Stream, ms=15000) {
@@ -108,7 +111,12 @@ export class VideoStream {
     }
     const s = this.stream;
     if (!s || req.frame !== s.id || !s.started || s.held) throw Error('Recording stopped or interrupted.');
-    if (req.action === 'endVideo') { this.finish(s); return {ok:true}; }
+    if (req.action === 'endVideo') {
+      // A timeout or failed encoder must never be mistaken for a normal stop.
+      if (!s.ended && !s.stopping) s.requestedStop = true;
+      this.finish(s);
+      return {ok:true};
+    }
     if (req.action !== 'readVideo' || s.wake) throw Error('Out of order video request.');
     if (s.retry && s.last && req.index===s.last.index) {
       s.retry=false;
@@ -124,7 +132,9 @@ export class VideoStream {
     const bytes = s.queue.shift();
     s.bytes -= bytes?.length ?? 0;
     const done = s.ended && !s.queue.length;
-    if (done) this.reset();
+    // Only retain permission after draining a clean, explicitly stopped stream.
+    // Revocation clears this.stream and invalidates all in-flight reads.
+    if (done) this.release(s.requestedStop === true);
     return s.last={index:s.index-1, done, data:bytes?base64(bytes):''};
   }
 }

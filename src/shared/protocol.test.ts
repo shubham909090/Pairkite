@@ -224,3 +224,18 @@ test('frame reader bounds untrusted input', () => {
     for (let i = 0; i < 1_600; i++) reader.push(`p1:${i}:1600:${chunk}`);
   }, /too large/);
 });
+
+test('video negotiation keeps legacy requests and scopes targeted photos', () => {
+  for (const action of ['beginVideo','clip']) {
+    const wire = {op:'visual',action,...(action==='clip'?{seconds:3}:{})};
+    assert.deepEqual(parseEngineRequest(wire),wire);
+    assert.deepEqual(parseEngineRequest({...wire,avcSamples:true}),wire);
+    assert.deepEqual(parseEngineRequest({...wire,format:'avc1'}),wire);
+    const mp4 = {...wire,format:'mp4'};
+    assert.deepEqual(parseEngineRequest(mp4),mp4);
+    assert.deepEqual(parseEngineRequest({...mp4,avcSamples:true}),{...mp4,avcSamples:true});
+  }
+  const photo={op:'visual',action:'photo',windowId:'w-1'};
+  assert.deepEqual(parseEngineRequest({...photo,savePhoto:true}),photo);
+  for (const windowId of [1,'','w-1/w-2','w-1\n']) assert.throws(()=>parseEngineRequest({...photo,windowId}));
+});

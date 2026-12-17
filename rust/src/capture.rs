@@ -9,6 +9,7 @@ pub struct Capture {
     pub ready: bool,
     pub recording: bool,
     pub allowed: bool,
+    stopping: bool,
     pub frame: Option<(String, u64, V)>,
     pub generation: u64,
 }
@@ -44,15 +45,25 @@ impl Capture {
             self.stop(app)
         }
     }
+    fn complete(&mut self, clean: bool) {
+        self.allowed = clean && self.stopping && self.ready && self.recording;
+        self.stopping = false;
+        self.recording = false;
+    }
     pub fn authorize(&mut self, r: &V, interact: bool) -> Result<()> {
         ensure!(self.ready, "Share screens first");
         match string(&r["action"]) {
             "beginVideo" => {
                 ensure!(self.allowed && !self.recording, "Allow recording first");
                 self.allowed = false;
+                self.stopping = false;
                 self.recording = true
             }
-            "readVideo" | "endVideo" => ensure!(self.recording, "Recording inactive"),
+            "readVideo" => ensure!(self.recording, "Recording inactive"),
+            "endVideo" => {
+                ensure!(self.recording && !self.stopping, "Recording inactive");
+                self.stopping = true;
+            }
             "clip" => {
                 ensure!(!self.recording && (1..=15).contains(&r["seconds"].as_u64().unwrap_or(5)))
             }
@@ -140,26 +151,53 @@ pub async fn pixels(app: &App) -> Result<V> {
     ensure!(system::safe() && c.epoch == epoch && generation == c.capture.generation);
     Ok(json!(STANDARD.encode(bytes)))
 }
+fn foreground(windows: &[V], target: Option<&V>) -> Result<V> {
+    let mut focused = windows.iter().filter(|w| w["focused"] == true);
+    let win = focused.next();
+    let unique = focused.next().is_none();
+    ensure!(
+        win.is_none_or(|w| !engine::protected(w)),
+        "Protected prompt. Hand control to the owner."
+    );
+    if let Some(target) = target {
+        ensure!(
+            target
+                .as_str()
+                .is_some_and(|s| s.starts_with("w-") && s.len() <= 22)
+                && unique
+                && win.is_some_and(|w| w["windowId"] == *target
+                    && !string(&w["app"]).is_empty()
+                    && w["pid"].as_u64().is_some_and(|n| n > 0))
+                && windows.iter().filter(|w| w["windowId"] == *target).count() == 1,
+            "Visual fallback needs the intended foreground window"
+        );
+    }
+    Ok(if unique {
+        win.cloned().unwrap_or_default()
+    } else {
+        V::Null
+    })
+}
 pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Result<V> {
     let state = app.state::<State>();
     let action = string(&r["action"]);
     let _input = if matches!(action, "point" | "photo") {
-        Some(engine.input.lock().await)
+        Some(engine.exclusive().await)
     } else {
         None
     };
+    {
+        let c = state.lock().unwrap();
+        ensure!(c.epoch == epoch && c.capture.ready, "Share screens first");
+    }
     let win = if matches!(action, "point" | "photo") {
-        let list = engine.run(&json!({"op":"windows"})).await?;
-        list["windows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|w| w["focused"] == true)
-            .cloned()
-            .unwrap_or_default()
+        foreground(&engine.live_windows().await?, r.get("windowId"))?
     } else {
         V::Null
     };
+    if action == "point" {
+        ensure!(!win.is_null(), "Foreground changed");
+    }
     let (pending, generation, layout, interact) = {
         let mut c = state.lock().unwrap();
         ensure!(c.epoch == epoch);
@@ -193,17 +231,28 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
             c.epoch == epoch && generation == c.capture.generation && system::safe(),
             "Sharing changed"
         );
-        if action == "beginVideo" || action == "readVideo" {
-            if reply.is_err() || reply.as_ref().is_ok_and(|v| v["done"] == true) {
-                c.capture.recording = false
+        if matches!(action, "beginVideo" | "readVideo" | "endVideo") {
+            let finished = reply.is_err() || reply.as_ref().is_ok_and(|v| v["done"] == true);
+            if finished {
+                c.capture.complete(
+                    reply
+                        .as_ref()
+                        .is_ok_and(|v| v["done"] == true && v["clean"] == true),
+                );
             }
-            c.sync_screen(app)?;
+            if finished || action == "beginVideo" {
+                c.sync_screen(app)?;
+            }
         }
     }
     let mut v = reply?;
     if action == "photo" {
+        if let Some(target) = r.get("windowId") {
+            let after = foreground(&engine.live_windows().await?, Some(target))?;
+            ensure!(after == win, "Foreground changed during capture");
+        }
         let mut c = state.lock().unwrap();
-        ensure!(c.epoch == epoch && c.capture.generation == generation);
+        ensure!(system::safe() && c.epoch == epoch && c.capture.generation == generation);
         ensure!(v["width"] == layout["width"] && v["height"] == layout["height"]);
         v["clickable"] = json!(interact && !win.is_null());
         v["windowId"] = win["windowId"].clone();
@@ -271,5 +320,38 @@ fn permissions() {
     assert!(c.authorize(&start, true).is_err());
     c.allowed = true;
     assert!(c.authorize(&start, true).is_ok());
-    assert!(c.authorize(&start, true).is_err())
+    assert!(c.authorize(&start, true).is_err());
+    let stop = json!({"action":"endVideo"});
+    c.authorize(&stop, true).unwrap();
+    c.complete(true);
+    assert_eq!(c.state(), "recording-allowed");
+    c.authorize(&start, true).unwrap();
+    c.complete(true); // unsolicited completion
+    assert!(c.authorize(&start, true).is_err());
+    c.allowed = true;
+    c.authorize(&start, true).unwrap();
+    c.authorize(&stop, true).unwrap();
+    c.recording = false; // revoke during drain
+    c.complete(true);
+    assert!(!c.allowed);
+}
+#[test]
+fn fallback_target() -> Result<()> {
+    let target = json!("w-1");
+    let intended = json!({"windowId":"w-1","focused":true,"app":"Browser","pid":42});
+    assert_eq!(
+        foreground(std::slice::from_ref(&intended), Some(&target))?,
+        intended
+    );
+    for wrong in [
+        json!([]),
+        json!([intended, intended]),
+        json!([intended,{"windowId":"w-2","focused":true}]),
+        json!([{"windowId":"w-2","focused":true,"app":"Browser","pid":42}]),
+        json!([{"windowId":"w-1","focused":true,"app":"Browser"}]),
+        json!([{"windowId":"w-1","focused":true,"app":"SecurityAgent","pid":42}]),
+    ] {
+        assert!(foreground(wrong.as_array().unwrap(), Some(&target)).is_err());
+    }
+    Ok(())
 }

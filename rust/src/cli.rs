@@ -4,6 +4,77 @@ const GUIDE: &str = include_str!("../../skills/pairkite/SKILL.md");
 fn protocol() -> V {
     serde_json::from_str(include_str!("../bin/protocol.json")).unwrap()
 }
+fn batch(args: &[&str]) -> Result<V> {
+    let mut r = json!({"op":"batch"});
+    if args
+        .first()
+        .is_some_and(|s| s.trim_start().starts_with('['))
+    {
+        r["steps"] = serde_json::from_str(args[0])?;
+        if args.len() > 1 {
+            ensure!(args.len() == 3 && args[1] == "--wait-for");
+            r["waitFor"] = json!(args[2]);
+        }
+    } else {
+        let mut steps = vec![];
+        let mut tokens = args.iter().copied();
+        while let Some(op) = tokens.next() {
+            ensure!(steps.len() < 12, "Maximum 12 steps");
+            let mut take = || tokens.next().context("Missing batch argument");
+            let step = match op {
+                "focus" | "restore" | "minimize" => {
+                    json!({"op":"window","action":op,"windowId":take()?})
+                }
+                "press" => json!({"op":"press","windowId":take()?,"key":take()?}),
+                "click" | "right-click" => {
+                    json!({"op":if op=="click"{"click"}else{"rightClick"},"ref":take()?})
+                }
+                "set-value" => json!({"op":"setValue","ref":take()?,"text":take()?}),
+                "scroll" => {
+                    json!({"op":"scroll","ref":take()?,"direction":take()?,"amount":take()?.parse::<u32>()?})
+                }
+                "windows" => json!({"op":"windows"}),
+                "snapshot" | "find" | "wait-for" => {
+                    let mut s = json!({"op":"snapshot","windowId":take()?});
+                    if op == "find" {
+                        s["query"] = json!(take()?)
+                    }
+                    if op == "wait-for" {
+                        r["waitFor"] = json!(take()?)
+                    }
+                    s
+                }
+                _ => bail!("Unsupported batch step"),
+            };
+            steps.push(step);
+        }
+        r["steps"] = json!(steps);
+    }
+    engine::validate_batch(&r)?;
+    Ok(json!({"kind":"engine","request":r}))
+}
+#[test]
+fn shorthand() -> Result<()> {
+    let a = batch(&[
+        "focus", "w-1", "press", "w-1", "ctrl+l", "find", "w-1", "Address",
+    ])?;
+    assert_eq!(a["request"]["steps"][2]["query"], "Address");
+    let b = batch(&[
+        "set-value",
+        "@abc:e1",
+        "--literal click",
+        "wait-for",
+        "w-1",
+        "Ready",
+    ])?;
+    assert_eq!(b["request"]["steps"][0]["text"], "--literal click");
+    assert_eq!(b["request"]["waitFor"], "Ready");
+    assert!(batch(&["focus", "w-1", "press", "w-1"]).is_err());
+    assert!(batch(&["windows", "focus", "w-1"]).is_err());
+    assert!(batch(&["click", "@abc:e1", "press", "w-1", "invalid"]).is_err());
+    assert!(batch(&["focus", "w-1"].repeat(13)).is_err());
+    Ok(())
+}
 fn parse(args: &[String]) -> Result<V> {
     let (cmd, rest) = args.split_first().context("Missing command")?;
     let mut a = Vec::new();
@@ -21,13 +92,19 @@ fn parse(args: &[String]) -> Result<V> {
                 .map_or((&arg[2..], None), |(k, v)| (k, Some(v)));
             let allowed = match cmd.as_str() {
                 "windows" => "app title group",
-                "snapshot" => "app title interactive query role deep",
+                "snapshot" => "app title interactive query role deep visual-fallback",
                 _ => "verify expect interactive query role",
             };
             ensure!(
                 allowed.split_whitespace().any(|k| k == key),
                 "Invalid option"
             );
+            if key == "visual-fallback" {
+                ensure!(v.is_none());
+                r["visualFallback"] = json!(true);
+                r["savePhoto"] = json!(true);
+                continue;
+            }
             r[key] = if matches!(key, "group" | "interactive" | "verify" | "deep") {
                 ensure!(v.is_none());
                 json!(true)
@@ -109,14 +186,7 @@ fn parse(args: &[String]) -> Result<V> {
             r["key"] = json!(get(1)?);
             cmd
         }
-        "batch" => {
-            r["steps"] = serde_json::from_str(get(0)?)?;
-            if a.len() > 1 {
-                ensure!(a.len() == 3 && a[1] == "--wait-for");
-                r["waitFor"] = json!(a[2])
-            }
-            cmd
-        }
+        "batch" => return batch(&a),
         "shell" => {
             r["action"] = json!(get(0)?);
             if let Some(id) = a.get(1) {
@@ -312,4 +382,15 @@ fn verbatim() {
         parse(&["local", "set-value", "--verify", "@aaa:e1", "--abc"].map(String::from)).unwrap();
     assert_eq!(r["command"]["request"]["text"], "--abc");
     assert_eq!(r["command"]["request"]["verify"], true)
+}
+#[test]
+fn scoped_visual_option() -> Result<()> {
+    let req =
+        parse(&["snapshot", "w-1", "--query", "Ready", "--visual-fallback"].map(String::from))?;
+    assert_eq!(
+        req["request"],
+        json!({"op":"snapshot","windowId":"w-1","query":"Ready","visualFallback":true,"savePhoto":true})
+    );
+    assert!(parse(&["click", "@abc:e1", "--visual-fallback"].map(String::from)).is_err());
+    Ok(())
 }

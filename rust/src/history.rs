@@ -27,6 +27,24 @@ fn header(id: &str) -> Result<V> {
     s["interrupted"] = json!(s["ended"].is_null());
     Ok(s)
 }
+// Called only after acquiring the exclusive profile lock. Do not follow
+// links, remove arbitrary temporary files, or touch exports outside History.
+pub fn recover_transfers() -> Result<()> {
+    let partial = regex::Regex::new(r"^\.zoop-transfer-[A-Za-z0-9]{24}\.part$")?;
+    for entry in fs::read_dir(root()?)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || header(&entry.file_name().to_string_lossy()).is_err() {
+            continue;
+        }
+        for f in fs::read_dir(entry.path())? {
+            let f = f?;
+            if f.file_type()?.is_file() && partial.is_match(&f.file_name().to_string_lossy()) {
+                fs::remove_file(f.path())?;
+            }
+        }
+    }
+    Ok(())
+}
 impl History {
     pub fn media(&self) -> Result<PathBuf> {
         dir(string(
@@ -50,7 +68,7 @@ impl History {
         }
         Ok(())
     }
-    pub fn log(&self, op: &str, ok: bool) -> Result<()> {
+    pub fn log(&self, op: &str, ok: bool, marker: V) -> Result<()> {
         if let Some(v) = &self.current {
             let path = dir(string(&v["id"]))?.join("activity.jsonl");
             let mut opts = fs::OpenOptions::new();
@@ -66,7 +84,7 @@ impl History {
             writeln!(
                 opts.open(path)?,
                 "{}",
-                json!({"at":now(),"text":format!("{}{}",if ok{""}else{"Failed · "},op)})
+                json!({"at":now(),"marker":marker,"text":format!("{}{}",if ok{""}else{"Failed · "},op)})
             )?
         }
         Ok(())
@@ -100,10 +118,34 @@ impl History {
             if f.file_type()?.is_file()
                 && name
                     .strip_prefix("Pairkite-")
-                    .and_then(|s| s.strip_suffix(".jpg").or_else(|| s.strip_suffix(".webm")))
+                    .and_then(|s| {
+                        s.strip_suffix(".jpg")
+                            .or_else(|| s.strip_suffix(".webm").or_else(|| s.strip_suffix(".mp4")))
+                    })
                     .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok())
             {
                 media.push(json!({"name":name,"at":f.metadata()?.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_millis(),"path":f.path()}))
+            }
+        }
+        // Only finalized movies in this session may back a seek link.
+        let videos: HashMap<_, _> = media
+            .iter()
+            .filter_map(|m| {
+                let file = string(&m["name"]);
+                Some((
+                    file.strip_suffix(".mp4")
+                        .or_else(|| file.strip_suffix(".webm"))?,
+                    file,
+                ))
+            })
+            .collect();
+        for row in entries.iter_mut().filter_map(V::as_object_mut) {
+            row.remove("playback");
+            if let Some(marker) = row.remove("marker")
+                && let Some(file) = videos.get(string(&marker["base"]))
+                && let Some(ms) = marker["offsetMs"].as_u64().filter(|n| *n <= 3_610_000)
+            {
+                row.insert("playback".into(), json!({"file":file,"offsetMs":ms}));
             }
         }
         for rows in [&mut entries, &mut media] {
@@ -161,6 +203,8 @@ impl History {
                 let name = string(&a[1]);
                 let ext = if name.ends_with(".jpg") {
                     ".jpg"
+                } else if name.ends_with(".mp4") {
+                    ".mp4"
                 } else {
                     ".webm"
                 };
@@ -177,7 +221,7 @@ impl History {
                     let mut file = fs::File::open(path)?;
                     let offset = a[2].as_u64().context("Missing offset")?;
                     ensure!(
-                        ext == ".webm"
+                        matches!(ext, ".webm" | ".mp4")
                             && file.metadata()?.len() <= 512 * 1024 * 1024
                             && offset <= file.metadata()?.len()
                     );

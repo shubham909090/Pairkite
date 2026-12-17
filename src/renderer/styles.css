@@ -756,3 +756,5 @@ button:active:not(:disabled) { transform:scale(.985); }
 .history-row > button:first-child { display: flex; align-items: center; gap: 10px; }
 .history-video video { display: block; width: 100%; max-height: 48vh; background: black; border-radius: 12px; }
 .history-video select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+
+.history-jump { flex-shrink: 0; margin-left: auto; font-variant-numeric: tabular-nums; }

@@ -109,7 +109,7 @@ const api = {
   visual: {
     allowVideo:(on:boolean)=>invoke('visual:allowVideo',on),
     videoData:(id:string,data:unknown)=>invoke('visual:videoData',id,data) as Promise<boolean>,
-    onVideo:(fn:(event:{id:string;action:'start'|'stop'|'reset'})=>void)=>on('visual:video',fn),
+    onVideo:(fn:(event:{id:string;format?:'avc1'|'mp4';action:'start'|'stop'|'reset'|'finished'})=>void)=>on('visual:video',fn),
     command:(action:'start'|'stop'|'status')=>invoke('video:command',action) as Promise<VideoStatus>,
     onStatus:(fn:(state:VideoStatus)=>void)=>on('video:state',fn),
     arm:()=>invoke('visual:arm') as Promise<import('../shared/screens').ScreenLayout>,

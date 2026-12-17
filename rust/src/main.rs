@@ -18,6 +18,7 @@ mod engine;
 mod history;
 mod ipc;
 mod migration;
+mod movie;
 mod recording;
 mod relay;
 mod setup;
@@ -321,6 +322,7 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             expires: now() + 1800000,
             ..Default::default()
         };
+        system::presence(&app, true);
         if let Err(e) = c.banner(&app) {
             c.end(&app);
             return Err(e);
@@ -361,11 +363,9 @@ async fn agent(app: App, raw: &V) -> Result<V> {
         }
     }
     if !local && req["kind"] == "history" {
-        return state
-            .lock()
-            .unwrap()
-            .history
-            .agent(req["offset"].as_u64().unwrap_or(0));
+        let c = state.lock().unwrap();
+        ensure!(system::safe() && !c.s.owner && !c.s.paused, "Access paused");
+        return c.history.agent(req["offset"].as_u64().unwrap_or(0));
     }
     ensure!(req["kind"] == "engine");
     if req["request"]["op"] == "visual" {
@@ -398,6 +398,20 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
     let state = app.state::<State>();
     let r = if ch == "step" { &a[1] } else { &a[0] };
     let op = string(&r["op"]);
+    if ch == "step" && op == "visual" {
+        let role = {
+            let c = state.lock().unwrap();
+            ensure!(
+                c.pending
+                    .get(&a[0].as_u64().context("Missing request")?)
+                    .is_some_and(|(k, _)| *k == "workspace")
+            );
+            ensure!(matches!(c.s.role, Role::Local | Role::Helper));
+            ensure!(r["action"] == "photo" && r["windowId"].is_string());
+            c.s.role
+        };
+        return recording::receive(app, role, r).await;
+    }
     let (engine, epoch, remote, review) = {
         let mut c = state.lock().unwrap();
         let role = if ch == "step" {
@@ -442,7 +456,7 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
     };
     let c = state.lock().unwrap();
     ensure!(epoch == c.epoch, "Session changed. Do not replay.");
-    if op != "visual" && c.history.log(op, v.is_ok()).is_err() {
+    if op != "visual" && c.history.log(op, v.is_ok(), c.recorder.marker()).is_err() {
         emit(app, "history:warning", V::Null)
     }
     emit(
@@ -789,7 +803,7 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                 if helper {
                     c.s.screen = if owner { json!("off") } else { a[2].clone() }
                 }
-                if role == Role::Host {
+                if matches!(role, Role::Host | Role::Local) {
                     system::presence(app, !owner)
                 }
                 if !helper {
@@ -990,6 +1004,34 @@ fn start() -> Result<()> {
             let a = app.handle().clone();
             let ep = tauri::async_runtime::block_on(ipc::serve(a.clone(), dir))?;
             a.state::<State>().lock().unwrap().endpoint = Some(ep);
+            #[cfg(windows)]
+            {
+                let display_app = a.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(750)).await;
+                        let state = display_app.state::<State>();
+                        let (layout, generation) = {
+                            let c = state.lock().unwrap();
+                            if !c.capture.ready {
+                                continue;
+                            }
+                            (c.capture.layout.clone(), c.capture.generation)
+                        };
+                        let same = tokio::task::spawn_blocking(move || {
+                            capture::arm().is_ok_and(|v| v == layout)
+                        })
+                        .await
+                        .unwrap_or(false);
+                        let mut c = state.lock().unwrap();
+                        if !same && c.capture.generation == generation {
+                            c.recorder.finish(&display_app, true);
+                            c.capture.stop(&display_app);
+                            let _ = c.sync_screen(&display_app);
+                        }
+                    }
+                });
+            }
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_millis(75)).await;
@@ -1086,12 +1128,28 @@ mod tests {
     fn history_lifetime() -> Result<()> {
         let mut h = history::History::default();
         h.begin("Synthetic")?;
-        h.log("setValue", true)?;
+        let dir = h.media()?;
+        let (_, orphan) = recording::partial(&dir)?.keep()?;
+        let other = dir.join("unrelated.part");
+        fs::write(&other, b"untouched")?;
+        history::recover_transfers()?;
+        assert!(!orphan.exists() && other.exists());
+        let base = format!("Pairkite-{}", uuid::Uuid::new_v4());
+        fs::write(h.media()?.join(format!("{base}.mp4")), b"fixture")?;
+        h.log("setValue", true, json!({"base":base,"offsetMs":2345}))?;
+        h.log("click", true, json!({"base":"absent","offsetMs":45}))?;
         h.end()?;
         let id = h.handle("history:list", &json!([]))?[0]["id"].clone();
         assert!(h.agent(0).is_err());
         h.handle("history:allow", &json!([id, true]))?;
         assert_eq!(h.agent(0)?["entries"][0]["text"], "setValue");
+        let page = h.agent(0)?;
+        assert_eq!(
+            page["entries"][0]["playback"],
+            json!({"file":format!("{base}.mp4"),"offsetMs":2345})
+        );
+        assert!(page["entries"][1].get("playback").is_none());
+        assert!(page["entries"][0].get("marker").is_none());
         h.revoke();
         assert!(h.agent(0).is_err());
         assert!(h.handle("history:clear", &json!(["../"])).is_err());

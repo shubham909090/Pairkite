@@ -74,6 +74,7 @@ const ready = tauri.event.listen('zoop', async ({ payload: { channel, data } }: 
         call('step', data.id, step).catch((e: any) => {
           throw Error(String(e));
         }),
+        (windowId) => call('step', data.id, {op:'visual',action:'photo',windowId,savePhoto:data.request.request.savePhoto===true}),
       );
       await call('answer', data.id, result);
     } catch (e) {
@@ -113,7 +114,7 @@ export const ipcRenderer = {
         parts.push(data);
         offset += data.length;
       }
-      return URL.createObjectURL(new Blob(parts, { type: 'video/webm' }));
+      return URL.createObjectURL(new Blob(parts, { type: String(args[1]).endsWith('.mp4') ? 'video/mp4' : 'video/webm' }));
     }
     if (channel === 'visual:deliver') return media.deliver(args[0], args[1]);
     if (channel === 'visual:videoData') return media.push(args[0], args[1]);

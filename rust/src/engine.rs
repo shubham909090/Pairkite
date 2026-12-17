@@ -13,7 +13,13 @@ use tokio::{
 pub struct Engine {
     binary: PathBuf,
     pool: Semaphore,
-    pub input: AsyncMutex<()>,
+    scopes: Mutex<HashMap<String, String>>,
+    inventory: tokio::sync::RwLock<()>,
+    reads: AsyncMutex<Option<(Instant, Vec<V>)>>,
+    list_home: std::sync::OnceLock<TempDir>,
+    #[cfg(test)]
+    keyboard: fn(u32, usize) -> bool,
+    input: AsyncMutex<()>,
     terminal: AsyncMutex<()>,
     windows: Mutex<VecDeque<(String, Arc<AsyncMutex<Window>>)>>,
     cancel: watch::Sender<bool>,
@@ -30,6 +36,12 @@ impl Engine {
         Self {
             binary,
             pool: Semaphore::new(3),
+            scopes: Default::default(),
+            inventory: Default::default(),
+            reads: Default::default(),
+            list_home: Default::default(),
+            #[cfg(test)]
+            keyboard: system::keyboard_target,
             input: AsyncMutex::new(()),
             terminal: AsyncMutex::new(()),
             windows: Mutex::default(),
@@ -213,6 +225,41 @@ impl Engine {
         }
         Ok(wins)
     }
+    pub async fn exclusive(
+        &self,
+    ) -> (
+        tokio::sync::MutexGuard<'_, ()>,
+        tokio::sync::RwLockWriteGuard<'_, ()>,
+    ) {
+        let guard = self.input.lock().await;
+        let exclusive = self.inventory.write().await;
+        self.reads.lock().await.take();
+        (guard, exclusive)
+    }
+
+    pub async fn live_windows(&self) -> Result<Vec<V>> {
+        self.check()?;
+        if self.list_home.get().is_none() {
+            let _ = self.list_home.set(tempfile::tempdir()?);
+        }
+        self.list(self.list_home.get().unwrap().path()).await
+    }
+
+    // Share only an enumeration that was in flight when this read began.
+    // Inputs always re-list independently, never through this path.
+    async fn read_list(&self) -> Result<Vec<V>> {
+        let requested = Instant::now();
+        let mut current = self.reads.lock().await;
+        self.check()?;
+        if let Some((finished, rows)) = &*current
+            && *finished > requested
+        {
+            return Ok(rows.clone());
+        }
+        let rows = self.live_windows().await?;
+        *current = Some((Instant::now(), rows.clone()));
+        Ok(rows)
+    }
     async fn one(&self, r: &V) -> Result<V> {
         self.check()?;
         let op = string(&r["op"]);
@@ -250,12 +297,12 @@ impl Engine {
         }
         let _permit = self.pool.acquire().await?;
         if matches!(op, "windows" | "status" | "surface") {
-            let dir = tempfile::tempdir()?;
             if op == "windows" {
-                let mut wins = self.list(dir.path()).await?;
+                let mut wins = self.read_list().await?;
                 wins.truncate(100);
                 return Ok(json!({"ok":true,"windows":wins}));
             }
+            let dir = tempfile::tempdir()?;
             if op == "surface" {
                 let s = string(&r["surface"]);
                 ensure!(matches!(
@@ -286,9 +333,22 @@ impl Engine {
         let (id, slot) = {
             let mut slots = self.windows.lock().unwrap();
             if by_ref {
+                let sid = reference
+                    .strip_prefix('@')
+                    .and_then(|v| v.split_once(":e"))
+                    .context("Bad reference (STALE_REF)")?
+                    .0;
+                let scopes = self.scopes.lock().unwrap();
+                let key = scopes
+                    .get(sid)
+                    .context("Take a fresh snapshot (STALE_REF)")?;
+                ensure!(
+                    !key.is_empty(),
+                    "Conflicting snapshot IDs (AMBIGUOUS_TARGET)"
+                );
                 slots
                     .iter()
-                    .find(|(_, s)| s.try_lock().is_ok_and(|w| w.refs.contains(reference)))
+                    .find(|(k, _)| k == key)
                     .cloned()
                     .context("Take a fresh snapshot (STALE_REF)")?
             } else {
@@ -312,22 +372,37 @@ impl Engine {
         };
         let mut w = slot.lock().await;
         if by_ref {
-            ensure!(w.refs.contains(reference), "Stale reference")
+            ensure!(
+                w.refs.contains(reference),
+                "Take a fresh snapshot (STALE_REF)"
+            )
         }
         if w.home.is_none() {
             w.home = Some(tempfile::tempdir()?)
         }
         let home = w.home.as_ref().unwrap().path().to_owned();
-        let wins = self.list(&home).await?;
+        let wins = if op == "snapshot" {
+            self.read_list().await?
+        } else {
+            self.list(&home).await?
+        };
         let win = unique(&wins, &id)?;
         let owner = (
             win["pid"].as_u64().unwrap(),
             string(&win["app"]).to_string(),
         );
         if w.owner.as_ref().is_some_and(|o| o != &owner) {
+            if op == "snapshot" {
+                w.owner = None;
+            }
             w.refs.clear();
-            w.owner = None;
             bail!("Window changed. Inspect again.")
+        }
+        if op != "snapshot" {
+            ensure!(
+                !protected(win),
+                "Protected prompt. Hand control to the owner."
+            );
         }
         w.owner = Some(owner.clone());
         let selector = format!("--window-id={id}");
@@ -352,9 +427,21 @@ impl Engine {
                     && d["window"].get("pid").is_none_or(|pid| pid == owner.0),
                 "Unproven window identity"
             );
-            let after = self.list(&home).await?;
+            let after = self.read_list().await?;
             let again = unique(&after, &id)?;
             ensure!(again["pid"] == owner.0 && again["app"] == owner.1);
+            {
+                let mut scopes = self.scopes.lock().unwrap();
+                ensure!(
+                    scopes.len() < 65536,
+                    "Snapshot budget exhausted. Start a new session."
+                );
+                if let Some(prior) = scopes.get_mut(sid) {
+                    prior.clear();
+                    bail!("Snapshot ID reused. Inspect again (AMBIGUOUS_TARGET)")
+                }
+                scopes.insert(sid.into(), id.clone());
+            }
             let mut controls = vec![];
             flatten(
                 &d["tree"],
@@ -368,8 +455,24 @@ impl Engine {
                 },
                 &string(&r["query"]).to_lowercase(),
             );
+            let thin = controls.is_empty()
+                || d["identity_unproven"] == true
+                || (browser(&owner.1)
+                    && d["complete"] != true
+                    && controls.iter().all(|c| {
+                        matches!(
+                            string(&c["role"]).to_ascii_lowercase().as_str(),
+                            "toolbar" | "tab" | "menubar" | "window" | "group"
+                        )
+                    }));
+            if thin {
+                w.refs.clear();
+                for c in &mut controls {
+                    c.as_object_mut().unwrap().remove("ref");
+                }
+            }
             return Ok(
-                json!({"ok":true,"windowId":id,"snapshotId":sid,"title":win["title"],"app":win["app"],"complete":d["complete"]==true&&controls.len()<600,"identityUnproven":d["identity_unproven"]==true,"controls":controls}),
+                json!({"ok":true,"batchVerify":true,"contentMissing":thin,"next":if thin{"Check the exact window and refresh a scoped snapshot. Only use a fresh photo with approved screen sharing. Never guess a target."}else{"Use only refs from this snapshot."},"windowId":id,"snapshotId":sid,"title":win["title"],"app":win["app"],"complete":!thin&&d["complete"]==true&&controls.len()<600,"identityUnproven":d["identity_unproven"]==true,"controls":controls}),
             );
         }
         let d = match op {
@@ -381,6 +484,11 @@ impl Engine {
                     "restore" | "minimize" => act,
                     _ => bail!("Invalid action"),
                 };
+                if act == "focus" && focused(&wins, win) {
+                    return Ok(
+                        json!({"ok":true,"window":win,"windowId":id,"action":act,"alreadyFocused":true}),
+                    );
+                }
                 self.desktop(&home, &[command, &selector, "--headed"], "")
                     .await?;
                 for ms in [0, 100, 220] {
@@ -391,7 +499,7 @@ impl Engine {
                         state["pid"] == owner.0 && state["app"] == owner.1,
                         "Window changed"
                     );
-                    if (act == "focus" && state["focused"] == true)
+                    if (act == "focus" && focused(&after, state))
                         || (act != "focus" && state["minimized"] == (act == "minimize"))
                     {
                         return Ok(json!({"ok":true,"window":state,"windowId":id,"action":act}));
@@ -401,12 +509,29 @@ impl Engine {
             }
             "press" => {
                 let key = string(&r["key"]);
-                ensure!(Regex::new(r"^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$")?.is_match(key));
+                ensure!(valid_key(key), "Unsupported shortcut");
                 ensure!(
-                    win["focused"] == true
-                        && wins.iter().filter(|v| v["pid"] == owner.0).count() == 1,
-                    "Focus one unambiguous window"
+                    focused(&wins, win) && !owner.1.is_empty(),
+                    "Focus one unambiguous window. No key sent."
                 );
+                let pid = u32::try_from(owner.0)?;
+                let wid = id
+                    .strip_prefix("w-")
+                    .context("Invalid window")?
+                    .parse::<usize>()?;
+                #[cfg(test)]
+                let check = self.keyboard;
+                #[cfg(not(test))]
+                let check = system::keyboard_target;
+                ensure!(
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        tokio::task::spawn_blocking(move || check(pid, wid))
+                    )
+                    .await??,
+                    "Keyboard focus or field safety unverified. No key sent. Leave private entry and approvals to the owner."
+                );
+                self.check()?;
                 w.refs.clear();
                 self.desktop(&home, &["press", key, &selector], "").await?
             }
@@ -487,9 +612,12 @@ impl Engine {
             return crate::shell::run(&self.shell, r, &self.cancel).await;
         }
         if matches!(op, "status" | "windows" | "snapshot") {
+            let _reads = self.inventory.read().await;
             return self.one(r).await;
         }
-        let _guard = self.input.lock().await;
+        // A batch is one input turn. Its observations cannot share an inventory
+        // with concurrent requests on either side of an action.
+        let _guard = self.exclusive().await;
         if op != "batch" {
             return self.one(r).await;
         }
@@ -502,10 +630,13 @@ impl Engine {
             if s["op"] == "snapshot" && !wait.is_empty() {
                 s["query"] = json!(wait)
             }
-            let mut result = self
-                .one(&s)
-                .await
-                .map_err(|e| anyhow!("Stopped after {i} steps. Do not replay. {e}"))?;
+            let read_start = Instant::now();
+            let mut result = self.one(&s).await.map_err(|e| {
+                anyhow!(
+                    "Step {} failed after {i} completed. Do not replay. {e}",
+                    i + 1
+                )
+            })?;
             if result["delivery"] == "unknown" && i + 1 < steps.len() {
                 bail!("Uncertain delivery. Check state.")
             }
@@ -514,8 +645,15 @@ impl Engine {
                     if result["controls"].as_array().is_some_and(|a| !a.is_empty()) {
                         break;
                     }
+                    if read_start.elapsed() + Duration::from_millis(delay)
+                        > Duration::from_millis(1500)
+                    {
+                        break;
+                    }
                     tokio::time::sleep(Duration::from_millis(delay)).await;
-                    result = self.one(&s).await?
+                    result = self.one(&s).await.map_err(|e| {
+                        anyhow!("Observation failed. Do not replay prior actions. {e}")
+                    })?
                 }
             }
             results.push(result)
@@ -563,21 +701,105 @@ pub fn validate_command(s: &str) -> Result<()> {
     );
     Ok(())
 }
-fn validate_batch(r: &V) -> Result<&Vec<V>> {
+fn focused(wins: &[V], target: &V) -> bool {
+    target["focused"] == true
+        && target["minimized"] != true
+        && wins.iter().filter(|w| w["focused"] == true).count() == 1
+}
+pub fn protected(w: &V) -> bool {
+    let app = string(&w["app"]).to_lowercase();
+    matches!(
+        app.trim_end_matches(".exe"),
+        "securityagent"
+            | "security agent"
+            | "authorizationhost"
+            | "credentialsuibroker"
+            | "credentialuibroker"
+            | "consent"
+            | "logonui"
+            | "windows security"
+            | "system settings"
+            | "keychain access"
+            | "passwords"
+    ) || [
+        "windows security",
+        "user account control",
+        "enter your password",
+        "authentication required",
+        "sign in to your account",
+        "verify your identity",
+    ]
+    .iter()
+    .any(|n| string(&w["title"]).to_lowercase().contains(n))
+}
+fn browser(app: &str) -> bool {
+    matches!(
+        app.to_lowercase().trim_end_matches(".exe"),
+        "google chrome"
+            | "chrome"
+            | "microsoft edge"
+            | "msedge"
+            | "chromium"
+            | "safari"
+            | "brave"
+            | "firefox"
+    )
+}
+fn valid_key(key: &str) -> bool {
+    static KEY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$").unwrap()
+    });
+    KEY.is_match(key)
+}
+pub fn validate_batch(r: &V) -> Result<&Vec<V>> {
     let a = r["steps"].as_array().context("Missing steps")?;
     ensure!((1..=12).contains(&a.len()) && r.to_string().len() <= 32768);
     for (i, s) in a.iter().enumerate() {
+        let id = valid_id(string(&s["windowId"]));
+        let reference = string(&s["ref"]);
+        let valid_ref = reference
+            .strip_prefix('@')
+            .and_then(|v| v.rsplit_once(":e"))
+            .is_some_and(|(sid, n)| {
+                (3..=64).contains(&sid.len())
+                    && sid
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                    && (1..=7).contains(&n.len())
+                    && n.bytes().all(|b| b.is_ascii_digit())
+            });
+        let final_read = i + 1 == a.len();
         ensure!(
-            matches!(
-                string(&s["op"]),
-                "click" | "setValue" | "scroll" | "rightClick" | "press" | "window"
-            ) || (i + 1 == a.len() && matches!(string(&s["op"]), "snapshot" | "windows")),
-            "Invalid batch"
-        )
+            match string(&s["op"]) {
+                "click" | "rightClick" => valid_ref,
+                "setValue" =>
+                    valid_ref
+                        && s["text"]
+                            .as_str()
+                            .is_some_and(|v| v.len() <= 131072 && !v.contains('\0')),
+                "scroll" =>
+                    valid_ref
+                        && matches!(string(&s["direction"]), "up" | "down" | "left" | "right")
+                        && (1..=30).contains(&s["amount"].as_u64().unwrap_or(0)),
+                "window" => id && matches!(string(&s["action"]), "focus" | "restore" | "minimize"),
+                "press" => id && valid_key(string(&s["key"])),
+                "snapshot" =>
+                    id && final_read
+                        && s.get("query").is_none_or(|q| q
+                            .as_str()
+                            .is_some_and(|v| !v.is_empty() && v.chars().count() <= 200)),
+                "windows" => final_read,
+                _ => false,
+            },
+            "Invalid batch step {}",
+            i + 1
+        );
     }
     if let Some(v) = r.get("waitFor") {
         ensure!(
             a.last().unwrap()["op"] == "snapshot"
+                && a.last().unwrap().get("query").is_none()
+                && a.last().unwrap()["deep"] != true
                 && !string(v).trim().is_empty()
                 && string(v).len() <= 200
         )
@@ -810,3 +1032,7 @@ esac
     e.run(&json!({"op":"click","ref":"@snap2A:e1"})).await?;
     Ok(())
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "fixture.rs"]
+mod fixture;

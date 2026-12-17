@@ -53,6 +53,7 @@ pub async fn serve(app: App, dir: PathBuf) -> Result<Endpoint> {
             "Agent endpoint already active"
         );
     }
+    history::recover_transfers()?;
     let token = hex::encode(rand::random::<[u8; 32]>());
     let id = uuid::Uuid::new_v4();
     #[cfg(unix)]

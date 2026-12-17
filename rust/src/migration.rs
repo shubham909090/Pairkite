@@ -53,7 +53,7 @@ pub fn import(src: &Path, dst: &Path) -> Result<()> {
         ensure!(old.symlink_metadata()?.is_dir());
         let new = stage.path().join("History-v1");
         fs::create_dir(&new)?;
-        let media = regex::Regex::new(r"^Pairkite-[0-9a-f-]{36}\.(jpg|webm)$")?;
+        let media = regex::Regex::new(r"^Pairkite-[0-9a-f-]{36}\.(jpg|webm|mp4)$")?;
         for e in fs::read_dir(old)? {
             let e = e?;
             let id = e

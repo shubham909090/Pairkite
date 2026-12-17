@@ -67,3 +67,40 @@ pub fn launch(name: &str) -> Result<V> {
         .spawn()?;
     Ok(json!({"ok":true,"app":name}))
 }
+
+pub fn keyboard_target(pid: u32, wid: usize) -> Result<bool> {
+    use ::windows::Win32::{
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize,
+        },
+        UI::{
+            Accessibility::{CUIAutomation, IUIAutomation},
+            WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId},
+        },
+    };
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() }
+        }
+    }
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        let _com = Apartment;
+        let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let focused = ui.GetFocusedElement()?;
+        if focused.CurrentIsPassword()?.as_bool() || focused.CurrentProcessId()? as u32 != pid {
+            return Ok(false);
+        }
+        let hwnd = GetForegroundWindow();
+        let mut actual = 0;
+        let mut name = [0; 256];
+        let n = GetClassNameW(hwnd, &mut name);
+        Ok(n > 0
+            && String::from_utf16_lossy(&name[..n as usize]) != "#32770"
+            && hwnd.0 as usize == wid
+            && GetWindowThreadProcessId(hwnd, Some(&mut actual)) != 0
+            && actual == pid)
+    }
+}

@@ -33,3 +33,39 @@ int zoop_confirm(const char *text) {
     [alert addButtonWithTitle:@"Add Zoop"];
     return alert.runModal == NSAlertSecondButtonReturn;
 }
+
+// Refuse ambiguous, protected and modal targets. Never read the focused value.
+static id zoop_attr(AXUIElementRef element, CFStringRef name) {
+    CFTypeRef result = NULL;
+    if (AXUIElementCopyAttributeValue(element, name, &result) != kAXErrorSuccess) return nil;
+    return CFBridgingRelease(result);
+}
+int zoop_can_type(unsigned int pid, unsigned int wid) {
+    @autoreleasepool {
+        if (!AXIsProcessTrusted() || !pid || !wid) return 0;
+        AXUIElementRef sys = AXUIElementCreateSystemWide();
+        AXUIElementSetMessagingTimeout(sys, 0.4);
+        id focused = zoop_attr(sys,kAXFocusedUIElementAttribute);
+        CFRelease(sys);
+        if (!focused || CFGetTypeID((__bridge CFTypeRef)focused)!=AXUIElementGetTypeID()) return 0;
+        AXUIElementRef elem = (__bridge AXUIElementRef)focused;
+        pid_t actual = 0;
+        if (AXUIElementGetPid(elem,&actual)!=kAXErrorSuccess || actual!=(pid_t)pid) return 0;
+        NSString *role = zoop_attr(elem,kAXRoleAttribute);
+        NSString *sub = zoop_attr(elem,kAXSubroleAttribute);
+        if (!role || [sub isEqual:@"AXSecureTextField"] || [role isEqual:@"AXSecureTextField"]) return 0;
+        id win = zoop_attr(elem,kAXWindowAttribute);
+        if (!win || CFGetTypeID((__bridge CFTypeRef)win)!=AXUIElementGetTypeID()) return 0;
+        AXUIElementRef window = (__bridge AXUIElementRef)win;
+        if ([zoop_attr(window,kAXModalAttribute) boolValue] ||
+            ![zoop_attr(window,kAXSubroleAttribute) isEqual:@"AXStandardWindow"]) return 0;
+        NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+        for (NSDictionary *item in rows) {
+            if ([item[(id)kCGWindowLayer] intValue]!=0) continue;
+            return [item[(id)kCGWindowNumber] unsignedIntValue]==wid &&
+                   [item[(id)kCGWindowOwnerPID] unsignedIntValue]==pid &&
+                   NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==(pid_t)pid;
+        }
+        return 0;
+    }
+}
