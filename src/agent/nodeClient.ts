@@ -44,7 +44,7 @@ export async function run(...args:string[]) {
   const req=parseCliArgs(args);
   if(req.kind==='guide')return guideMarkdown();
   const data=await call(req);
-  if(req.kind==='engine' && req.request.op==='visual' && data && typeof data==='object')Reflect.deleteProperty(data,'jpeg');
+  if(req.kind==='engine' && ['visual','snapshot'].includes(String(req.request.op)) && data && typeof data==='object')Reflect.deleteProperty(data,'jpeg');
   return data;
 }
 async function main(args:string[]) {

@@ -50,16 +50,19 @@ export class LocalDesktop {
       if(!reply.ok)throw Error(reply.error);
       return reply.result;
     };
-    this.active++;
-    try{
-      if(req.request.op!=='visual')return await this.workspace.run(req,send);
+    const capture=async(raw:Record<string,unknown>)=>{
       if(this.capturing)throw Error('Another capture is active. Nothing was sent.');
-      const step=parseEngineRequest(req.request);
+      const step=parseEngineRequest({...raw,format:'mp4'});
       if(step.op!=='visual'||!['photo','point','clip'].includes(step.action))throw Error('Invalid local capture.');
       this.capturing=true;
       try{
         return await receiveCapture(step,await send(step),this.media,send,req.request.savePhoto===true);
       }finally{this.capturing=false}
+    };
+    this.active++;
+    try{
+      if(req.request.op==='visual')return await capture(req.request);
+      return await this.workspace.run(req,send,windowId=>capture({op:'visual',action:'photo',windowId}));
     }finally{this.active--}
   }
 }

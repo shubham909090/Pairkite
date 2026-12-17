@@ -62,9 +62,9 @@ On the computer receiving help, turn on **Share screens** at approval or during 
 
 Use 0.6.1 or later on both computers. Version 0.6.0 supports short clips only.
 
-1. The owner closes sensitive windows and selects **Allow recording** on the first approval screen. This also turns on **Share screens**. During a session, use **Share screens** (or **Share** on the small bar) to open these switches. This authorizes one recording of all displays, including notifications. Audio is excluded.
+1. The owner closes sensitive windows and selects **Allow recording** on the first approval screen. This also turns on **Share screens**. During a session, use **Share screens** (or **Share** on the small bar) to open these switches. The new session switch covers all displays, including notifications, without audio. The helper can stop and start separate videos until you turn it off or sharing ends. Hosts on 0.6.2 and earlier require fresh permission after every stop.
 2. The helper chooses **Record session** or runs `zoop record start`. Wait for the recording indicator. Use the desktop normally, including photos and visual input. The desktop app keeps recording after the command returns.
-3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History → Play video**. Use **Show file** to find the WebM for sharing. Only share it after reviewing the contents and getting permission.
+3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History → Play video**. Choose an activity timestamp to jump to that action. **Show file** reveals the original video. New builds prefer MP4 and use WebM when either side lacks support. Existing videos keep their format. Only share it after reviewing the contents and getting permission.
 
 **Take control** pauses the agent and disables the screen tracks. The system may still show its capture indicator because Zoop keeps the approved sources open. **Give back** restores sharing and resumes the same recording if it was running. Nothing during the pause is added to the video. To give back without sharing or recording, turn the corresponding switch off while paused. The owner can always use their own mouse and keyboard.
 
@@ -74,7 +74,7 @@ For local testing, approve `zoop local start`, turn on the same two switches and
 
 `record status` reports elapsed milliseconds and received bytes. The timer includes transfer time. Activity timings include the request and response, excluding the agent's thinking time. Playback offers 0.5× to 4× speeds. The video starts when capture begins, with no pre-roll.
 
-Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end after 30 minutes. A slow link can stop the recording early. The owner can stop at any time by turning off recording or sharing. Ending the session, losing the connection or changing displays stops capture. Only data already received may be saved as a partial file. A very short or interrupted video might not play. A stopped recording needs fresh approval.
+Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end after 30 minutes. A slow link can stop the recording early. The owner can stop at any time by turning off recording or sharing. Ending the session, losing the connection or changing displays stops capture. Only data already received may be saved as a partial file. A very short or interrupted video might not play. A normal helper stop saves the current video. It does not start a new one. An interrupted transfer or an expired limit can clear permission. Check the switch before recording again.
 
 ### Session history
 
@@ -107,7 +107,7 @@ An older preview can have the same name with a different signature. If relaunchi
 | An app closes as soon as the command finishes | The terminal cleans up background processes. Use `remote_launch` with the installed app name, then `remote_windows` to find its window. On Windows use the name shown in Start. |
 | Opening Start reports `POLICY_DENIED` | Update both computers to 0.5.0 or later. With **Use your apps** allowed, request `remote_surface` with `start-menu`. This opens the menu visibly. Leave Pairkite running as a normal user. |
 | The target app is buried or minimized | Read background windows directly. If a minimized window returns no controls, use `pairkite window restore <id>` and take a new snapshot. Use `window focus <id>` only for tasks that need the foreground. Never close someone’s work to clear space. |
-| A snapshot contains text but no picture | A snapshot lists controls. For a photo, the owner must first turn on **Share screens**. |
+| A snapshot contains text but no picture | A snapshot lists controls. With **Share screens** enabled, use `zoop snapshot w-1 --query Shipping --visual-fallback` to get a photo of all displays if the foreground window has no match. |
 | Several Mac windows share the same app name | Use the window ID and inspect the accessible document title before acting. Stop if you cannot confirm the intended window. |
 | A window has no controls | On a Mac, check Accessibility on the host. On Windows, use a normal, unlocked session. Some Chromium apps need a few seconds to publish their controls. A custom canvas or an elevated app may expose none. |
 | A field changed but the app did not react | Read another snapshot and confirm the effect with the host. Some apps depend on keyboard events. Avoid repeating an action that might have already submitted data. |

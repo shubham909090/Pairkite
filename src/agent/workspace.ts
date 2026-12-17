@@ -3,11 +3,11 @@
 // every step is one ordinary EngineRequest sent through `send`, so the host's
 // grants, stale-ref checks and activity log apply to each step as before.
 //
-// Requests with none of the extra fields pass through unchanged. Refusals and failed
-// actions are thrown as WorkspaceError (JSON message), so MCP and the CLI see an error. Nothing read
-// from a window is kept between calls; only snapshotId -> windowId ids are
-// remembered (for verify), and reset() forgets them when the session changes.
+// Keep only window ids and short keyed role/name digests for matching controls
+// after native ambiguity. Never cache field values, images or text between calls.
+// WorkspaceError carries structured recovery details through CLI and MCP.
 
+import {createHmac,randomBytes} from 'node:crypto';
 import { type EngineRequest, parseEngineRequest } from '../shared/protocol';
 import type { LocalRequest } from './tools';
 
@@ -17,7 +17,7 @@ type Control = { ref?: string; role?: string; name?: string; value?: string; des
 
 export const WORKSPACE_LIMITS = { windowIds: 5, candidates: 20, apps: 30, knownSnapshots: 64, responseChars: 900_000, filterChars: 200 };
 
-const EXTRA_FIELDS = ['app', 'title', 'group', 'windowIds', 'interactive', 'query', 'role', 'verify', 'expect'];
+const EXTRA_FIELDS = ['visualFallback', 'app', 'title', 'group', 'windowIds', 'interactive', 'query', 'role', 'verify', 'expect'];
 const REF_SNAPSHOT = /^@([A-Za-z0-9_-]{3,64}):e\d{1,7}$/;
 // Engine refusals raised before anything reaches the app (src/engine.ts).
 const NOT_SENT_CODES = new Set(['INVALID_REQUEST', 'INVALID_REF', 'STALE_REF', 'UNKNOWN_REF', 'TEXT_TOO_LARGE', 'DESKTOP_BUSY']);
@@ -127,14 +127,23 @@ type Win = { windowId: string; app: string; title: string; [k: string]: unknown 
 export class AgentWorkspace {
   private generation = 0;
   private snapshotWindows = new Map<string, string>();
+  private signatures = new Map<string, Map<string,string>>();
+  private batchVerify = new Set<string>();
+  private key = randomBytes(32);
+  private signature(c:Control) {
+    return createHmac('sha256',this.key).update(JSON.stringify([c.role,c.name])).digest('base64url').slice(0,16);
+  }
 
   /** Call when the session ends, pauses or changes: forgets ids and makes in-flight calls fail. */
   reset(): void {
     this.generation++;
     this.snapshotWindows.clear();
+    this.signatures.clear();
+    this.batchVerify.clear();
+    this.key=randomBytes(32);
   }
 
-  async run(local: LocalRequest, send: Send): Promise<unknown> {
+  async run(local: LocalRequest, send: Send, photo?: (windowId:string)=>Promise<unknown>): Promise<unknown> {
     if (local.kind !== 'engine') throw new Error('Unknown request');
     const raw = local.request;
     // "app" names the launch target. Only windows/snapshot use it as a filter.
@@ -149,6 +158,38 @@ export class AgentWorkspace {
       } catch (error) {
         // A pause or disconnect rejects in-flight requests: report the session change, never the step error.
         if (generation !== this.generation) throw new SessionChanged();
+        const failedStep=error instanceof Error && request.op==='batch' && Array.isArray(request.steps)
+          ? request.steps[Number(/^Step (\d+) failed/.exec(error.message)?.[1])-1] : request;
+        if (error instanceof Error && ENGINE_CODE.exec(error.message)?.[1]==='AMBIGUOUS_TARGET'
+            && isObj(failedStep) && typeof failedStep.ref==='string' && ['click','rightClick','setValue','scroll'].includes(String(failedStep.op))) {
+          const id=REF_SNAPSHOT.exec(failedStep.ref)?.[1];
+          const windowId=id && this.snapshotWindows.get(id);
+          const match=id && this.signatures.get(id)?.get(failedStep.ref);
+          if(windowId && match) {
+            // A read may recover the target. Never dispatch another input,
+            // including when the native adapter reports the retry is safe.
+            let fresh:unknown;
+            try { fresh=await step({op:'snapshot',windowId,deep:true}); }
+            catch(readError){ if(readError instanceof SessionChanged)throw readError; }
+            const candidates:Obj[]=[];
+            const parents:Control[]=[];
+            if(isObj(fresh)&&fresh.ok===true&&Array.isArray(fresh.controls)){
+              for(const c of fresh.controls as Control[]){
+                if(!isObj(c))continue;
+                while(parents.length && (parents.at(-1)?.depth??0)>=(c.depth??0))parents.pop();
+                if(typeof c.ref==='string' && this.signature(c)===match){
+                  candidates.push({ref:c.ref,role:c.role,name:c.name,
+                    within:parents.slice(-2).map(p=>({role:p.role,name:p.name}))});
+                  if(candidates.length===5)break;
+                }
+                if(c.name)parents.push(c);
+              }
+            }
+            throw refusal('AMBIGUOUS_TARGET',error.message,{windowId,delivered:'unknown',verified:null,candidates,
+              next:candidates.length?'Inspect these fresh matches and the outcome before acting. Never replay automatically.':
+                'Check the current window. Use a focused shortcut or a shared photo if appropriate. Never replay automatically.'});
+          }
+        }
         throw error;
       }
       if (generation !== this.generation) throw new SessionChanged();
@@ -162,7 +203,11 @@ export class AgentWorkspace {
         case 'windows':
           return await this.windows(raw, step);
         case 'snapshot':
-          return await this.snapshot(raw, step);
+          return await this.snapshot(raw, step, photo && (async id=>{
+            if(this.generation!==generation)throw new SessionChanged();
+            try { return await photo(id); }
+            finally { if(this.generation!==generation)throw new SessionChanged(); }
+          }));
         case 'rightClick':
         case 'scroll':
         case 'click':
@@ -181,10 +226,21 @@ export class AgentWorkspace {
 
   private learn(result: unknown): void {
     if (!isObj(result) || result.ok !== true || typeof result.snapshotId !== 'string' || typeof result.windowId !== 'string') return;
+    const digests=new Map<string,string>();
+    if(Array.isArray(result.controls))for(const c of result.controls.slice(0,1500)){
+      if(isObj(c) && typeof c.ref==='string' && c.ref.length<=90 && typeof c.name==='string' && c.name)
+        digests.set(c.ref,this.signature(c));
+    }
+    if(result.batchVerify===true)this.batchVerify.add(result.snapshotId);
+    else this.batchVerify.delete(result.snapshotId);
+    this.signatures.set(result.snapshotId,digests);
     this.snapshotWindows.delete(result.snapshotId);
     this.snapshotWindows.set(result.snapshotId, result.windowId);
     while (this.snapshotWindows.size > WORKSPACE_LIMITS.knownSnapshots) {
-      this.snapshotWindows.delete(this.snapshotWindows.keys().next().value as string);
+      const oldest=this.snapshotWindows.keys().next().value as string;
+      this.signatures.delete(oldest);
+      this.batchVerify.delete(oldest);
+      this.snapshotWindows.delete(oldest);
     }
   }
 
@@ -216,7 +272,9 @@ export class AgentWorkspace {
     return out;
   }
 
-  private async snapshot(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<unknown> {
+  private async snapshot(raw: Obj, step: (r: Obj) => Promise<unknown>, photo?: (windowId:string)=>Promise<unknown>): Promise<unknown> {
+    const visual=optFlag(raw,'visualFallback');
+    if(visual && raw.windowIds!==undefined)throw Error('Visual fallback needs one foreground window.');
     const filter = readFilter(raw);
     const search = {...(filter.query?{query:filter.query}:{}), ...(optFlag(raw,'deep')?{deep:true}:{})};
     const byName = raw.app !== undefined || raw.title !== undefined;
@@ -274,7 +332,27 @@ export class AgentWorkspace {
       }
       windowId = matched[0].windowId;
     }
-    return shape(await step({ op: 'snapshot', windowId,...search }), filter, WORKSPACE_LIMITS.responseChars);
+    let read:unknown;
+    try { read=shape(await step({op:'snapshot',windowId,...search}),filter,WORKSPACE_LIMITS.responseChars); }
+    catch(error){
+      if(!visual || !photo || !(error instanceof Error) || !/Chromium tree is still thin.*\(ACTION_FAILED\)$/.test(error.message))throw error;
+      read={ok:false,note:'The browser did not expose its page controls.'};
+    }
+    if (!visual || !photo || typeof windowId!=='string' || !isObj(read))return read;
+    const thin=read.ok===false || read.toolbarOnly===true ||
+      (Array.isArray(read.controls) && (read.controls.length===0 ||
+        (read.complete===false && !read.controls.some(c=>isObj(c)&&c.ref))));
+    if(!thin)return read;
+    try{
+      const frame=await photo(windowId);
+      if(!isObj(frame)||frame.windowId!==windowId)throw Error('Foreground changed. Check the intended window.');
+      return {...frame,mode:'visual',next:'Photo of all shared displays. Confirm the foreground target before using point.'};
+    }catch(error){
+      if(error instanceof SessionChanged)throw error;
+      const message=error instanceof Error?error.message:'Photo unavailable.';
+      if(read.ok===false)throw refusal('NO_PAGE_CONTROLS',String(read.note),{windowId,next:message});
+      return {...read,visualUnavailable:message};
+    }
   }
 
   private async act(raw: Obj, step: (r: Obj) => Promise<unknown>): Promise<unknown> {
@@ -291,13 +369,29 @@ export class AgentWorkspace {
     if (!windowId) {
       throw refusal('VERIFY_WINDOW_UNKNOWN', 'Nothing was done: this ref is not from a snapshot taken in this session through this helper, so its window is unknown. Take a snapshot and use its refs.');
     }
+    // Only use one-trip verification after this host advertised it. Choose
+    // the legacy path before dispatch for oversized edits. Never retry a batch.
+    const steps=[plain,{op:'snapshot',windowId}];
+    const bundled=this.batchVerify.has(snapshotId!) && JSON.stringify(steps).length<=32768;
     let action: unknown;
+    let snapshot: unknown;
     let failure: Failure | undefined;
     try {
-      action = await step(plain);
+      if(bundled){
+        const reply=await step({op:'batch',steps});
+        if(!isObj(reply)||!Array.isArray(reply.results)||reply.results.length!==2)
+          throw Error('Missing verification result. Inspect the target before continuing.');
+        [action,snapshot]=reply.results;
+        if(!isObj(snapshot)||snapshot.windowId!==windowId||!isObj(action)||action.ok!==true)
+          throw Error('Unexpected verification result. Inspect the target before continuing.');
+      }else action = await step(plain);
       if (!isObj(action) || action.ok !== true) failure = failureOf(undefined, action);
     } catch (error) {
       if (error instanceof SessionChanged || error instanceof WorkspaceError) throw error;
+      if(bundled && error instanceof Error && /^Step 2 failed after 1 completed\./.test(error.message)){
+        throw new WorkspaceError({ok:false,delivered:true,verified:null,error:{message:error.message},
+          next:'Input completed but verification failed. Read the current state. Do not repeat the action.'});
+      }
       failure = failureOf(error);
     }
     if (failure?.delivered === false) {
@@ -312,8 +406,7 @@ export class AgentWorkspace {
         next: 'Outcome unknown: it may have taken effect. Nothing more was read. Call remote_session; once connected, take a fresh snapshot to check. Do not repeat it blindly.',
       });
     }
-    let snapshot: unknown;
-    try {
+    if(snapshot===undefined)try {
       // Give editable controls one paint cycle to publish changes. Never repeat an input.
       if (raw.op === 'setValue' && expect !== undefined && !failure) await new Promise(r => setTimeout(r, 65));
       snapshot = await step({ op: 'snapshot', windowId });

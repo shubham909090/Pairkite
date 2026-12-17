@@ -149,7 +149,7 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
   }
   call(request).then(
     (result) => {
-      if(request.kind==='engine' && request.request.op==='visual' && result && typeof result==='object') Reflect.deleteProperty(result,'jpeg');
+      if(request.kind==='engine' && ['visual','snapshot'].includes(String(request.request.op)) && result && typeof result==='object') Reflect.deleteProperty(result,'jpeg');
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`, () => app.exit(0));
     },
     (error: unknown) => {
@@ -343,7 +343,7 @@ function runDesktopApp(): void {
       }
     }
     const result=await device.run(raw.command);
-    if(raw.command.kind==='engine'&&raw.command.request.op==='visual'&&result&&typeof result==='object')
+    if(raw.command.kind==='engine'&&['visual','snapshot'].includes(String(raw.command.request.op))&&result&&typeof result==='object')
       Reflect.deleteProperty(result,'jpeg');
     return result;
   }
@@ -543,11 +543,8 @@ function runDesktopApp(): void {
       if (!response.ok) throw new Error(response.error);
       return response.result;
     }
-    if(local?.kind==='engine'&&local.request?.op==='visual'){
-      if(local.request.action==='record-status')return recording.status();
-      if(local.request.action==='record-stop')return recording.stop();
-      if(local.request.action==='record-start')return recording.start(getHistory(),false,sendEngineRequest);
-      const request=parseEngineRequest(local.request);
+    async function capture(raw:Record<string,unknown>){
+      const request=parseEngineRequest({...raw,format:'mp4'});
       if(request.op!=='visual'||!['photo','point','clip'].includes(request.action))throw Error('Invalid capture request');
       const response=await sendEngineRequest(request);
       if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
@@ -557,11 +554,20 @@ function runDesktopApp(): void {
         return result;
       },true);
       if(request.action!=='point')archive(store=>store.record(sessionId,request,true));
-      if(request.action==='photo'&&local.request.savePhoto!==true&&stored&&typeof stored==='object')
+      if(request.action==='photo'&&raw.savePhoto!==true&&stored&&typeof stored==='object')
         Reflect.deleteProperty(stored,'path');
       return stored;
     }
-    return workspace.run(local, sendEngineRequest);
+    if(local?.kind==='engine'&&local.request?.op==='visual'){
+      if(local.request.action==='record-status')return recording.status();
+      if(local.request.action==='record-stop')return recording.stop();
+      if(local.request.action==='record-start')return recording.start(getHistory(),false,sendEngineRequest);
+      return capture(local.request);
+    }
+    return workspace.run(local, sendEngineRequest,windowId=>{
+      if(!helper.screen||helper.screen==='off')throw Error('Screen sharing is off. Use accessible controls or shortcuts.');
+      return capture({op:'visual',action:'photo',windowId,savePhoto:local.kind==='engine'&&local.request.savePhoto===true});
+    });
   }
 
   // ---- renderer IPC. Only the main window's own page (top frame) may call these; a few also the banner's.
@@ -736,7 +742,7 @@ function runDesktopApp(): void {
   handle('history:open',(id:string,name:string)=>shell.openPath(getHistory().openFile(id,name)));
   handle('history:clear',(id:string)=>getHistory().clear(id));
   handle('history:play',(id:string,name:string)=>{
-    if(typeof name!=='string'||!name.endsWith('.webm'))throw Error('Invalid video.');
+    if(typeof name!=='string'||!/\.(webm|mp4)$/.test(name))throw Error('Invalid video.');
     return pathToFileURL(getHistory().openFile(id,name)).href;
   });
   handle('history:reveal',(id:string,name:string)=>shell.showItemInFolder(getHistory().openFile(id,name)));

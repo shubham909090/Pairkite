@@ -445,9 +445,11 @@ async function pairedDesktop(host, helper) {
         assert.ok(state.windows.some(w=>w.focused && w.pid===fixture.pid));
       });
       const photo=await call('remote_visual',{action:'photo'});
-      const verifyFile=(path,magic)=>{
-        assert.ok(/Pairkite-[a-f0-9-]+\.(jpg|webm)$/.test(path));
-        assert.equal(readFileSync(path).toString('hex',0,magic.length/2),magic);
+      const verifyVideo=file=>{
+        assert.ok(/Pairkite-[a-f0-9-]+\.(mp4|webm)$/.test(file));
+        const bytes=readFileSync(file);
+        if(file.endsWith('.mp4'))assert.equal(bytes.toString('latin1',4,8),'ftyp');
+        else assert.equal(bytes.toString('hex',0,4),'1a45dfa3');
       };
       assert.equal(photo.path,undefined,'MCP photo should return inline');
       assert.ok(photo.width>50 && photo.height>50);
@@ -487,14 +489,24 @@ async function pairedDesktop(host, helper) {
       });
       const movie=await call('remote_visual',{action:'record-stop'});
       assert.equal(movie.interrupted,false);
-      verifyFile(movie.path,'1a45dfa3');
+      verifyVideo(movie.path);
+      await eventually('stop keeps consent',async()=>assert.equal((await cli(helper,'session')).screen,'recording-allowed'));
+      assert.equal(await host.page.isChecked('#a-video'),true);
+      await cli(helper,'record','start');
+      await eventually('second recording',async()=>assert.ok((await cli(helper,'record','status')).bytes>0));
+      const secondMovie=await cli(helper,'record','stop');
+      assert.equal(secondMovie.interrupted,false);
+      assert.notEqual(secondMovie.path,movie.path);
+      verifyVideo(secondMovie.path);
+      await host.page.uncheck('#a-video');
+      await eventually('recording revoked',async()=>assert.equal((await cli(helper,'session')).screen,'sharing'));
       await cliFails(helper,/Allow recording/i,'record','start');
-      pass('background WebM, screenshots, visual typing and one-time recording consent');
+      pass('background video, screenshots, visual typing, session recording consent and revocation');
       const clip=await call('remote_visual',{action:'clip',seconds:2});
-      verifyFile(clip.path,'1a45dfa3');
+      verifyVideo(clip.path);
       await host.page.uncheck('#a-share');
       await cliFails(helper,/Share screens/i,'photo');
-      pass('verified screen capture, foreground-only input, stale refusal, WebM retrieval and stop');
+      pass('verified screen capture, foreground-only input, stale refusal, video retrieval and stop');
     }
     if (process.platform === 'win32') {
       // Only on the disposable hosted desktop checked above. Launch outside
@@ -821,17 +833,18 @@ async function reconnect(host, helper, network) {
   const local = toolJson((await mcp(helper,calls))[1]);
   assert.equal(local.session.id,past.session.id);
   if (withMedia) {
-    assert.ok(local.media.filter(f=>f.name.endsWith('.webm')).length>=2);
+    assert.ok(local.media.filter(f=>/\.(mp4|webm)$/.test(f.name)).length>=2);
     assert.ok(local.entries.some(e=>e.video && e.elapsedMs>0));
     await helper.page.getByRole('button',{name:/Play video/}).first().click();
     await eventually('saved recording decodes in History',async()=>{
       assert.ok(await helper.page.locator('.history-video video').evaluate(v=>v.videoWidth>0 && v.currentTime>0));
     });
     await helper.page.getByRole('button',{name:'Close video'}).click();
-    for (const [ext,magic] of [['.jpg','ffd8ff'],['.webm','1a45dfa3']]) {
+    for (const [ext,magic] of [['.jpg','ffd8ff'],local.media.some(f=>f.name.endsWith('.mp4'))?['.mp4','66747970']:['.webm','1a45dfa3']]) {
       const item = local.media.find(f=>f.name.endsWith(ext));
       assert.ok(item && item.path.includes(path.join('History-v1',past.session.id)));
-      assert.equal(readFileSync(item.path).toString('hex',0,magic.length/2),magic);
+      const offset=ext==='.mp4'?4:0;
+      assert.equal(readFileSync(item.path).toString('hex',offset,offset+magic.length/2),magic);
     }
   }
   await helper.page.getByRole('button',{ name:'Clear history',exact:true }).click();

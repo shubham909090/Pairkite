@@ -392,3 +392,99 @@ test('Windows line endings verify, incomplete reads remain inconclusive',async()
     assert.equal((result as {verified:unknown}).verified,verified);
   }
 });
+
+test('short batches validate up front and use a single transport call on either target',async()=>{
+  const args=['batch','focus','w-1','press','w-1','ctrl+l','find','w-1','Address'];
+  const expected={op:'batch',steps:[
+    {op:'window',windowId:'w-1',action:'focus'},
+    {op:'press',windowId:'w-1',key:'ctrl+l'},
+    {op:'snapshot',windowId:'w-1',query:'Address'},
+  ]};
+  const command=parseCliArgs(args);
+  assert.ok(command.kind==='engine');
+  assert.deepEqual(parseCliArgs(['local',...args]),{kind:'device',action:'run',command});
+  const {send,sent}=fakeHost();
+  await new AgentWorkspace().run(command,send);
+  assert.deepEqual(sent,[expected]);
+  const value='press w-2 enter';
+  assert.deepEqual(parseCliArgs(['batch','set-value','@abc:e4',value,'wait-for','w-1','Done']),engine({
+    op:'batch',steps:[{op:'setValue',ref:'@abc:e4',text:value},{op:'snapshot',windowId:'w-1'}],waitFor:'Done',
+  }));
+  for (const invalid of [
+    ['focus','w-1','terminal','pwd'], ['press','w-1'],['snapshot','w-1','click','@abc:e1'],
+    ['click','@abc:e1','wait-for','w-1'], ['press','w-1','bad-key'],
+    Array(13).fill(['focus','w-1']).flat(),
+  ]) assert.throws(()=>parseCliArgs(['batch',...invalid]));
+});
+
+test('ambiguous action recovers named alternatives from one deep read without replaying input',async()=>{
+  const ws=new AgentWorkspace();
+  const {send,sent}=fakeHost({
+    snapshot:r=>({ok:true,windowId:r.windowId,snapshotId:r.deep?'new':'old',controls:r.deep?[
+      {role:'group',name:'Header',depth:1},{role:'button',name:'Save',ref:'@new:e3',depth:2},
+      {role:'group',name:'Footer',depth:1},{role:'button',name:'Save',ref:'@new:e4',depth:2},
+      {role:'link',name:'Save',ref:'@new:e5',depth:2}]:[{role:'button',name:'Save',ref:'@old:e1'}]}),
+    click:()=>{throw engineError('Not unique','AMBIGUOUS_TARGET');}
+  });
+  await ws.run(engine({op:'snapshot',windowId:'w1'}),send);
+  const result=await refused(ws.run(engine({op:'click',ref:'@old:e1',verify:true}),send));
+  assert.equal(result.delivered,'unknown');
+  assert.deepEqual(result.candidates.map((c:any)=>[c.ref,c.within[0].name]),[['@new:e3','Header'],['@new:e4','Footer']]);
+  assert.deepEqual(sent.map(r=>r.op),['snapshot','click','snapshot']);
+  assert.deepEqual(sent.at(-1),{op:'snapshot',windowId:'w1',deep:true});
+  ws.reset();
+  await assert.rejects(ws.run(engine({op:'click',ref:'@old:e1'}),send),/AMBIGUOUS_TARGET/);
+  assert.equal(sent.at(-1)?.op,'click');
+});
+test('one foreground snapshot uses a photo only when requested and needed, respects handoff',async()=>{
+  const ws=new AgentWorkspace();
+  let photos=0;
+  const photo=async(windowId:string)=>{photos++;return {ok:true,windowId,jpeg:'abc'};};
+  const {send}=fakeHost();
+  const single={op:'snapshot',windowId:'w-1',visualFallback:true};
+  const cli=parseCliArgs(['snapshot','w-1','--visual-fallback']);
+  assert.deepEqual(cli,engine({...single,savePhoto:true}));
+  assert.deepEqual(TOOLS.find(t=>t.name==='remote_snapshot')!.toRequest(single),engine(single));
+  await ws.run(engine(single),send,photo);
+  await ws.run(engine({op:'snapshot',windowId:'w-1',query:'missing'}),send,photo);
+  assert.equal(photos,0);
+  const fallback=engine({...single,query:'missing'});
+  assert.equal((await ws.run(fallback,send,photo) as any).mode,'visual');
+  assert.equal(photos,1);
+  const wrong=await ws.run(fallback,send,()=>photo('w-2')) as any;
+  assert.equal(wrong.jpeg,undefined);
+  assert.match(wrong.visualUnavailable,/Foreground/);
+  await assert.rejects(ws.run(fallback,send,async()=>{ws.reset();return photo('w-1');}),/session changed/);
+  await assert.rejects(ws.run(engine({op:'snapshot',windowIds:['w-1','w-2'],visualFallback:true}),send,photo),/one foreground/);
+  const denied=async()=>{throw Error('View is off');};
+  await assert.rejects(ws.run(fallback,denied,photo),/View is off/);
+  assert.equal(photos,3);
+});
+
+test('new hosts verify in one trip, never retry an action after a failed final read',async()=>{
+  const ws=new AgentWorkspace();
+  const snap=(id:string)=>({ok:true,batchVerify:true,snapshotId:id,windowId:'w1',controls:controls('w1',id)});
+  let fail=false;
+  const {send,sent}=fakeHost({snapshot:()=>snap('before'),batch:()=>{
+    if(fail)throw Error('Step 2 failed after 1 completed. Later steps skipped. (STALE_REF)');
+    return {ok:true,results:[{ok:true},snap('after')]};
+  }});
+  await ws.run(engine({op:'snapshot',windowId:'w1'}),send);
+  const result=await ws.run(engine({op:'click',ref:'@before:e1',expect:'Body'}),send) as any;
+  assert.equal(result.verified,true);
+  assert.deepEqual(sent[1],{op:'batch',steps:[{op:'click',ref:'@before:e1'},{op:'snapshot',windowId:'w1'}]});
+  fail=true;
+  const error=await refused(ws.run(engine({op:'setValue',ref:'@after:e2',text:'new',verify:true}),send));
+  assert.equal(error.delivered,true);
+  assert.equal(error.verified,null);
+  assert.deepEqual(sent.map(r=>r.op),['snapshot','batch','batch']);
+});
+
+test('MCP sends fallback photo as an image and never includes the jpeg in JSON',async()=>{
+  const ws=new AgentWorkspace();
+  const {send}=fakeHost({snapshot:()=>({ok:true,toolbarOnly:true,controls:[{name:'Close'}]})});
+  const handler=createMcpHandler(req=>ws.run(req,send,async windowId=>({windowId,jpeg:'data64'})),'0');
+  const response=await handler({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'remote_snapshot',arguments:{windowId:'w-1',visualFallback:true}}}) as any;
+  assert.equal(response.result.content[1].data,'data64');
+  assert.ok(!response.result.content[0].text.includes('data64'));
+});

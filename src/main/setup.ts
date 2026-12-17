@@ -209,6 +209,7 @@ export function agentPromptText(agent: AgentCommand, platform: NodeJS.Platform):
     '',
     'Only tell me whether it is connected and which permissions were granted. ' +
       'Do not look at windows or run other commands yet. Wait for my task.',
+    'For later tasks, use batch for known UI steps in one trip. Handle routine navigation within the task and grants without asking me to click. Pause for owner-only approvals or sign-in.',
   ].join('\n');
 }
 

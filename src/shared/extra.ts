@@ -1,6 +1,6 @@
 export type ShellAction = 'open' | 'line' | 'read' | 'interrupt' | 'close';
 export type ShellRequest = { op:'shell'; action: ShellAction; id?:string; line?:string; waitMs?:number };
-export type VisualRequest = { op:'visual'; action:'photo'|'clip'|'point'|'part'|'beginVideo'|'endVideo'|'readVideo'; index?:number; seconds?:number; frame?:string; x?:number; y?:number; text?:string };
+export type VisualRequest = { op:'visual'; action:'photo'|'clip'|'point'|'part'|'beginVideo'|'endVideo'|'readVideo'; format?:'mp4'; windowId?:string; index?:number; seconds?:number; frame?:string; x?:number; y?:number; text?:string };
 function integer(n:unknown, min:number, max:number) {
   if (typeof n !== 'number' || !Number.isInteger(n) || n<min || n>max) throw Error('Expected integer in range '+min+'–'+max);
   return n;
@@ -12,12 +12,17 @@ function handle(id:unknown) {
 export function extraRequest(r:Record<string,unknown>): ShellRequest | VisualRequest {
   const action=r.action;
   if(r.op==='visual') {
-    if(action==='beginVideo')return {op:r.op,action};
+    const format=r.format==='mp4'?{format:'mp4' as const}:{};
+    if(action==='beginVideo')return {op:r.op,action,...format};
     if(action==='endVideo')return {op:r.op,action,frame:handle(r.frame)};
     if(action==='readVideo')return {op:r.op,action,frame:handle(r.frame),index:integer(r.index,0,100000)};
     if(action==='part') return {op:r.op,action,frame:handle(r.frame),index:integer(r.index,1,31)};
-    if(action==='photo') return {op:r.op,action};
-    if(action==='clip') return {op:r.op,action,seconds:integer(r.seconds ?? 5,1,15)};
+    if(action==='photo'){
+      if(r.windowId===undefined)return {op:r.op,action};
+      if(typeof r.windowId!=='string'||!/^w-\d{1,20}$/.test(r.windowId))throw Error('Invalid photo target.');
+      return {op:r.op,action,windowId:r.windowId};
+    }
+    if(action==='clip') return {op:r.op,action,...format,seconds:integer(r.seconds ?? 5,1,15)};
     if(action==='point'){
       if(r.text!==undefined && (typeof r.text!=='string' || !r.text.length || r.text.length>256 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(r.text)))
         throw Error('Use one line of visible text, up to 256 characters.');

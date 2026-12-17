@@ -58,7 +58,7 @@ export function createMcpHandler(call: Call, version: string) {
         const args = (params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, unknown>;
         try {
           const result = await call(tool.toRequest(args));
-          if (tool.name==='remote_visual' && args.action==='photo' && result && typeof result==='object' && 'jpeg' in result && typeof result.jpeg==='string') {
+          if (((tool.name==='remote_visual' && args.action==='photo') || (tool.name==='remote_snapshot' && args.visualFallback===true)) && result && typeof result==='object' && 'jpeg' in result && typeof result.jpeg==='string') {
             const {jpeg,...meta}=result;
             return reply({content:[{type:'text',text:JSON.stringify(meta)},{type:'image',data:jpeg,mimeType:'image/jpeg'}],isError:false});
           }

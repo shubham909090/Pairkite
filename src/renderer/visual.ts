@@ -1,3 +1,4 @@
+import {videoEncoder} from './videoEncoder';
 import type { HarborApi } from '../preload/preload';
 
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -32,8 +33,20 @@ export function initVisual(api:HarborApi) {
   control.onclick=async event=>{
     if(!event.isTrusted)return;
     control.disabled=true;
-    try{display(await api.visual.command(active?'stop':'start'));}
-    catch{showResult('Ask them to enable Share screens and Allow recording. Both apps need recording support.');}
+    const stopping=active;
+    try{display(await api.visual.command(stopping?'stop':'start'));}
+    catch(error){
+      // A storage, transfer or encoder error does not mean permission was revoked.
+      const reason=error instanceof Error ? error.message : '';
+      if(stopping)showResult('Could not confirm the stop. Check recording status.');
+      else if(reason.includes('Ask the owner to turn on Allow recording'))
+        showResult('Ask them to turn on Allow recording.');
+      else if(reason.includes('Ask the owner to choose Share screens'))
+        showResult('Ask them to turn on Share screens and Allow recording.');
+      else if(/History|ENOSPC|EACCES/i.test(reason))
+        showResult('Check available space and access to History.');
+      else showResult('Could not start recording. Check the connection and recording status.');
+    }
     finally{control.disabled=false}
   };
   allow.onchange=async event=>{
@@ -179,10 +192,12 @@ export function initVisual(api:HarborApi) {
         message('Screen sharing unavailable. Check Screen Recording permission and try again.');
     }
   }
-  function frame(c=document.createElement('canvas')){
+  function frame(c=document.createElement('canvas'),video=false){
     if(held||!layout||videos.length!==layout.tiles.length)throw Error();
-    if(c.width!==layout.width)c.width=layout.width;
-    if(c.height!==layout.height)c.height=layout.height;
+    // Pad the video edge to even dimensions without moving any pointer coordinates.
+    const width=layout.width+(video?layout.width%2:0), height=layout.height+(video?layout.height%2:0);
+    if(c.width!==width)c.width=width;
+    if(c.height!==height)c.height=height;
     const ctx=c.getContext('2d')!;
     ctx.fillStyle='black';ctx.fillRect(0,0,c.width,c.height);
     for(const [i,t] of layout.tiles.entries()){
@@ -201,30 +216,34 @@ export function initVisual(api:HarborApi) {
       if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>36)changed++;
     return changed<34;
   }
-  // A single encoder writes one WebM stream. Photo/point use separate canvases,
+  // A single encoder writes one continuous stream. Photo/point use separate canvases,
   // so video never consumes or replaces the last clickable frame.
   api.visual.onVideo(({action,id})=>{
-    if(action!=='start'){
+    const mp4=action==='start-mp4';
+    if(action!=='start'&&!mp4){
       if(movie?.id!==id)return;
       if(action==='stop')movie.stop();
       else {
         movie.dispose();movie=undefined;
-        allow.checked=false;
-        if(held)allow.disabled=true;
+        // Never turn a switch back on here. The owner may already have revoked it.
+        if(action==='reset'){
+          allow.checked=false;
+          if(held)allow.disabled=true;
+        }
         label.textContent='Allow recording';
       }
       return;
     }
-    if(held&&resuming){void resuming.then(()=>{if(!held)startMovie(id);else void api.visual.videoData(id,'failed');});return;}
-    startMovie(id);
+    if(held&&resuming){void resuming.then(()=>{if(!held)startMovie(id,mp4);else void api.visual.videoData(id,'failed');});return;}
+    startMovie(id,mp4);
   });
-  function startMovie(id:string){
+  function startMovie(id:string,mp4:boolean){
     if(held||!allow.checked||!layout||movie){void api.visual.videoData(id,'failed');return;}
     let stream:MediaStream|undefined;
     try{
-      const canvas=frame();
+      const canvas=frame(undefined,true);
       stream=canvas.captureStream(12);
-      const encoder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:1_200_000});
+      const encoder=videoEncoder(stream,mp4);
       let disposed=false;
       const stop=()=>{if(encoder.state!=='inactive')encoder.stop();};
       const dispose=()=>{
@@ -238,12 +257,12 @@ export function initVisual(api:HarborApi) {
         dispose();
         void api.visual.videoData(id,'failed').catch(()=>{});
       };
-      const draw=setInterval(()=>{if(!held)try{frame(canvas)}catch{fail()}},1000/12);
+      const draw=setInterval(()=>{if(!held)try{frame(canvas,true)}catch{fail()}},1000/12);
       movie={id,stop,dispose,hold(pause){
         if(disposed)return;
         if(pause && encoder.state==='recording')encoder.pause();
         if(!pause && encoder.state==='paused'){
-          frame(canvas);
+          frame(canvas,true);
           encoder.resume();
         }
       }};
@@ -277,12 +296,12 @@ export function initVisual(api:HarborApi) {
       void api.visual.videoData(id,'failed');
     }
   }
-  async function clip(seconds:number){
-    const canvas=frame();
+  async function clip(seconds:number,mp4:boolean){
+    const canvas=frame(undefined,true);
     const stream=canvas.captureStream(12);
-    const r=recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:1_200_000});
+    const r=recorder=videoEncoder(stream,mp4);
     const timerId=renderTimer=window.setInterval(()=>{
-      try{frame(canvas);}catch{if(r.state==='recording')r.stop();}
+      try{frame(canvas,true);}catch{if(r.state==='recording')r.stop();}
     },1000/12);
     try {
     const blobs:Blob[]=[];
@@ -337,7 +356,7 @@ export function initVisual(api:HarborApi) {
       }else if(req.action==='point'&&previous){
         result={match:same(previous,frame(),req.x,req.y)};
       }else if(req.action==='clip'){
-        result={bytes:await clip(req.seconds)};
+        result={bytes:await clip(req.seconds,req.format==='mp4')};
       }
     }catch{result=null;}
     if(current===epoch)await api.visual.deliver(req.id,result);

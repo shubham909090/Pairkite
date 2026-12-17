@@ -1,3 +1,4 @@
+import {videoExtension} from './videoFormat';
 import {randomUUID} from 'node:crypto';
 import {mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -11,6 +12,8 @@ export async function receiveCapture(request:EngineRequest,result:unknown,downlo
   const first=result as Record<string,unknown>;
   if(photo && ![first?.width,first?.height].every(n=>typeof n==='number' && Number.isSafeInteger(n) && n>=1 && n<=1920))
     throw Error('Invalid photo dimensions.');
+  if(photo && request.windowId && request.windowId!==first?.windowId)
+    throw Error('Foreground changed. Photo discarded.');
   const parts=photo?1:Number(first?.parts);
   if(!Number.isSafeInteger(parts)||parts<1||parts>22||typeof first?.frame!=='string'||!/^[a-f0-9]{32}$/.test(first.frame))
     throw Error('Invalid capture reply.');
@@ -21,13 +24,13 @@ export async function receiveCapture(request:EngineRequest,result:unknown,downlo
     buffers.push(Buffer.from(v.data,'base64'));
   }
   const bytes=Buffer.concat(buffers);
-  const signature=photo?'ffd8ff':'1a45dfa3';
-  if(!bytes.toString('hex',0,4).startsWith(signature)||bytes.length>4194304)throw Error('Unexpected capture format.');
+  if((photo&&bytes.toString('hex',0,3)!=='ffd8ff')||bytes.length>4194304)throw Error('Unexpected capture format.');
+  const extension=photo?'.jpg':videoExtension(bytes);
   let path:string|undefined;
   if(!photo||savePhoto){
     const directory=typeof downloadDir==='function'?downloadDir():downloadDir;
     mkdirSync(directory,{recursive:true,mode:0o700});
-    path=join(directory,'Pairkite-'+randomUUID()+(photo?'.jpg':'.webm'));
+    path=join(directory,'Pairkite-'+randomUUID()+extension);
     const part=path+'.part';
     try{
       writeFileSync(part,bytes,{flag:'wx',mode:0o600});

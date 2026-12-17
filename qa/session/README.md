@@ -27,7 +27,7 @@ The default Mac rehearsal simulates the helper’s Accessibility reading changin
 By default the rehearsal does not list or drive desktop windows. The Windows CI job enables an extra desktop test on a disposable GitHub-hosted runner. You can opt in locally on a Mac. It selects two test apps by PID and randomized titles. The second app uses AppKit on macOS and Windows Forms on Windows. The test reads both apps in one MCP call, edits a field, checks the new snapshot, switches to the CLI to press a button in the second app, then uses a ref from the first app again. The native button reports its click count independently. On macOS the test minimizes both temporary workspaces, checks that the separate live bar remains visible and restores the workspaces after the actions. It verifies that another window kept focus, then withdraws permission and confirms that another click fails. The host app's own windows must be absent from the list.
 Each instance cancels every request that is not `file:`, `data:`, `blob:`, `devtools:` or loopback, and the run fails if one was attempted.
 
-The normal session opens an interactive shell, checks state across requests, then tests taking control on the bar and giving it back in the window. The Windows hosted fixture turns on **Share screens** on a disposable runner, captures a photo, tests visible mouse and keyboard input and a stale-frame refusal, then checks a silent WebM clip. It minimizes, restores and focuses a fresh Notepad window. The normal reconnect run also retrieves one session through the CLI after disconnect, clears it and checks that another session remains. All test history is confined to the temporary helper profile.
+The normal session opens an interactive shell, checks state across requests, then tests taking control on the bar and giving it back in the window. The Windows hosted fixture turns on **Share screens** on a disposable runner, captures a photo, tests visible mouse and keyboard input and a stale-frame refusal, then checks a silent MP4 or WebM clip. It minimizes, restores and focuses a fresh Notepad window. The normal reconnect run also retrieves one session through the CLI after disconnect, clears it and checks that another session remains. All test history is confined to the temporary helper profile.
 
 ## Prerequisites
 
@@ -133,3 +133,7 @@ With the remote owner's approval, open 2–5 disposable test windows. Obtain the
 ```sh
 node qa/session/parallel-read.mjs /Applications/Pairkite.app/Contents/MacOS/Pairkite w-123 w-456
 ```
+
+Run `node --require tsx/cjs qa/session/video-codec.cjs` with FFmpeg on PATH to exercise the Electron recording renderer with a synthetic display. The test checks a pause, resumption, a second recording on the same grant, WebM compatibility and short clips. It denies real screen requests and deletes the temporary profile and media.
+
+Run `node --require tsx/cjs qa/session/batch-cost.cjs` to compare individual CLI requests with batching, then separate and combined click verification. The transport uses a simulated 80 ms round trip and a fake desktop. Results measure overhead only.

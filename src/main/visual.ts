@@ -152,6 +152,8 @@ export class Visual {
       // Recording has no input authority and doesn't need a window enumeration.
       const win=r.action==='clip'?undefined:(await this.deps.windows()).find(w=>w.focused);
       if(!valid())throw Error('Sharing stopped.');
+      if(r.action==='photo' && r.windowId && win?.windowId!==r.windowId)
+        throw Error('Focus the intended window first. No photo taken.');
       if(r.action==='point'){
         if(!this.deps.canPoint()||!prior||prior.id!==r.frame||Date.now()-prior.at>30000||r.x!>=prior.width||r.y!>=prior.height)
           throw Error('Enable Use your apps and take a fresh photo first.');
@@ -163,7 +165,7 @@ export class Visual {
         const timer=setTimeout(()=>done(null),20000);
         const done=(value:unknown)=>{clearTimeout(timer);this.pending=undefined;resolve(value);};
         this.pending={key:id,done};
-        this.deps.contents()?.send('visual:take',{id,action:r.action,seconds:r.seconds,x:r.x,y:r.y});
+        this.deps.contents()?.send('visual:take',{id,action:r.action,format:r.format,seconds:r.seconds,x:r.x,y:r.y});
       });
       if(!valid()||!data)throw Error('Screen sharing stopped or timed out.');
       if(r.action==='point' && prior) {
@@ -191,6 +193,11 @@ export class Visual {
       if(!(data.bytes instanceof Uint8Array)||data.bytes.length<8||data.bytes.length>4*1024*1024)throw Error('No image received or clip too large. Try a shorter clip.');
       const bytes=Buffer.from(data.bytes);
       if(r.action==='photo'){
+        if(r.windowId){
+          const after=(await this.deps.windows()).find(w=>w.focused);
+          if(!valid()||!win||!after||after.windowId!==r.windowId||after.pid!==win.pid||after.app!==win.app)
+            throw Error('Foreground changed. Photo discarded.');
+        }
         const {width,height}=data;
         if(bytes.length>600000||![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=1920))throw Error('Invalid photo size.');
         if(width!==selected.width || height!==selected.height)throw Error('Display size changed. Share screens again.');

@@ -8,7 +8,7 @@ import { isTabNavigation, navigation, type Navigation } from './shared/navigatio
 //     (window IDs and refs from this engine's own current snapshots only), and
 //   - one-shot shell commands, each approved locally (exact text) before it runs.
 //
-// Only an explicit, allowlisted system panel request can use foreground mode.
+// Targeted window focus and allowlisted system panels can change the foreground.
 // This file itself opens no network connection and never asks
 // the OS for permissions and never elevates. An approved shell command runs with
 // the signed-in user's rights and can do anything that user can, network included.
@@ -366,6 +366,10 @@ function pickError(env: Record<string, unknown>): Result {
   if (error.code === 'AMBIGUOUS_TARGET') {
     error.message += ' Do not retry the same ref. For scrolling use PageDown or PageUp in the focused window. For a visible control use a fresh shared photo and confirm its position first.';
   }
+  if (error.code === 'STALE_REF') error.message += ' Read the target window again and use only its new refs.';
+  if (isStillThinAfterSettle(env)) error.message += ' Page controls are unavailable. Inspect a shared photo if allowed, or check for a different window.';
+  if (error.code === 'ACTION_FAILED' && /does not hold keyboard focus.*no key was sent/i.test(error.message))
+    error.message += ' Check the target, then batch focus and press on that window.';
   const suggestion = clip(e.suggestion, 1000);
   if (suggestion) error.suggestion = suggestion;
   if (typeof disposition.delivery === "string") error.delivery = disposition.delivery;
@@ -673,7 +677,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (i < 0) return;
       const [job] = waiting.splice(i, 1);
       active.add(job.key);
-      if (job.input) inputBusy = true;
+      if (job.input) { inputBusy = true; inventory = undefined; }
       job.start();
     }
   }
@@ -700,6 +704,19 @@ export function createEngine(options: EngineOptions): Engine {
       });
       pump();
     });
+  }
+
+  // Share only an in-flight read. A completed inventory is never reused, and
+  // neither focus checks nor reads during a mutation borrow an earlier list.
+  let inventory: ReturnType<typeof listWindows> | undefined;
+  function readInventory() {
+    if (inputBusy) return listWindows();
+    if (!inventory) {
+      const pending = inventory = listWindows();
+      const clear = () => { if (inventory === pending) inventory = undefined; };
+      pending.then(clear, clear);
+    }
+    return inventory;
   }
 
   async function listWindows(home = stateRoot): Promise<{ visible: Record<string, Json>[]; hidden: number } | Result> {
@@ -842,6 +859,27 @@ export function createEngine(options: EngineOptions): Engine {
           // The OS shortcut backend targets an app instance, not an individual control.
           if (listed.visible.some(w => w.pid === win.pid && w.windowId !== req.windowId))
             refuse("AMBIGUOUS_WINDOW", "Multiple windows share this process. Use a specific control instead.");
+          // An explicitly targeted shortcut can request focus once. Never use
+          // focus as a retry after dispatch: the key may already have arrived.
+          if (win.focused === false && !panels.has(req.windowId)) {
+            const previous = currentSnapshot.get(req.windowId);
+            if (previous) snapshotRefs.delete(previous);
+            currentSnapshot.delete(req.windowId);
+            const focused = actionResult(await desktop(["focus-window", "--window-id=" + req.windowId, "--headed"],
+              DESKTOP_DEADLINE_MS.action, undefined, home), { windowId:req.windowId, action:"focus" });
+            if (!focused.ok) return focused;
+            for (const delay of [0, 60, 160]) {
+              if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+              const fresh = await listWindows(home);
+              if ("ok" in fresh) return fresh;
+              const target = fresh.visible.find(w=>w.windowId===req.windowId);
+              if (!target || target.pid!==win.pid || target.app!==win.app ||
+                  fresh.visible.some(w=>w.pid===win.pid && w.windowId!==req.windowId))
+                refuse("WINDOW_NOT_AVAILABLE", "Target changed during focus. No key sent. List windows again.");
+              if (target.focused===true) { win.focused=true; break; }
+            }
+          }
+          if (win.focused!==true) refuse("FOCUS_UNCONFIRMED", "Could not confirm keyboard focus. No key sent. Check the target window.");
           // One native process can execute consecutive tab keys. Only the internal
           // scheduler supplies keys. No helper JSON is passed through to native batch.
           if (keys && keys.length>1 && keys.length<=12 && keys[0]===req.key &&
@@ -887,9 +925,9 @@ export function createEngine(options: EngineOptions): Engine {
         });
       case "windows":
         return schedule("", false, async () => {
-          const listed = await listWindows();
+          const listed = await readInventory();
           if ("ok" in listed) return listed;
-          return { ok: true, windows: listed.visible, hiddenWindows: listed.hidden, next: "Snapshot a windowId to get its controls and refs." };
+          return { ok: true, windows: listed.visible, hiddenWindows: listed.hidden, next: "Read known windows together. For navigation use remote_batch or CLI batch focus ID press ID ctrl+2 snapshot ID with the actual ID and shortcut." };
         });
       case "snapshot": {
         const windowId = req.windowId;
@@ -902,7 +940,7 @@ export function createEngine(options: EngineOptions): Engine {
           if (panel) {
             win = panel;
           } else {
-            const listed = await listWindows(home);
+            const listed = await readInventory();
             if ("ok" in listed) return listed;
             const found = listed.visible.find(w => w.windowId === windowId);
             if (!found) refuse("WINDOW_NOT_AVAILABLE", "That window is not available. List windows again.");
@@ -949,6 +987,8 @@ export function createEngine(options: EngineOptions): Engine {
           const snapshotId = typeof d.snapshot_id === "string" ? d.snapshot_id : "";
           const window = (d.window ?? {}) as Record<string, unknown>;
           if (!/^[A-Za-z0-9_-]{3,64}$/.test(snapshotId) || window.id !== windowId) refuse("DESKTOP_BAD_OUTPUT", "Snapshot did not match the requested window.");
+          if (window.pid !== undefined && window.pid !== win.pid)
+            refuse("WINDOW_NOT_AVAILABLE", "The window changed owners. List windows again.");
           if (panel && (panels.get(windowId) !== panel || d.app !== panel.app || d.identity_unproven === true))
             refuse("WINDOW_NOT_AVAILABLE", "The system panel changed. Open it again before acting.");
           const refs = new Set<string>();
@@ -960,7 +1000,11 @@ export function createEngine(options: EngineOptions): Engine {
           currentSnapshot.delete(windowId);
           currentSnapshot.set(windowId, snapshotId);
           if (published) thinOwners.set(windowId, win.pid);
-          snapshotRefs.set(snapshotId, { windowId, refs, deep:!!req.deep });
+          // The longer ceiling only affects slow resolution. Give incomplete
+          // Chromium pages the extra budget on the first input, never retry it.
+          const largeBrowser = d.complete !== true &&
+            /^(google chrome|chrome|msedge|microsoft edge|brave|chromium)(\.exe)?$/i.test(String(win.app));
+          snapshotRefs.set(snapshotId, { windowId, refs, deep:!!req.deep || largeBrowser || d.identity_unproven===true });
           while (currentSnapshot.size > LIMITS.trackedWindows) {
             // Never remove a refmap from underneath a running action.
             const [oldWindow, oldSnap] = [...currentSnapshot].find(([id]) => !active.has(id))!;
@@ -974,6 +1018,7 @@ export function createEngine(options: EngineOptions): Engine {
             title: clip(window.title) ?? "",
             app: clip(d.app) ?? (win.app as string),
             snapshotId,
+            batchVerify:true,
             complete: d.complete === true,
             controls: controls as unknown as Json,
             next: "Act with click or setValue on a ref from controls. Refs from earlier snapshots of this window no longer work.",
@@ -987,6 +1032,7 @@ export function createEngine(options: EngineOptions): Engine {
           if (d.complete !== true) out.note = "Snapshot is partial; missing controls are not proof of absence.";
           if (toolbarOnly && !hasRenderedContent(d.tree)) {
             out.complete = false;
+            out.toolbarOnly = true;
             out.note = "Browser controls only. Wait for the tab or use a shared photo. Do not reload unsaved work.";
           }
           return out;
