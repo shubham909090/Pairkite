@@ -70,7 +70,7 @@ test('three named workers read in parallel, share one input queue and stop toget
   const queued=run('--agent','web','team','claim','w-2','--wait','2000');
   host.takeControl(true);local.reset();
   await assert.rejects(queued,/cancelled/);
-  await assert.rejects(run('--agent','editor','team','claim','w-2'),/paused/);
+  await assert.rejects(run('--agent','editor','team','claim','w-2'),/owner has control.*Nothing was sent.*local wait/i);
   assert.deepEqual(calls,['snapshot','snapshot','snapshot']);
   const input=setup();
   await Promise.all(names.map((n,i)=>input.run('--agent',n,'press','w-'+i,'return')));
