@@ -1,6 +1,6 @@
 # Reviewing Zoop
 
-The [0.6.3 preview](https://github.com/shubham909090/Zoop/releases/tag/v0.6.3) is the last published desktop build. This review covers newer source. Keep private invites, customer data and screen captures out of issues.
+The [0.6.4 preview](https://github.com/shubham909090/Zoop/releases/tag/v0.6.4) includes the standalone CLI and live viewer. Keep private invites, customer data and screen captures out of issues.
 
 ## Choose an entry point
 
@@ -21,7 +21,7 @@ npm ci --ignore-scripts
 npm run check
 npm run build:cli -- --source
 npm pack ./release/cli --pack-destination release
-npm install --prefix ./release/review --ignore-scripts ./release/pairkite-cli-0.6.3-source.0.tgz
+npm install --prefix ./release/review --ignore-scripts ./release/pairkite-cli-0.6.4-source.0.tgz
 npm ci --prefix qa/session --ignore-scripts
 node --import tsx qa/session/standalone.mjs ./release/review/node_modules/@pairkite/cli/pairkite.cjs
 ```

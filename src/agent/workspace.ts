@@ -346,7 +346,35 @@ export class AgentWorkspace {
       return result;
     };
     try {
-      if (!extended) return await step(raw);
+      if (!extended) {
+        try {
+          return await step(raw);
+        } catch (error) {
+          if (error instanceof SessionChanged || error instanceof TeamBusy || error instanceof WorkspaceError) throw error;
+          const failure = failureOf(error);
+          const code = String(failure.error.code);
+          if (!['click', 'rightClick', 'scroll', 'setValue'].includes(String(raw.op)) ||
+              !['STALE_REF', 'UNKNOWN_REF', 'AMBIGUOUS_TARGET'].includes(code)) throw error;
+          const sid = typeof raw.ref === 'string' && REF_SNAPSHOT.exec(raw.ref)?.[1];
+          const windowId = sid && this.snapshotWindows.get(sid);
+          if (!windowId) throw error;
+          // Re-read only a known scope. An action is never retried or inferred.
+          let candidates: unknown;
+          try {
+            const read = await step({ op: 'snapshot', windowId });
+            if (isObj(read) && read.windowId === windowId && read.ok === true &&
+                !read.identityUnproven && Array.isArray(read.controls)) {
+              candidates = shape(read, { interactive: true }, 32_000);
+            }
+          } catch (readError) {
+            if (readError instanceof SessionChanged) throw readError;
+          }
+          throw new WorkspaceError({
+            ok: false, delivered: failure.delivered, error: failure.error, windowId, candidates,
+            next: 'Inspect the new candidates. Do not repeat the action. If content is missing, check the window or use a fresh photo only with screen sharing enabled.',
+          });
+        }
+      }
       switch (raw.op) {
         case 'windows':
           return await this.windows(raw, step);

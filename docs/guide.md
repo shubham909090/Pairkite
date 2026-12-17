@@ -1,6 +1,6 @@
 # Using Zoop
 
-Older installs may appear as Pairkite or WindowHarbor. The [released preview](../README.md#downloads) uses the desktop app on both computers. The [source CLI](../cli/README.md) can join from a terminal. Watch live, worker assignments and the new Mac project and quit controls require updated source builds.
+Older installs may appear as Pairkite or WindowHarbor. The owner approves access in [Electron 0.6.4](../README.md#downloads) or Zoop Lab 0.7.0-dev.2. Helpers can join from either app or the [standalone Node CLI](../cli/README.md). Use a fresh invite when changing apps. Older clients may lack live viewing, audio or worker assignments.
 
 ## Pair once
 

@@ -489,6 +489,20 @@ test('MCP sends fallback photo as an image and never includes the jpeg in JSON',
   assert.ok(!response.result.content[0].text.includes('data64'));
 });
 
+test('plain ambiguous or stale actions recover only by reading their original window', async () => {
+  for (const code of ['STALE_REF','UNKNOWN_REF']) {
+    const ws = new AgentWorkspace();
+    const {send,sent} = fakeHost({click:()=>{throw engineError('uncertain', code)}});
+    await ws.run(engine({op:'snapshot', windowId:'w2'}), send);
+    const problem = await refused(ws.run(engine({op:'click', ref:'@snap1:e1'}),send));
+    assert.equal(problem.candidates.windowId,'w2');
+    assert.equal(problem.candidates.controls[0].ref,'@snap2:e1');
+    assert.deepEqual(sent.map(r=>r.op),['snapshot','click','snapshot']);
+    ws.reset();
+    await assert.rejects(ws.run(engine({op:'click',ref:'@snap1:e1'}),send));
+    assert.equal(sent.length,4);
+  }
+});
 test('Mac quit requires an exact app on CLI and MCP and cannot hide inside a batch',async()=>{
   const ws=new AgentWorkspace();
   const {sent,send}=fakeHost();
@@ -499,7 +513,7 @@ test('Mac quit requires an exact app on CLI and MCP and cannot hide inside a bat
   await assert.rejects(ws.run(engine({...request,expectedApp:''}),send));
   await assert.rejects(ws.run(engine({op:'batch',steps:[request]}),send));
   await assert.rejects(ws.run(engine({op:'press',key:'cmd+q',windowId:'w-123'}),send));
-  for(const args of [['--force','cmd+q'],['cmd+q','--force']])
+  for(const args of [['--force','cmd+q'],['cmd+q','--force'],['cmd+q'],['option+cmd+q']])
     assert.throws(()=>parseCliArgs(['press','w-123',...args]));
   assert.equal(sent.length,0);
 });

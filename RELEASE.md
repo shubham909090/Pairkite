@@ -1,8 +1,10 @@
 # Zoop verification
 
-## Unreleased source
+## Zoop 0.6.4 Electron preview
 
-The standalone Node CLI, live viewer, named workers, separate shells, Mac project access and quit controls are under review. The [source review guide](docs/review.md) separates local checks from open release gates. The versioned checks below describe the packages originally published with each tag.
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.4) · [Review guide](docs/review.md)
+
+Includes standalone Node CLI sessions, Watch live with optional sound, recording audio, per-video deletion, worker assignments, separate shells, Mac project selection and quit controls. Use a fresh invite with Zoop Lab 0.7.0-dev.2. Each app updates separately. Hardware permissions and app controls depend on the host OS.
 
 ## Zoop 0.6.3 preview
 

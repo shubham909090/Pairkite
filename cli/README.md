@@ -1,6 +1,6 @@
 # Zoop CLI — AnyDesk for agents from your terminal
 
-Control an approved Mac or Windows PC from your coding agent, terminal or Node project. Use Node 22+ on macOS or Windows. The new standalone commands are available [from source](https://github.com/shubham909090/Zoop#for-developers). The published 0.6.3 client uses the desktop app.
+Control an approved Mac or Windows PC from your coding agent, terminal or Node project. Use Node 22+ on macOS or Windows. [Install the 0.6.4 client](https://github.com/shubham909090/Zoop#for-developers) to join an Electron or Rust host with a fresh invite.
 
 | Target | Start | Inspect | Agent bridge |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ zoop peer team status
 
 Use `zoop peer wait` when the owner takes control. Check grants and get fresh snapshots on return. Never repeat an action just because a response timed out. Replace `peer` with `here` for a local CLI session or omit it for the desktop helper.
 
-**Watch live** with `zoop watch`. Open the private link on this computer within a minute. It requires a compatible host and **Share screens**. Closing the tab stops frame requests. Ctrl+C in the viewer terminal stops the viewer. The agent and any separate recording continue. The viewer binds to loopback only. Keep the link private.
+**Watch live** with `zoop watch`. Open the private link on this computer within a minute. It requires a compatible host and **Share screens**. Choose **Listen** when the owner has enabled sound. Closing the tab stops frame and audio requests. Ctrl+C in the viewer terminal stops the viewer. The agent and any separate recording continue. The viewer binds to loopback only. Keep the link private.
 
 **Capture** with `zoop peer photo` or `zoop peer clip 5`. With **Allow recording** use `zoop peer record start`, `status` and `stop` while the agent works. The helper keeps activity summaries and requested media under `Zoop CLI/peer/history` in Application Support on Mac or roaming AppData on Windows. Watching alone writes no frames.
 
