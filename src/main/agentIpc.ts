@@ -99,17 +99,15 @@ function newEndpointPath(userDataDir: string): string {
   return preferred.length < 100 ? preferred : path.join(os.tmpdir(), `windowharbor-${id}.sock`);
 }
 
-function lines(socket: net.Socket, onLine: (line: string) => void): void {
+function lines(socket: net.Socket, onLine: (line: string) => void, limit=MAX_LINE): void {
   let buffer = '';
   socket.setEncoding('utf8');
   socket.on('data', (chunk: string) => {
     buffer += chunk;
-    if (buffer.length > MAX_LINE && !buffer.includes('\n')) {
-      socket.destroy();
-      return;
-    }
+
     let index: number;
     while ((index = buffer.indexOf('\n')) >= 0) {
+      if(index>limit){socket.destroy();return;}
       const line = buffer.slice(0, index);
       buffer = buffer.slice(index + 1);
       if (!line.trim()) continue;
@@ -120,6 +118,7 @@ function lines(socket: net.Socket, onLine: (line: string) => void): void {
         return;
       }
     }
+    if(buffer.length>limit)socket.destroy();
   });
 }
 
@@ -284,7 +283,7 @@ export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs?: n
       } catch (error) {
         finish(() => reject(error));
       }
-    });
+    }, 32*1024*1024); // Native multi-window results may exceed the request limit.
     socket.on('close', () => finish(() => reject(new Error('Pairkite closed the connection.'))));
   });
 }

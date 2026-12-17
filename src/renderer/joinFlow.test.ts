@@ -133,7 +133,7 @@ test('timeout messages are distinct, actionable and leak nothing', () => {
     assert.doesNotMatch(JSON.stringify(t), /secret|user1|pass1|k3y|WH1-|turn:/i);
   }
   assert.match(texts[0].text, /create a new invite/);
-  assert.match(waitTimeoutText('helper', 'direct', {}).text, /direct connection couldn't be established/);
+  assert.match(waitTimeoutText('helper', 'direct', {}).text, /both apps updated/);
 });
 
 test('join control: obvious label, Enter hint only when ready, busy blocks double join', () => {

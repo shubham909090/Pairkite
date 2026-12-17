@@ -8,7 +8,7 @@ const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(chann
 const on = (channel: string, callback: (payload: any) => void) => {
   const listener = (_event: unknown, payload: unknown) => callback(payload);
   ipcRenderer.on(channel, listener);
-  return () => ipcRenderer.removeListener(channel, listener);
+  return () => { ipcRenderer.removeListener(channel, listener); };
 };
 
 const api = {
@@ -53,6 +53,7 @@ const api = {
     request: (request: unknown, turn?:string) => invoke('host:request', request, turn),
     control: (local:boolean) => invoke('host:control', local),
     onPresence:(cb:(available:boolean)=>void)=>on('host:presence',cb),
+    onDevice:(cb:(grants:Grants)=>void)=>on('host:device',cb),
     onControl:(cb:(s:{local:boolean;turn:string})=>void)=>on('host:controlChanged',cb),
     onActivity: (cb: (a: any) => void) => on('host:activity', cb),
     onForceEnd: (cb: () => void) => on('host:forceEnd', cb),

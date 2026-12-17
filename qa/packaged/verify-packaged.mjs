@@ -243,6 +243,11 @@ try {
     log(`app ${path.relative(out, app)}`);
     checkAppPayload(resources);
     const unpacked=path.join(resources,'app.asar.unpacked','dist');
+    const native=spawnSync(process.execPath,['-e',
+      'const n=require(process.argv[1]); if(n.SecretKey.generate().public().toBytes().length!==32)process.exit(2)',
+      path.join(unpacked,'iroh.node')],{timeout:10000,encoding:'utf8'});
+    if(native.status!==0)fail('Missing or invalid packaged QUIC module: '+native.stderr?.slice(-350));
+    else log('packaged QUIC module loaded and generated a temporary identity');
     const binaries=platform==='darwin'?['PairkitePoint','pty.node','spawn-helper']:['PairkitePoint.exe','conpty.node','conpty/OpenConsole.exe','conpty/conpty.dll'];
     for(const name of binaries){
       const file=name.startsWith('Pairkite')?path.join(unpacked,name):path.join(resources,'pty','prebuilds',platform+'-'+arch,name);

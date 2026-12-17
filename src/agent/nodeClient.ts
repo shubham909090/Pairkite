@@ -4,9 +4,10 @@ import {homedir} from 'node:os';
 import {existsSync,lstatSync,statSync} from 'node:fs';
 import {join,isAbsolute} from 'node:path';
 import {spawn} from 'node:child_process';
-import {readEndpoint,callAgentIpc} from '../main/agentIpc';
+import {readEndpoint,callAgentIpc,IpcUnavailableError} from '../main/agentIpc';
 import {legacyProfileDir} from '../main/profile';
-import {parseCliArgs,CLI_USAGE} from './cli';
+import {installSkill} from './skill';
+import {parseCliArgs,CLI_USAGE,type DeviceRequest} from './cli';
 import {serveStdio} from './mcpServer';
 import {guideMarkdown} from './guide';
 import type {LocalRequest} from './tools';
@@ -31,8 +32,13 @@ function profile(){
     isDirectory:p=>lstatSync(p,{throwIfNoEntry:false})?.isDirectory()===true,
     isFile:p=>statSync(p,{throwIfNoEntry:false})?.isFile()===true})??userData;
 }
-export async function call(request:LocalRequest){
-  return callAgentIpc(readEndpoint(profile()),request);
+export async function call(request:LocalRequest|DeviceRequest){
+  try{return await callAgentIpc(readEndpoint(profile()),request)}
+  catch(error){
+    if(request.kind==='device'&&error instanceof IpcUnavailableError)
+      throw Error('Open Zoop 0.6 or later on this computer first. '+(app&&!process.env.PAIRKITE_PROFILE?'Run zoop open.':'Check your installed app and profile.'));
+    throw error;
+  }
 }
 export async function run(...args:string[]) {
   const req=parseCliArgs(args);
@@ -43,8 +49,12 @@ export async function run(...args:string[]) {
 }
 async function main(args:string[]) {
   const command=args[0];
+  if(command==='skill'){
+    if(args[1]!=='install'||args.length>3)throw Error('Use zoop skill install [codex|claude|agents]');
+    return console.log(installSkill(args[2]));
+  }
   if(!command||['help','--help','-h'].includes(command)){
-    console.log('pairkite '+version+'   ·   macOS / Windows\n\n  pairkite doctor     Check setup and connection\n  pairkite open       Open the installed app\n  pairkite mcp        Start the agent bridge\n\n'+CLI_USAGE.replaceAll('--cli ','pairkite ').replace('--mcp ','pairkite mcp '));
+    console.log('pairkite '+version+'   ·   macOS / Windows\n\n  zoop skill install [codex|claude|agents]  Install the optional local and remote guide\n  pairkite doctor     Check setup and connection\n  pairkite open       Open the installed app\n  pairkite mcp        Start the agent bridge\n\n'+CLI_USAGE.replaceAll('--cli ','pairkite ').replace('--mcp ','pairkite mcp '));
     return;
   }
   if(command==='--version')return console.log(version);

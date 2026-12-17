@@ -1,10 +1,23 @@
 ---
 name: pairkite
-description: Use when the user wants to help someone on another Windows PC or Mac through Pairkite (formerly WindowHarbor), check a Pairkite connection, or troubleshoot an attended session.
+description: Test apps on this Mac or Windows PC with Zoop, or help another person via an attended Pairkite session. Includes local and remote UI controls, permission checks and handoff.
 license: MIT
 ---
 
 # Pairkite
+
+## Pick the computer first
+
+Follow the user's target. If unclear, ask which computer. Never switch from remote to local because a call failed.
+
+**This computer** — Use the Node CLI with the desktop app open. Run `zoop local session`. For an authorized local task, use `zoop local start` once and let the user choose on the device. Confirm `target: local` and the grants. Keep the `local` prefix on **every** command. The remote MCP tools target another computer. End a session you started with `zoop local stop` when finished. A session expires after 30 minutes. No new invite, relay or network session is needed.
+
+1. Discover with `zoop local windows --group`. Read with `zoop local snapshot --app Chrome --interactive` or `zoop local snapshot w-1 w-2` using actual IDs.
+2. Read independent windows together. Coordinate a single input writer. Use `zoop local batch` for up to 12 known steps. Stop at decisions. Never reuse refs after another read of that window.
+3. For screen capture the user enables **Share screens** separately. Explicit local photos and clips go to Downloads/Zoop. Remove only disposable test files you created. Never capture passwords or private apps.
+4. On owner-control, stop acting and use `zoop local wait`. After Give back check permission and read fresh state. Never repeat an action with an uncertain outcome.
+
+**Another computer** — Use the remote instructions below. Without the local prefix, CLI operations always target the remote session.
 
 Start with `remote_session` or its CLI equivalent, `--cli session`. If the user just asked you to connect or check setup, report the connection state and permissions and wait for their task. A working local agent connection does not imply an approved remote session.
 
@@ -54,7 +67,7 @@ If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands fo
 
 - If the app is closed, ask the helper to open Pairkite. If already paired, both people select the other computer in **Saved**, starting with the person receiving help. Wait for the host to approve. For a new pairing, use an invite. The person receiving help chooses **Create invite** and sends it privately to the helper. Never ask anyone to put the invite code in chat.
 - In **Give help**, paste the complete invite and press **Join** or Enter. Paste alone only checks the format. A disabled Join button can mean an incomplete invite or invalid network settings. Invites expire after 15 minutes and work once.
-- No six digits? Ask which step or error is visible. The connection service locates the other computer. The computers then try to connect directly over the internet and verify the connection. If a direct connection times out, another internet connection or a configured relay may be needed. Never change network settings or disable protections without authorization.
+- No six digits? Ask which step or error is visible. The connection service locates the other computer. The computers then try to connect directly over the internet and verify the connection. Both public 0.6 clients also try an encrypted fallback. If it fails check versions and private network settings before suggesting a custom relay. Never change network settings or disable protections without authorization.
 - Both people compare the six digits over a trusted call. Only if they match should the person receiving help choose permissions and click **Allow**. Recheck `remote_session` once they confirm.
 
 ## During an approved session

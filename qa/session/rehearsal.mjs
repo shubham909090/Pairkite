@@ -755,6 +755,7 @@ async function reconnect(host, helper, network) {
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor();
   if (route || outage) await verifyRoute(helper.page, route ?? 'relay');
+  await cliFails(helper,/Finish the active session/,'local','start');
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
   assert.equal(session.grants.terminalSession, true);
@@ -850,6 +851,38 @@ async function rehearse() {
     assert.equal(status.isError, true);
   }
   pass('CLI and MCP report no session before approval');
+
+  if (!outage && !process.env.TD_QA_STOP) {
+    // Only this disposable instance, only the local-testing dialog, never shell approval.
+    await helper.app.evaluate(({dialog})=>{
+      const original=dialog.showMessageBox;
+      const answers=[0,1];
+      dialog.showMessageBox=async(...args)=>{
+        if(args.at(-1)?.message!=='Allow local desktop testing?')return original(...args);
+        const response=answers.shift();
+        if(!answers.length)dialog.showMessageBox=original;
+        return {response,checkboxChecked:false};
+      };
+    });
+    await cliFails(helper,/not started/,'local','start');
+    await cliFails(helper,/Local access is off/,'local','status');
+    const here=await cli(helper,'local','start');
+    assert.equal(here.target,'local');
+    assert.deepEqual(here.grants,{view:true,interact:false,terminal:false});
+    await helper.page.locator('#active-end').waitFor();
+    assert.ok((await cli(helper,'local','status')).platform);
+    await cliFails(helper,/not connected/i,'status');
+    await cliFails(helper,/not allowed/,'local','terminal',DENIED);
+    await helper.page.click('#active-control');
+    assert.equal((await cli(helper,'local','session')).stage,'owner-control');
+    await cliFails(helper,/control/i,'local','status');
+    await helper.page.click('#active-control');
+    assert.equal((await cli(helper,'local','session')).stage,'ready');
+    await cli(helper,'local','stop');
+    await helper.page.click('#notice-home');
+    await cliFails(helper,/Local access is off/,'local','status');
+    pass('local CLI denial, view-only native status, remote isolation, pause, resume and end');
+  }
 
   // Host invites; helper joins with the code; both sides show the same verification code.
   await shot(host.page, '01-home');
@@ -953,6 +986,7 @@ async function rehearse() {
   await host.page.click('#approve-allow');
   await helper.page.locator('#helper-end').waitFor({ timeout: 10_000 });
   if (route || outage) await verifyRoute(helper.page, route ?? 'relay');
+  await cliFails(helper,/Finish the active session/,'local','start');
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
   assert.equal(session.helping, 'Studio Mac');

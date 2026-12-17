@@ -4,10 +4,13 @@
 import type { LocalRequest } from './tools';
 
 /** `guide` is answered locally (no connection needed); everything else goes to the window. */
-export type CliCommand = LocalRequest | { kind: 'guide' };
+export type DeviceRequest={kind:'device';action:'start'|'stop'}|{kind:'device';action:'run';command:LocalRequest};
+export type CliCommand = DeviceRequest | LocalRequest | { kind: 'guide' };
 
 export const CLI_USAGE = `Pairkite agent CLI
 
+  --cli local start | stop          approve local desktop testing or end it
+  --cli local <command>             only this computer, e.g. local windows --group
   --cli history [offset]            local session shared in History, even after disconnect
   --cli photo | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
@@ -95,6 +98,16 @@ export function parseCliArgs(args: string[]): CliCommand {
     if (rest.length < count) throw new Error(`Missing arguments.\n\n${CLI_USAGE}`);
   };
   switch (command) {
+    case 'local': {
+      if (all[0]==='start'||all[0]==='stop') {
+        if(all.length!==1)throw Error('Use local start or local stop.');
+        return {kind:'device',action:all[0]};
+      }
+      if(!all.length||['guide','local','history'].includes(all[0]))throw Error('Use local start, local session or a desktop command.');
+      const inner=parseCliArgs(all);
+      if(inner.kind!=='session'&&inner.kind!=='engine')throw Error('Invalid local command.');
+      return {kind:'device',action:'run',command:inner};
+    }
     case 'history':
       if(rest.length>1 || (rest.length && !/^\d+$/.test(rest[0])))throw Error('Use history [offset].');
       return {kind:'history',offset:Number(rest[0]||0)};

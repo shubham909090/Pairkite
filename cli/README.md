@@ -1,6 +1,27 @@
 # Zoop for Node
 
-Requires Node 22+ and the [Pairkite desktop app](https://github.com/shubham909090/Pairkite/releases) on both computers. No install scripts, extra dependencies or network listener. Run `pairkite open` and join a session in the app. Only the host can approve. Never put an invite or password in chat.
+Requires Node 22+ and the [0.6 desktop app](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.0) on each computer involved. The CLI has no install scripts, runtime dependencies or network listener.
+
+## Test an app here
+
+Open the desktop app and start from Home. Choose View only or Allow control in the confirmation. A local session lasts up to 30 minutes. The live bar can pause or end access.
+
+```sh
+zoop local start
+zoop local windows --group
+zoop local snapshot --app Chrome --interactive
+zoop local stop
+```
+
+Prefix each desktop command with `local` for this computer. The same pattern works in Node with `run('local', 'windows', '--group')`. No peer, invite or remote MCP connection is needed. All processes in your user account share the grant. For a test you can run independent window reads together. Only one person or agent should direct input at a time. Use a single batch for steps that must stay together. Capture and command access require separate switches in the app.
+
+## Optional skill
+
+Run `zoop skill install codex`, `zoop skill install claude` or `zoop skill install` for the shared ~/.agents directory. This installs the offline pairkite skill for both targets without registering a server or granting access. Start a fresh agent session. Existing edits are preserved.
+
+## Help another computer
+
+Join an approved session first. Keep the invite private. The unprefixed commands and MCP desktop tools operate on the remote computer.
 
 ```sh
 pairkite doctor
@@ -10,7 +31,7 @@ pairkite snapshot --app Chrome --interactive
 pairkite guide
 ```
 
-In a source build, `zoop` and `pairkite` run the same client. [Fast workflows](../docs/fast-workflows.md) covers grouped input, filtered reads and waiting for handback. In 0.5.1 use the original `pairkite` command.
+`zoop` and `pairkite` run the same client. [Fast workflows](https://github.com/shubham909090/Pairkite/blob/main/docs/fast-workflows.md) covers grouped input, filtered reads and waiting for handback.
 
 For multiple apps, use `pairkite snapshot <id1> <id2> --interactive`. Read windows in place. With app control, use `pairkite window restore <id>` for a minimized app, `window focus <id>` when the foreground matters, and `window minimize <id>` to put your own test window away. Refresh your snapshot after changing state.
 

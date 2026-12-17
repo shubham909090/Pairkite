@@ -1038,3 +1038,7 @@ The following is the agent-desktop license.
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+## @number0/iroh 1.2.0
+
+Zoop uses the target-specific Node bindings from https://github.com/n0-computer/iroh-ffi for encrypted fallback connections. The project offers these under MIT or Apache 2.0. Distributed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). Copyright the iroh contributors.

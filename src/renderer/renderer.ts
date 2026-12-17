@@ -593,6 +593,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           p.disconnect();
           teardown?.();
           teardown = undefined;
+          $('share-destination').textContent='All displays · Photos and clips stay on their computer';
           $('active-name').textContent = helperName;
           writeGrants('a', granted.grants);
           showOwner(false);
@@ -774,7 +775,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     const nonce=crypto.randomUUID().replaceAll('-','');
     const fallback=!config.network.peerServer&&!config.network.iceServers;
     const direct = p.connect(peerId, { serialization: 'raw', reliable: true,metadata:fallback?{zoop:nonce}:undefined });
-    const conn=fallback?dial(direct,'helper',nonce,api.internet):direct;
+    const conn=fallback?dial(direct,'helper',nonce,api.internet,a.guard(()=>helperWaitText('Connecting…','Trying an encrypted fallback.'))):direct;
     const current = new Link(conn);
     link = current;
     let transcript = '';
@@ -1423,6 +1424,21 @@ async function init(): Promise<void> {
   $('active-control').onclick = () => api.host.control($('owner-note').hidden);
   api.host.onPresence(available => {
     $('yield-note').hidden = !available;
+  });
+  api.host.onDevice(grants=>{
+    if(joinPending||link||peer){void api.host.end();return}
+    $('active-name').textContent='Local agent';
+    $('yield-note').hidden=true;
+    $('share-destination').textContent='All displays · Captures go to Downloads/Zoop';
+    writeGrants('a',grants);
+    showOwner(false);
+    const note=$('active-saved-note');
+    note.hidden=false;
+    note.classList.remove('warn');
+    note.textContent='This computer only · 30 minutes · Pause with Take control';
+    resetActivity('host-activity','Nothing yet.');
+    renderConnection('host','live',false);
+    show('host-active');
   });
   api.host.onControl(({local,turn})=>{
     if(view!=='host-active')return;

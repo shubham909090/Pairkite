@@ -1,3 +1,4 @@
+import { LocalDesktop } from './localDesktop';
 import { Internet } from './internet';
 import { OwnerPresence } from './ownerPresence';
 import { History } from './history';
@@ -11,11 +12,11 @@ import { launchInstalled } from './launch';
 //   Pairkite                      the window (get help / give help)
 //   Pairkite --mcp | --cli        agent entry points that talk to the running window over private local IPC
 
-import { BrowserWindow, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
+import { BrowserWindow, dialog, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
-import { type CliCommand, parseCliArgs } from '../agent/cli';
+import { type CliCommand, type DeviceRequest, parseCliArgs } from '../agent/cli';
 import { GUIDE_URI, guideMarkdown } from '../agent/guide';
 import { serveStdio } from '../agent/mcpServer';
 import { openStdin } from '../agent/stdin';
@@ -119,7 +120,7 @@ function runAgentEntry(mode: 'mcp' | 'cli'): void {
   const userData = app.getPath('userData');
   // The endpoint is read per call so an agent started before the window still works.
   // async: a missing endpoint becomes a rejected promise, never a synchronous throw.
-  const call = async (request: LocalRequest) => callAgentIpc(readEndpoint(userData), request);
+  const call = async (request: LocalRequest | DeviceRequest) => callAgentIpc(readEndpoint(userData), request);
 
   if (mode === 'mcp') {
     // Not process.stdin: on Windows Electron replaces it with a stream already at EOF.
@@ -255,6 +256,50 @@ function runDesktopApp(): void {
   // ---- helper state (this computer gives help; its local agent drives the remote one)
   // The local agent's multi-step work. Reset whenever the session, its grants or its connection changes.
   const workspace = new AgentWorkspace();
+  let device:LocalDesktop|undefined;
+  let deviceTimer:NodeJS.Timeout|undefined;
+  let asking=false;
+  let lifetime=0;
+  async function localDesktop(raw:DeviceRequest) {
+    if(raw.action==='stop'){
+      if(device)endHostSession(true);
+      else lifetime++;
+      return {target:'local',connected:false};
+    }
+    if(raw.action==='start'){
+      if(device)return device.run({kind:'session'});
+      const win=mainWindow;
+      if(!win||win.webContents.isLoadingMainFrame()||asking||sessionInProgress()||updates.installing)throw Error('Finish the active session or update first.');
+      const generation=lifetime;
+      asking=true;
+      try{
+        win.show();
+        const answer=await dialog.showMessageBox(win,{
+          title:'Zoop',message:'Allow local desktop testing?',
+          detail:'Programs running as you can read your windows for 30 minutes. Control also allows clicks and typing, including in Terminal. Use the live bar to pause or end access.',
+          buttons:['Cancel','View only','Allow control'],defaultId:0,cancelId:0,noLink:true
+        });
+        if(![1,2].includes(answer.response)||generation!==lifetime||win.isDestroyed()||sessionInProgress()||updates.installing)
+          throw Error('Local access was not started.');
+        const grants=hostSession.start('Local agent',{view:true,interact:answer.response===2,terminal:false});
+        device=new LocalDesktop(hostSession,path.join(app.getPath('downloads'),'Zoop'));
+        deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
+        try{showBanner()}catch(error){endHostSession(false);throw error}
+        send('host:device',grants);
+        updates.busyChanged();
+        return device.run({kind:'session'});
+      }finally{asking=false}
+    }
+    if(raw.action!=='run')throw Error('Invalid local action.');
+    if(!device){
+      if(raw.command?.kind==='session')return {target:'local',connected:false};
+      throw Error('Local access is off. Run zoop local start and approve on this computer.');
+    }
+    const result=await device.run(raw.command);
+    if(raw.command.kind==='engine'&&raw.command.request.op==='visual'&&result&&typeof result==='object')
+      Reflect.deleteProperty(result,'jpeg');
+    return result;
+  }
   // Bumped with every workspace reset: work started before it can never send afterwards.
   const handbackWaiters = new Set<() => void>();
   let helperEpoch = 0;
@@ -296,6 +341,10 @@ function runDesktopApp(): void {
   }
 
   function endHostSession(notifyRenderer: boolean): void {
+    lifetime++;
+    clearTimeout(deviceTimer);
+    device?.reset();
+    device=undefined;
     const wasActive = hostSession.isActive;
     internet?.close();
     hostTurn = undefined;
@@ -318,6 +367,7 @@ function runDesktopApp(): void {
   // locked, computer suspended, main window's renderer gone): tear everything
   // down right away, then quit cleanly. Nothing in progress: leave the app alone.
   function interruptSessions(reason: string): void {
+    lifetime++;
     history?.revoke();
     if (!sessionInProgress()) return;
     console.error(`Pairkite: ending session (${reason}).`);
@@ -329,6 +379,7 @@ function runDesktopApp(): void {
   // The main window's page reloaded or navigated: the renderer that held the peer
   // connection and the consent UI is gone, so nothing in progress may outlive it.
   function dropSessions(reason: string): void {
+    lifetime++;
     history?.revoke();
     if (!sessionInProgress()) return;
     console.error(`Pairkite: ending session (${reason}).`);
@@ -378,6 +429,7 @@ function runDesktopApp(): void {
 
   // ---- requests arriving from the local agent (helper side)
   async function handleLocalAgent(raw: unknown): Promise<unknown> {
+    if((raw as DeviceRequest)?.kind==='device')return localDesktop(raw as DeviceRequest);
     const local = raw as LocalRequest;
     const guide = `${GUIDE_URI} (or --cli guide)`;
     if(local?.kind==='history')return getHistory().forAgent(local.offset);
@@ -461,6 +513,7 @@ function runDesktopApp(): void {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       const ok = from(event, mainWindow, mainPage) || (allowBanner && from(event, banner, bannerPage));
       if (!ok) throw new Error('Not allowed');
+      if((device||asking)&&(channel==='host:invite'||channel==='helper:join'))throw Error('End local testing first.');
       if (updates.installing && (channel === 'host:invite' || channel === 'helper:join'))
         throw new Error('Pairkite is restarting to update.');
       try {
@@ -594,7 +647,7 @@ function runDesktopApp(): void {
     const before = hostSession.currentGrants;
     const updated = hostSession.setGrants(grants);
     // Any withdrawn permission invalidates host work, including a command awaiting review.
-    if (grantsReduced(before, updated)) commandPrompt.cancel();
+    if (grantsReduced(before, updated)) { device?.reset(); commandPrompt.cancel(); }
     if (hostSessionDevice) {
       const id = hostSessionDevice;
       tryRemember(() => devices().touch(id, updated));
@@ -627,7 +680,7 @@ function runDesktopApp(): void {
   handle('visual:started',()=>visual.started());
   handle('visual:stop',()=>visual.stop(),true);
   handle('visual:deliver',(id:string,data:unknown)=>visual.deliver(id,data));
-  handle('host:request', (request: unknown, turn?: string) => turn === hostTurn
+  handle('host:request', (request: unknown, turn?: string) => !device && turn === hostTurn
     ? hostSession.handle(request)
     : {ok:false, error:'Control changed. Nothing was sent. Update both apps and check the session.'});
   function changeControl(local:unknown) {
@@ -635,6 +688,7 @@ function runDesktopApp(): void {
     if (!local && hostSession.isPaused) return;
     hostTurn = randomUUID();
     hostSession.takeControl(local);
+    device?.reset();
     commandPrompt.cancel();
     updateBanner();
     send('host:controlChanged', {local,turn:hostTurn});
@@ -862,7 +916,8 @@ function runDesktopApp(): void {
     const remote = Boolean(banner && hostSession.isActive && !hostSession.isPaused &&
       !hostSession.ownerControl && (grants.interact || grants.terminalSession));
     controlOverlay.setActive(remote,refresh);
-    presence.setActive(remote);
+    // A local operator may be typing the next CLI command. Keep manual pause available.
+    presence.setActive(remote && !device);
   }
 
   function updateBanner(): void {

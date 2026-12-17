@@ -43,10 +43,8 @@ test('relay detection looks only for turn: and turns: URLs', () => {
 test('failure text is plain and never echoes servers or credentials', () => {
   const plain = noConnectionText({});
   assert.equal(plain.title, 'Could not connect');
-  assert.match(plain.text, /both computers are online/i);
-  assert.match(plain.text, /direct connection couldn't be established/);
-  assert.match(plain.text, /another network or a phone hotspot/);
-  assert.match(plain.text, /relay if needed/);
+  assert.match(plain.text, /both apps updated/);
+  assert.match(plain.text, /relay settings/);
   assert.doesNotMatch(plain.text, /Wi-Fi|TURN|README|firewall|router|NAT/i);
 
   const relay = noConnectionText({ iceServers: [{ urls: 'turn:secret-host.example:3478', username: 'user1', credential: 'pass1' }] });

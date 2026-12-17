@@ -119,7 +119,7 @@ async function run() {
     const reasonClass = [
       [/no longer active/i, 'signaling could not find the Windows invite'],
       [/connection service/i, 'connection service unavailable'],
-      [/direct connection/i, 'direct connection failed before comparison'],
+      [/direct connection|both apps updated/i, 'direct connection failed before comparison'],
       [/through your relay/i, 'configured relay path failed before comparison'],
       [/secure check|could not be secured/i, 'secure check failed'],
     ].find(([test]) => test.test(reason));

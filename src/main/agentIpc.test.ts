@@ -87,3 +87,13 @@ test('atomic private write keeps 0600 under a permissive umask', { skip: process
     rmSync(own, { recursive: true, force: true });
   }
 });
+
+test('a large desktop read can span several IPC packets', async () => {
+  const folder=mkdtempSync(path.join(dir,'large-'));
+  const data='x'.repeat(1500000);
+  const ipc=new AgentIpcServer(folder,async()=>data);
+  try{
+    const ep=await ipc.start();
+    assert.equal((await callAgentIpc(ep,{kind:'session'}) as string).length,data.length);
+  }finally{ipc.stop()}
+});

@@ -4,7 +4,7 @@ import type { HarborApi } from '../preload/preload';
 // Race only while dialing. Never migrate an active session or replay a frame.
 // The helper chooses the first working channel. The host follows its first
 // application frame, so asymmetric ICE events can't split the two peers.
-export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridge:HarborApi['internet']){
+export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridge:HarborApi['internet'],onFallback?:()=>void){
   const events=new EventTarget();
   const emit=(name:string,detail?:unknown)=>events.dispatchEvent(new CustomEvent(name,{detail}));
   let selected:'direct'|'internet'|undefined;
@@ -28,6 +28,7 @@ export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridg
   function start(){
     if(started||selected||closed)return;
     started=true;
+    onFallback?.();
     void bridge.start(role,id).catch(()=>false).then(ok=>{
       if(!ok){failed=true;if(lost&&!selected)finish()}
     });
@@ -41,8 +42,7 @@ export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridg
       const stop=()=>void bridge.close(id).catch(()=>{});
       if(flush)setTimeout(stop,250);else stop();
     }
-    conn.close({flush});
-    emit('close');
+    try{conn.close({flush})}finally{emit('close')}
   }
   function choose(path:'direct'|'internet'){
     if(closed||selected)return;
@@ -52,7 +52,7 @@ export function dial(conn:DataConnection, role:'host'|'helper', id:string, bridg
       off();
       if(started)void bridge.close(id).catch(()=>{});
     }else conn.close();
-    document.documentElement.dataset.transport=path==='direct'?'webrtc':route;
+    if(typeof document!=='undefined')document.documentElement.dataset.transport=path==='direct'?'webrtc':route;
     emit('open');
   }
   function directGone(){
