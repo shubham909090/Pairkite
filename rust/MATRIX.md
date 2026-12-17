@@ -4,6 +4,18 @@
 
 Source and packaging baseline is 0.6.3. README and release notes follow 241409b. Keep 0.6.2 as a regression target only. The current client setup and limits are in [CLIENTS](CLIENTS.md). [Distribution gates](DISTRIBUTION.md) apply independently of functional results.
 
+## Watch and Mac follow-up
+
+See [Watch live, privacy and Mac verification](WATCH.md) and [fresh measurements](evidence/watch/measurements.json). Earlier measurements below refer to the preceding Lab build.
+
+| Feature | Isolated evidence | Remaining gate |
+|---|---|---|
+| Negotiated live view | 16 WKWebView and Chromium cases, both host roles and routes, legacy versions and current sources. Iroh loopback pull and refusal. | Installed sessions, real fallback and display traffic under load |
+| Owner priority | Four viewer cycles, stale responses, hold during encode, recording restart, synthetic marker decode | Native capture on both platforms, bar visibility, physical input, sleep and lock |
+| Private reads | Protected descendants and refs omitted. Guarded fallback on host and helper, credential query, partial read and clean read | Platform adapters, custom fields and protected OS prompts |
+| Mac project and commands | Separate terminal and PTY path propagation, absent in fresh processes, expired ID refusal. Disposable Swift fixture confirms pending, exit and name mismatch. | Picker lifecycle, TCC, signed helper identity, real save prompts |
+| Batches and clients | Offscreen windows, pre-dispatch stale ref checks, native and Node quit CLI and MCP contracts | Real browser workloads on Mac and Windows |
+
 ## Automated interoperability
 
 | Client or helper | Host | Exercised in isolation | Boundary |

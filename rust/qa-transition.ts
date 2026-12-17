@@ -14,7 +14,7 @@ async function test() {
     const current=join(tmp,'test','Pairkite.app');
     const archive=join(tmp,'fixture.zip');
     const bin=join(stage,'Contents/MacOS');
-    cpSync('release/unsigned/darwin-arm64/Pairkite.app',stage,{recursive:true});
+    cpSync(join(process.env.ZOOP_UNSIGNED_DIR || 'release/unsigned','darwin-arm64/Pairkite.app'),stage,{recursive:true});
     mkdirSync(current,{recursive:true});
     const sentinel=join(current,'original');
     writeFileSync(sentinel,'prior');

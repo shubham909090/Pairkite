@@ -1,0 +1,147 @@
+Zoop Lab 0.7.0-dev.1 | Watch and Mac controls | 17 December 2026 | macOS arm64
+Implementation c16cb00 on zoop/rust-release-candidate. Lab and unsigned layouts were staged separately.
+Baseline 0.6.3 at 3d3e76cb95b8e17ef6a9677dbb15405a9e6af3e3. All five reference checksums passed.
+Isolated tests only. No real screen, personal device, trusted production signing or publication.
+Rust fmt, locked Clippy with warnings denied on macOS arm64 and Windows x64 cross target passed.
+Contract vectors passed. Mixed framing and simulated recovery passed with both 0.6.3 and 0.6.2.
+
+npm run check and extra relay / native resources
+# tests 322
+# pass 322
+# fail 0
+# skipped 0
+# tests 22
+# pass 22
+# fail 0
+# skipped 0
+
+Optimized Rust tests with synthetic WebM
+test capture::permissions ... ok
+test capture::live_view_needs_host_consent_and_status ... ok
+test cli::verbatim ... ok
+test cli::scoped_visual_option ... ok
+test capture::fallback_target ... ok
+test devices::edits_replace_permissions ... ok
+test auth::tests::electron_contract ... ok
+test capture::tile_boundaries ... ok
+test auth::tests::vectors ... ok
+test engine::duplicated_targets ... ok
+test devices::sealed ... ok
+test engine::tests::normal_quit_must_be_unambiguous ... ok
+test engine::tests::explicit_project_only ... ok
+test engine::tests::boundaries ... ok
+test cli::shorthand ... ok
+test engine::tests::query_in_long_text ... ok
+test devices::migration_contract ... ok
+test engine::tests::stale_shell_id_never_reopens ... ok
+test engine::tests::protected_fallback_lifetime ... ok
+test engine::tests::privacy ... ok
+test ipc::reject_link_and_loose_file ... ok
+test recording::actual_container_and_hold_clock ... ok
+test movie::tests::reject_invalid ... ok
+test redacted_activity ... ok
+test migration::backup ... ok
+test setup::config_guard ... ok
+test tests::origins ... ok
+test tests::peer_names ... ok
+test tests::scopes ... ok
+test relay::pinned_loopback_disconnect ... ok
+test tests::history_lifetime ... ok
+test engine::tests::stop_running ... ok
+test recording::ordered_transfer ... ok
+test history::paired_sessions ... ok
+test engine::snapshot_scoping_and_single_delivery ... ok
+test upgrade::signed_inventory_and_rollback ... ok
+test upgrade::loopback_feed ... ok
+test engine::shell_backpressure ... ok
+test capture::bounded_live_jpeg ... ok
+test engine::project_reaches_only_new_session_processes ... ok
+test result: ok. 40 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.40s
+test cli::scoped_visual_option ... ok
+test cli::verbatim ... ok
+test cli::shorthand ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Separately invoked fixture tests, 0.6.3 and 0.6.2 mixed peers
+test auth::mixed_peer ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.21s
+test auth::mixed_peer ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.14s
+test capture::frame_cost ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.57s
+test engine::fixture::views ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 2.89s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test engine::fixture::views ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 2.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+Electron mp4 4 packets, hold, resume, drain, restart and revocation passed
+Lab mp4 4 packets, hold, resume, drain, restart and revocation passed
+Electron webm 4 packets, hold, resume, drain, restart and revocation passed
+Lab webm 4 packets, hold, resume, drain, restart and revocation passed
+test recording::legacy_transfer ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.00s
+35 CLI request pairs and 17 MCP request pairs matched, current quit extension confirmed
+Native aliases, npm aliases, SDK, MCP, default and explicit profiles, denial, hold, reconnect and revocation passed
+test ipc::client_contracts ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 3.79s
+
+RTC protocol fixtures in both roles, direct and isolated TURN. current = updated Electron checkout, rust = Lab modules in both engines.
+063
+wk host passed legacy without Watch direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed legacy without Watch direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+063 --relay
+wk host passed legacy without Watch relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed legacy without Watch relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+rust
+wk host passed Watch JPEG direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed Watch JPEG direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+rust --relay
+wk host passed Watch JPEG relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed Watch JPEG relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+current
+wk host passed Watch JPEG direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed Watch JPEG direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+current --relay
+wk host passed Watch JPEG relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed Watch JPEG relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+062
+wk host passed legacy without Watch direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed legacy without Watch direct RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+062 --relay
+wk host passed legacy without Watch relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+electron host passed legacy without Watch relay-only with 2 s outage RTC, proof exchange, matching transcript, hold, handback, fresh read, 200 kB framing and single counted request across forced resync
+
+Normal Mac quit on a disposable transparent fixture
+PASS exact target, wrong name rejected, confirmed
+PASS exact target, wrong name rejected, pending
+
+Offscreen WebKit recording alone and with concurrent view workload
+Transferred 447 fragments, duration 14147 ms
+test movie::tests::native_fixture ... ok
+AVFoundation decoded three random seeks including the last 50 ms
+Transferred 62 fragments, duration 2000 ms
+test movie::tests::native_fixture ... ok
+{"viewerCycles": 4, "watchPulls": 3, "draws": 173, "sourceTimeMs": 911, "duration": 14178, "wall": 15329, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "fps": 12.02, "bytes": 50560, "seconds": 14.147, "decoded": 170, "privateFrames": 0, "seek": true}
+Transferred 445 fragments, duration 14142 ms
+test movie::tests::native_fixture ... ok
+AVFoundation decoded three random seeks including the last 50 ms
+Transferred 60 fragments, duration 2000 ms
+test movie::tests::native_fixture ... ok
+{"viewerCycles": 4, "watchPulls": 3, "draws": 172, "sourceTimeMs": 877, "duration": 14178, "wall": 15330, "secondStart": true, "revokedDuringHold": true, "clipSeconds": 2.0, "fps": 11.95, "bytes": 50430, "seconds": 14.142, "decoded": 169, "privateFrames": 0, "seek": true}
+
+Lab artifacts, synthetic update signatures, disposable transition
+Console archives, all aliases and bundled client bytes match on both targets
+Mac image copy, signature, import, Windows package contents passed
+win32-x64 fixture signature, size, digest and production key rejection passed
+darwin-arm64 fixture signature, size, digest and production key rejection passed
+Disposable macOS transition passed metadata denial, rollback on relaunch error, executable continuity and stage cleanup
+
+Lab package digests
+Zoop-Lab-arm64.dmg: OK
+Zoop-Lab-arm64.zip: OK
+Zoop-Lab-Setup-x64.exe: OK
+zoop-cli-darwin-arm64.zip: OK
+zoop-cli-win32-x64.zip: OK
+pairkite-cli-0.7.0-dev.1.tgz: OK
+zoop-client-rust.tar.gz: OK

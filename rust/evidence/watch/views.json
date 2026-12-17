@@ -1,0 +1,116 @@
+[
+  {
+    "case": "parallel",
+    "launches": 5,
+    "micros": 11928
+  },
+  {
+    "case": "serial",
+    "launches": 9,
+    "micros": 33957
+  },
+  {
+    "case": "focus-press-find",
+    "launches": 6,
+    "micros": 29654
+  },
+  {
+    "case": "click-wait",
+    "micros": 19136
+  },
+  {
+    "case": "serial",
+    "launches": 9,
+    "micros": 35770
+  },
+  {
+    "case": "parallel",
+    "launches": 5,
+    "micros": 13784
+  },
+  {
+    "case": "focus-press-find",
+    "launches": 6,
+    "micros": 21886
+  },
+  {
+    "case": "click-wait",
+    "micros": 18118
+  },
+  {
+    "case": "parallel",
+    "launches": 5,
+    "micros": 13487
+  },
+  {
+    "case": "serial",
+    "launches": 9,
+    "micros": 37209
+  },
+  {
+    "case": "focus-press-find",
+    "launches": 6,
+    "micros": 23937
+  },
+  {
+    "case": "click-wait",
+    "micros": 20785
+  },
+  {
+    "case": "serial",
+    "launches": 9,
+    "micros": 41698
+  },
+  {
+    "case": "parallel",
+    "launches": 5,
+    "micros": 13402
+  },
+  {
+    "case": "focus-press-find",
+    "launches": 6,
+    "micros": 28201
+  },
+  {
+    "case": "click-wait",
+    "micros": 19764
+  },
+  {
+    "case": "parallel",
+    "launches": 5,
+    "micros": 14307
+  },
+  {
+    "case": "serial",
+    "launches": 9,
+    "micros": 40183
+  },
+  {
+    "case": "focus-press-find",
+    "launches": 6,
+    "micros": 26725
+  },
+  {
+    "case": "click-wait",
+    "micros": 21362
+  },
+  {
+    "case": "serial",
+    "launches": 9,
+    "micros": 36250
+  },
+  {
+    "case": "parallel",
+    "launches": 5,
+    "micros": 16056
+  },
+  {
+    "case": "focus-press-find",
+    "launches": 6,
+    "micros": 23510
+  },
+  {
+    "case": "click-wait",
+    "micros": 19412
+  }
+]

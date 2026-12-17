@@ -9,6 +9,8 @@ Build in a clean checkout using the versions, cross compiler digest and commands
 Default scripts build only com.pairkite.zoop.lab and the Zoop Lab installation. Use a fresh output directory and run these commands sequentially in the cross-build environment for the release layout rehearsal.
 
 ```sh
+# Optional. Set a new destination to preserve previous unsigned layouts.
+export ZOOP_UNSIGNED_DIR="$PWD/release/unsigned-watch"
 bash rust/package-mac.sh --distribution
 bash rust/package-windows.sh --distribution
 node_modules/.bin/tsx rust/qa-transition.ts

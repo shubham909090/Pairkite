@@ -10,8 +10,9 @@ check(){ echo "$1  $2" | shasum -a 256 -c -; }
 if [[ "${1:-}" = --distribution ]]; then
   export TAURI_CONFIG='{"identifier":"app.windowharbor.desktop","productName":"Zoop"}'
   cargo build --features distribution --locked --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnullvm
-  dir=release/unsigned/win32-x64
-  mkdir -p release/unsigned
+  stage="${ZOOP_UNSIGNED_DIR:-release/unsigned}"
+  dir="$stage/win32-x64"
+  mkdir -p "$stage"
   mkdir "$dir"
   mkdir "$dir/cli"
   src=rust/target/x86_64-pc-windows-gnullvm/release

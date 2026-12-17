@@ -1,0 +1,94 @@
+{
+  "rust": {
+    "zipBytes": 11319161,
+    "filesBytes": 33533467,
+    "sha256": "0156c478aa095cf8921c6c64e4f96f312503dbd0745e2b9b174a35719c8f1389",
+    "samples": [
+      {
+        "firstStatusMs": 177.15,
+        "cliSessionMs": [
+          11.28,
+          7.76,
+          6.23,
+          5.43,
+          5.49
+        ],
+        "processes": 1,
+        "rssKiB": 112896,
+        "cpuPercent": 0.0
+      },
+      {
+        "firstStatusMs": 178.6,
+        "cliSessionMs": [
+          11.06,
+          7.7,
+          6.86,
+          5.8,
+          5.32
+        ],
+        "processes": 1,
+        "rssKiB": 112336,
+        "cpuPercent": 0.0
+      },
+      {
+        "firstStatusMs": 170.4,
+        "cliSessionMs": [
+          11.78,
+          7.83,
+          6.24,
+          5.54,
+          5.1
+        ],
+        "processes": 1,
+        "rssKiB": 113040,
+        "cpuPercent": 0.0
+      }
+    ]
+  },
+  "electron": {
+    "zipBytes": 121234593,
+    "filesBytes": 278918729,
+    "sha256": "034075cfad6ad814e4d81707e4a6dbc8540013e5b2735dc2975ddef9ada9717c",
+    "samples": [
+      {
+        "firstStatusMs": 196.82,
+        "cliSessionMs": [
+          153.97,
+          136.64,
+          138.35,
+          137.19,
+          139.7
+        ],
+        "processes": 4,
+        "rssKiB": 457840,
+        "cpuPercent": 0.0
+      },
+      {
+        "firstStatusMs": 195.04,
+        "cliSessionMs": [
+          167.97,
+          138.45,
+          142.13,
+          137.61,
+          141.16
+        ],
+        "processes": 4,
+        "rssKiB": 456480,
+        "cpuPercent": 0.0
+      },
+      {
+        "firstStatusMs": 184.91,
+        "cliSessionMs": [
+          149.79,
+          135.94,
+          137.22,
+          137.92,
+          136.52
+        ],
+        "processes": 4,
+        "rssKiB": 457280,
+        "cpuPercent": 0.0
+      }
+    ]
+  }
+}

@@ -2,6 +2,8 @@
 
 **Hold release. Keep Electron 0.6.3 installed.** This branch builds 0.7.0-dev.1 for internal evaluation only. It has no production publisher signatures, verified production upgrade or complete native workflow validation. Use only disposable accounts with synthetic data. See the [compatibility and validation matrix](MATRIX.md) and [full source inventory](inventory.tsv).
 
+See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. [Current package checksums](evidence/watch/SHA256SUMS) supersede the earlier Lab package list.
+
 ## Architecture
 
 Tauri 2.13.1 uses WKWebView on macOS and WebView2 on Windows. The Rust executable owns the local endpoint, grants, request lifetimes, pairing proofs, cancellation, window state, native capture, transfers, storage, CLI and MCP. The desktop binary starts the GUI by default. The dedicated console binary has no WebView startup path. See [client installation and rollback](CLIENTS.md). The async Rust SDK lives in [client](client/src/lib.rs).
@@ -77,7 +79,7 @@ On a clean disposable x64 Windows VM, disconnect the network and run the followi
 - `zoop verify-package MANIFEST VERSION ARCHIVE` verifies the existing product ID, signature, stable version, exact file name, size and SHA-256. It does not install anything. Settings checks offline packages first, then the channel-specific HTTPS feed. Activation requires an idle session and fresh verification. The original Electron updater still needs a transitional release for smaller installers. See the [migration, update and rollback rehearsal](REHEARSAL.md). Neither Lab package has production naming or a signed update manifest.
 - To return to 0.6.3, end access and quit Lab. Remove only the copied Lab bundle or use its own uninstaller. Keep all profile directories intact. Use the original Electron app with its original profile. An unhealthy staged Lab startup falls back to the previous executable. Data stays separate across the two products. Lab credentials and exported media require separate owner-managed removal.
 
-## Local observations
+## Earlier Lab observations before Watch live
 
 Use the [additional test and recovery procedures](REHEARSAL.md). See the [Windows demonstration follow-up](DEMO.md) for the new consent, capture, focus, and batch contracts, timing evidence and outstanding native checks.
 

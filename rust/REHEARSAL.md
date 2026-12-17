@@ -1,5 +1,7 @@
 # Zoop Lab release rehearsal
 
+Run the [Watch live and Mac host checks](WATCH.md) alongside this rehearsal.
+
 **Release hold, 17 December 2026.** These are isolated internal builds. Keep installed 0.6.3 and its profile intact. The [matrix](MATRIX.md) separates implemented behavior from pending OS tests. [Checks](evidence/checks.txt) and [digests](evidence/SHA256SUMS) identify the local run. There is no authorization to sign, publish or install on a personal machine.
 
 ## Reproduce the additional checks

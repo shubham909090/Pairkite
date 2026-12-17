@@ -53,9 +53,10 @@ for f in "$bin"/*; do
 done
 if [[ "$binary" = Pairkite ]]; then
   # Hand off only to the owner-controlled signing stage.
-  mkdir -p release/unsigned
-  mkdir release/unsigned/darwin-arm64
-  mv "$app" release/unsigned/darwin-arm64/
+  stage="${ZOOP_UNSIGNED_DIR:-release/unsigned}"
+  mkdir -p "$stage"
+  mkdir "$stage/darwin-arm64"
+  mv "$app" "$stage/darwin-arm64/"
   exit
 fi
 codesign --force --sign - --options runtime --timestamp=none "$app"

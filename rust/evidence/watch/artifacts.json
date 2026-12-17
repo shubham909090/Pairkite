@@ -1,0 +1,63 @@
+{
+  "electron": {
+    "dmg": {
+      "bytes": 115166428,
+      "sha256": "b22631f2121551be8e8732764f27c88c9e90851dcd7d7233d19647725856a4e3"
+    },
+    "nsis": {
+      "bytes": 108835816,
+      "sha256": "acbabb3fe680dfd3963923cec64c4793bc3fbd6c014bae6eda820a39b3392390"
+    },
+    "windowsArchiveFilesBytes": 348216837
+  },
+  "rust": {
+    "dmg": {
+      "bytes": 12550419,
+      "sha256": "6b5cc60cd2fd08a8600f82575db3b74d61f86a682e8226983f70527e73a9ae24"
+    },
+    "nsis": {
+      "bytes": 7248996,
+      "sha256": "2c8402d205735bc924c205c125eeb998c6ab4a9aec6deb739239f7a99f15937e"
+    },
+    "windowsArchiveFilesBytes": 25340959,
+    "windowsFiles": {
+      "cli/zoop.exe": {
+        "bytes": 2299392,
+        "sha256": "995cfe860e3be9937c34c40e11f6944cf3537a1e96629b723a43596f0743e10f"
+      },
+      "zoop.exe": {
+        "bytes": 17345536,
+        "sha256": "534b8d0dfafda2a32b07454ea4e4fee10585658d27fdd9b1722fc7ebca67cef8"
+      },
+      "PairkitePoint.exe": {
+        "bytes": 78336,
+        "sha256": "2580651f50a30ea731ce9615b1da762d532c46709e8d5b5d2efca4a6cf8a9258"
+      },
+      "agent-desktop-win32-x64.exe": {
+        "bytes": 4483584,
+        "sha256": "48a53a92809ea506985ae67d3961327474670964899307e0657ca65ae811192c"
+      },
+      "WebView2Loader.dll": {
+        "bytes": 160880,
+        "sha256": "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5"
+      },
+      "RUST-NOTICES.txt": {
+        "bytes": 906231,
+        "sha256": "99a6389d39374a4c94e63a1e33b778dbb5aeef38647cad1a50071162fe57fff2"
+      },
+      "LICENSE": {
+        "bytes": 1070,
+        "sha256": "001fd7e5a1cc97e467b331b7243f0bea9c190ba7d422c81383f028d35da92cc3"
+      },
+      "THIRD_PARTY_NOTICES.md": {
+        "bytes": 48942,
+        "sha256": "50d64d7eb1bc84e622079ebe5250c7d4910e8e9ea372c399ff5b67f0a05c0682"
+      },
+      "SKILL.md": {
+        "bytes": 16988,
+        "sha256": "386cac2475408fecbc99c4d0d13e923bb82cae4c6eb5de706e0b7caa97c908a1"
+      }
+    }
+  },
+  "scope": "Archive file sizes exclude generated uninstallers and system runtimes. Windows binaries were not run."
+}
