@@ -19,6 +19,37 @@ fn dir(id: &str) -> Result<PathBuf> {
     ensure!(path.symlink_metadata()?.is_dir());
     Ok(path)
 }
+fn cli_archive() -> Option<PathBuf> {
+    let mut path = dirs::config_dir()?;
+    for part in ["Zoop CLI", "peer", "history"] {
+        path.push(part);
+        if !path.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
+    }
+    Some(path)
+}
+fn media_files(path: &Path) -> Result<Vec<V>> {
+    let mut media = vec![];
+    for f in fs::read_dir(path)?.flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if let Some(id) = name.strip_prefix("Pairkite-").and_then(|v| {
+            v.strip_suffix(".jpg")
+                .or_else(|| v.strip_suffix(".mp4"))
+                .or_else(|| v.strip_suffix(".webm"))
+        }) && uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id)
+            && let Ok(meta) = f.path().symlink_metadata()
+            && meta.is_file()
+        {
+            let at = meta
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            media.push(json!({"name":name,"at":at,"path":f.path(),"bytes":meta.len()}));
+        }
+    }
+    Ok(media)
+}
 fn header(id: &str) -> Result<V> {
     let p = dir(id)?.join("session.json");
     ensure!(p.symlink_metadata()?.is_file());
@@ -189,21 +220,7 @@ impl History {
                 .filter_map(|line| serde_json::from_str::<V>(line).ok())
                 .collect()
         }
-        let mut media = vec![];
-        for f in fs::read_dir(&path)?.flatten() {
-            let name = f.file_name().to_string_lossy().into_owned();
-            if f.file_type()?.is_file()
-                && name
-                    .strip_prefix("Pairkite-")
-                    .and_then(|s| {
-                        s.strip_suffix(".jpg")
-                            .or_else(|| s.strip_suffix(".webm").or_else(|| s.strip_suffix(".mp4")))
-                    })
-                    .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok())
-            {
-                media.push(json!({"name":name,"at":f.metadata()?.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_millis(),"path":f.path()}))
-            }
-        }
+        let mut media = media_files(&path)?;
         // Only finalized movies in this session may back a seek link.
         let videos: HashMap<_, _> = media
             .iter()
@@ -247,7 +264,28 @@ impl History {
     }
     pub fn handle(&mut self, ch: &str, a: &V) -> Result<V> {
         let current = self.current.as_ref().map(|v| string(&v["id"]));
-        if ch == "history:list" {
+        if ch == "history:folder" {
+            let path = match &a[0] {
+                V::Null => root()?,
+                V::String(id) if id == "cli" => cli_archive().context("CLI archive unavailable")?,
+                V::String(id) => {
+                    ensure!(Some(id.as_str()) != current, "Finish the session first");
+                    header(id)?;
+                    dir(id)?
+                }
+                _ => bail!("Invalid folder"),
+            };
+            #[cfg(unix)]
+            std::process::Command::new("/usr/bin/open")
+                .arg(path)
+                .spawn()?;
+            #[cfg(windows)]
+            std::process::Command::new(windows::installed("explorer")?)
+                .arg(path)
+                .spawn()?;
+            return Ok(V::Null);
+        }
+        if matches!(ch, "history:list" | "history:library") {
             let mut rows = vec![];
             for entry in fs::read_dir(root()?)?.flatten() {
                 let id = entry.file_name().to_string_lossy().into_owned();
@@ -258,6 +296,26 @@ impl History {
                 }
             }
             rows.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64()));
+            if ch == "history:library" {
+                for visit in &mut rows {
+                    let mut media = media_files(&dir(string(&visit["id"]))?)?;
+                    visit["bytes"] = json!(
+                        media
+                            .iter()
+                            .filter_map(|m| m["bytes"].as_u64())
+                            .sum::<u64>()
+                    );
+                    media.retain(|m| !string(&m["name"]).ends_with(".jpg"));
+                    for movie in &mut media {
+                        if let Some(fields) = movie.as_object_mut() {
+                            fields.remove("path");
+                        }
+                    }
+                    media.sort_by_key(|m| std::cmp::Reverse(m["at"].as_u64()));
+                    visit["videos"] = json!(media);
+                }
+                return Ok(json!({"visits":rows,"cli":cli_archive().is_some()}));
+            }
             return Ok(json!(rows));
         }
         let id = string(&a[0]);
@@ -372,5 +430,43 @@ fn paired_sessions() -> Result<()> {
     assert!(h.agent(0).is_ok());
     h.handle("history:clear", &json!([ids[1]]))?;
     assert!(h.agent(0).is_err());
+    Ok(())
+}
+
+#[test]
+fn recording_library() -> Result<()> {
+    let mut h = History::default();
+    h.begin("Laptop", Some("work"))?;
+    let folder = h.media()?;
+    let id = h.current.as_ref().unwrap()["id"].clone();
+    for ext in ["mp4", "webm", "jpg", "webm.part"] {
+        fs::write(
+            folder.join(format!("Pairkite-{}.{ext}", uuid::Uuid::new_v4())),
+            b"demo",
+        )?;
+    }
+    assert!(h.handle("history:folder", &json!([id])).is_err());
+    assert!(h.handle("history:folder", &json!(["../"])).is_err());
+    assert_eq!(
+        h.handle("history:library", &json!([]))?["visits"],
+        json!([])
+    );
+    h.end()?;
+    let library = h.handle("history:library", &json!([]))?;
+    let visit = &library["visits"][0];
+    assert_eq!(visit["bytes"], 12);
+    let movies = visit["videos"].as_array().unwrap();
+    assert_eq!(movies.len(), 2);
+    assert!(
+        movies
+            .iter()
+            .all(|v| v.get("path").is_none() && v["bytes"] == 4)
+    );
+    h.handle("history:clear", &json!([id]))?;
+    assert!(!folder.exists());
+    assert_eq!(
+        h.handle("history:library", &json!([]))?["visits"],
+        json!([])
+    );
     Ok(())
 }

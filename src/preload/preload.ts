@@ -100,6 +100,8 @@ const api = {
     onChanged: (cb: (s: UpdateStatus) => void) => on('updates:changed', cb),
   },
   history: {
+    library:()=>invoke('history:library') as Promise<{visits:import('../main/history').Visit[];cli:boolean}>,
+    folder:(id?:string)=>invoke('history:folder',id) as Promise<void>,
     list:()=>invoke('history:list') as Promise<import('../main/history').Summary[]>,
     read:(id:string,offset=0)=>invoke('history:read',id,offset) as Promise<import('../main/history').HistoryPage>,
     allow:(id:string,on:boolean)=>invoke('history:allow',id,on) as Promise<import('../main/history').HistoryPage>,

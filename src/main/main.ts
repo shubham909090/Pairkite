@@ -18,7 +18,7 @@ import { launchInstalled } from './launch';
 import { BrowserWindow, dialog, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { type CliCommand, type DeviceRequest, parseCliArgs } from '../agent/cli';
 import { GUIDE_URI, guideMarkdown } from '../agent/guide';
@@ -780,6 +780,23 @@ function runDesktopApp(): void {
     return history;
   }
   handle('history:list',()=>getHistory().list());
+  // The standalone CLI owns its own archive and lock. Only offer a folder
+  // shortcut when it exists, never claim or clean up that profile here.
+  function cliArchive(){
+    try{
+      let dir=app.getPath('appData');
+      for(const part of ['Zoop CLI','peer','history']){
+        dir=path.join(dir,part);
+        if(!lstatSync(dir).isDirectory())return;
+      }
+      return dir;
+    }catch{return undefined;}
+  }
+  handle('history:library',()=>({visits:getHistory().library(),cli:!!cliArchive()}));
+  handle('history:folder',async(id?:string)=>{
+    const dir=id==='cli'?cliArchive():getHistory().folder(id);
+    if(!dir || await shell.openPath(dir))throw Error('Could not open folder.');
+  });
   handle('history:read',(id:string,offset:number)=>getHistory().read(id,offset));
   handle('history:allow',(id:string,enabled:boolean)=>getHistory().allow(id,enabled));
   handle('history:open',(id:string,name:string)=>shell.openPath(getHistory().openFile(id,name)));

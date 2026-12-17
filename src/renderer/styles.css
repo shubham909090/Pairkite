@@ -692,7 +692,30 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 .relay-settings button { flex:none; }
 
 /* The local archive stays out of the pairing flow. */
-#history-page { width: min(100%, 500px); }
+#history-page { width: min(100%, 640px); }
+#history-tools:not(:empty), .visit-actions, .history-filters { display: flex; align-items: center; gap: 10px; }
+#history-tools:not(:empty) { margin: 22px 0 14px; flex-wrap: wrap; }
+#history-tools button, #history-page .secondary { font-size: 13px; padding: 8px 12px; }
+.history-filters { gap: 2px; padding: 3px; background: var(--well); border-radius: 12px; margin-right: auto; }
+.history-filters button[aria-pressed="true"] { color: var(--cobalt); background: var(--surface-solid); box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
+.history-filters button[aria-pressed="false"] { color: var(--muted); }
+.history-filters button:hover { color: var(--cobalt); }
+.history-visit + .history-visit { border-top: 1px solid var(--line); }
+.visit-actions .history-row { flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
+.visit-actions .remove { font-size: 13px; color: var(--danger); padding: 8px 4px; }
+.history-confirm span { flex: 1 1 190px; font-size: 13px; }
+.history-visit > .history-row { padding-top: 2px; }
+#history-error:not(:empty) { margin: 12px 0; }
+@media (max-width: 570px) {
+  .home-tools { right: 10px; gap: 5px; }
+  .home-tools button { padding-inline: 9px; }
+  .home-tools:has(#quick-update:not([hidden])) #choose-setup { font-size: 0; gap: 0; }
+  .home-tools:has(#quick-update:not([hidden])) #history-open svg { display: none; }
+  .home-tools:has(#quick-update:not([hidden])) button { font-size: 12px; }
+  #history-tools:not(:empty) { gap: 6px; }
+  #history-tools button { padding-inline: 8px; }
+  .history-visit .history-row > button:first-child { flex-wrap: wrap; }
+}
 #history-page .lead { margin-inline: auto; }
 .history-empty { padding: 42px 0; color: var(--muted); }
 .history-group { margin: 16px auto; text-align: left; padding: 14px 18px; background: var(--surface); border-radius: 16px; box-shadow: var(--shadow-card); }
