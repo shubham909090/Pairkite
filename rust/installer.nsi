@@ -12,6 +12,7 @@ Section
   SetShellVarContext current
   SetRegView 64
   IfFileExists "$INSTDIR\*.*" exists
+  Call RequireWebView2
   SetOutPath "$INSTDIR"
   File "target\x86_64-pc-windows-gnullvm\release\zoop.exe"
   File "target\x86_64-pc-windows-gnullvm\release\WebView2Loader.dll"
@@ -31,6 +32,34 @@ Section
   Abort
   done:
 SectionEnd
+Function DetectWebView2
+  SetRegView 32
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  SetRegView 64
+  StrCmp $0 "0.0.0.0" user
+  StrCmp $0 "" user done
+  user:
+    ReadRegStr $0 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+    StrCmp $0 "0.0.0.0" 0 done
+    StrCpy $0 ""
+  done:
+FunctionEnd
+Function RequireWebView2
+  Call DetectWebView2
+  StrCmp $0 "" 0 ready
+!ifdef ZOOP_WEBVIEW2
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\WebView2.exe" "${ZOOP_WEBVIEW2}"
+  ExecWait '"$PLUGINSDIR\WebView2.exe" /silent /install' $1
+  Delete "$PLUGINSDIR\WebView2.exe"
+  Call DetectWebView2
+  StrCmp $0 "" 0 ready
+!endif
+  MessageBox MB_OK "Microsoft Edge WebView2 Runtime is required. Install the verified x64 offline runtime and retry." /SD IDOK
+  SetErrorLevel 2
+  Abort
+  ready:
+FunctionEnd
 Section "Uninstall"
   SetShellVarContext current
   SetRegView 64

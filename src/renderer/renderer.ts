@@ -514,7 +514,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         const approveTag = saved && deviceId !== undefined ? (savedTag ?? deviceTag(deviceId)) : undefined;
         $('approve-tag').textContent = approveTag ?? '';
         $('approve-tag').hidden = !approveTag;
-        $('approve-lead').textContent = saved ? 'Their last permissions are filled in.' : 'Allow only if their code matches.';
+        $('approve-lead').textContent = saved ? 'Review previous access. Enable control or commands again if needed.' : 'Allow only if their code matches.';
         // Saving must be a joint choice. A helper who opts out cannot use a stored
         // connection, so don't create an unusable record on the host either.
         const canRemember = !saved && message.remember === true;
@@ -523,7 +523,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         // Least privilege by default: only "see". Using apps and running commands are opt-in.
         $<HTMLInputElement>('g-share').checked=false;
         $<HTMLInputElement>('g-video').checked=false;
-        writeGrants('g', saved ? saved.grants : { view: true, interact: false, terminal: false });
+        writeGrants('g', saved ? {view:saved.grants?.view===true,interact:false,terminal:false} : { view: true, interact: false, terminal: false });
         const allow = $<HTMLButtonElement>('approve-allow');
         const deny = $<HTMLButtonElement>('approve-deny');
         allow.disabled = false;

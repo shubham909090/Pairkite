@@ -29,6 +29,7 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
   function dispose(){
     disposed=true;
     clearInterval(timer);
+    window.removeEventListener('zoop-frame',tick);
     if(encoder.state!=='closed')encoder.close();
     canvas.width=canvas.height=0;
   }
@@ -69,6 +70,7 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
     if(disposed||held||stopping||encoder.encodeQueueSize>=2)return;
     try{
       const t=last<0?0:Math.max(last+1,clock.elapsed(performance.now()));
+      if(last>=0 && t-last<70 && t<limitMs)return;
       // An inactive WebView can deliver the clip timer late. Do not read
       // another source frame or stretch the final sample past the deadline.
       if(t>=limitMs){stop();return;}
@@ -84,6 +86,8 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
   try {
     encoder.configure({codec:'avc1.42E028',width,height,bitrate:1_200_000,
       framerate:12, latencyMode:'realtime',avc:{format:'annexb'}});
+    // A native pulse keeps hidden WebViews moving despite clamped timers.
+    window.addEventListener('zoop-frame',tick);
     timer=setInterval(tick,1000/12);
     tick();
   }catch(e){dispose();throw e;}
@@ -91,6 +95,7 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
     if(disposed||stopping)return;
     stopping=true;
     clearInterval(timer);
+    window.removeEventListener('zoop-frame',tick);
     const end=Math.min(limitMs,Math.max(last+1,clock.elapsed(performance.now())));
     void encoder.flush().then(()=>{
       if(disposed)return;

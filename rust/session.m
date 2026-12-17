@@ -69,3 +69,30 @@ int zoop_can_type(unsigned int pid, unsigned int wid) {
         return 0;
     }
 }
+
+// Main-thread only. No WebView, input handling or activation.
+void zoop_overlay(int active, int refresh) {
+    static NSMutableArray<NSPanel *> *panels;
+    if (active && !refresh && panels.count) return;
+    for (NSPanel *p in panels) [p orderOut:nil];
+    panels = nil;
+    if (!active) return;
+    panels = [NSMutableArray new];
+    for (NSScreen *screen in NSScreen.screens) {
+        NSPanel *p = [[NSPanel alloc] initWithContentRect:screen.frame
+            styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        p.opaque = NO;
+        p.backgroundColor = [NSColor colorWithRed:0.09 green:0.13 blue:0.16 alpha:0.065];
+        p.ignoresMouseEvents = YES;
+        p.hasShadow = NO;
+        p.hidesOnDeactivate = NO;
+        p.level = NSFloatingWindowLevel-1;
+        p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorIgnoresCycle;
+        p.contentView.wantsLayer = YES;
+        p.contentView.layer.borderWidth = 3;
+        p.contentView.layer.borderColor = NSColor.systemRedColor.CGColor;
+        [p orderFrontRegardless];
+        [panels addObject:p];
+    }
+}

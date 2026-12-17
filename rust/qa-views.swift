@@ -81,8 +81,10 @@ func serve(_ f:URL){
     let sid = "fixture\(n)_\(seq)"
     func snapshot(_ name:String,_ value:String){
         let tree:[String:Any] = ["role":"button","name":name,"value":value,"ref_id":"@\(sid):e1"]
-        let selected:[String:Any] = mode=="thin" ? ["role":"toolbar","name":"Toolbar"] : tree
-        let data:[String:Any]=["snapshot_id":sid,"window":["id":"w-\(n)"],"complete":mode != "thin","tree":selected]
+        let thin = mode=="thin" || mode=="transient"
+        if mode=="transient" { try! fm.removeItem(at:root.appendingPathComponent("mode")) }
+        let selected:[String:Any] = thin ? ["role":"toolbar","name":"Toolbar"] : tree
+        let data:[String:Any]=["snapshot_id":sid,"window":["id":"w-\(n)"],"complete": !thin,"tree":selected]
         answer(data)
     }
     precondition(native == (n==3))

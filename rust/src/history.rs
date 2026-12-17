@@ -24,6 +24,9 @@ fn header(id: &str) -> Result<V> {
     ensure!(p.symlink_metadata()?.is_file());
     let mut s: V = serde_json::from_slice(&fs::read(p)?)?;
     ensure!(s["id"] == id && s["name"].is_string() && s["started"].is_number());
+    if string(&s["device"]).is_empty() {
+        s["device"] = json!(id);
+    }
     s["interrupted"] = json!(s["ended"].is_null());
     Ok(s)
 }
@@ -51,12 +54,12 @@ impl History {
             &self.current.as_ref().context("History unavailable")?["id"],
         ))
     }
-    pub fn begin(&mut self, name: &str) -> Result<()> {
+    pub fn begin(&mut self, name: &str, device: Option<&str>) -> Result<()> {
         self.end()?;
         let id = uuid::Uuid::new_v4().to_string();
         let path = root()?.join(&id);
         fs::create_dir(&path)?;
-        let v = json!({"id":id,"name":name,"device":id,"started":now()});
+        let v = json!({"id":id,"name":name,"device":device.unwrap_or(&id),"started":now()});
         ipc::save(&path.join("session.json"), &v)?;
         self.current = Some(v);
         Ok(())
@@ -69,6 +72,72 @@ impl History {
         Ok(())
     }
     pub fn log(&self, op: &str, ok: bool, marker: V) -> Result<()> {
+        self.entry(op, if ok { "done" } else { "failed" }, marker, None)
+    }
+    pub fn activity(&self, r: &V, result: &Result<V>, ms: u64, marker: V) -> Result<()> {
+        let outcome = if result.is_ok() { "done" } else { "failed" };
+        if r["op"] != "batch" {
+            return self.entry(string(&r["op"]), outcome, marker, Some(ms));
+        }
+        let failed = result.as_ref().err().and_then(|e| {
+            e.to_string()
+                .strip_prefix("Step ")?
+                .split_whitespace()
+                .next()?
+                .parse::<usize>()
+                .ok()
+        });
+        let Some(steps) = r["steps"]
+            .as_array()
+            .filter(|s| !s.is_empty() && s.len() <= 12)
+        else {
+            return self.entry("batch", outcome, marker, Some(ms));
+        };
+        self.entry("batch", outcome, marker.clone(), Some(ms))?;
+        let timing = match result {
+            Ok(reply) => Some(reply),
+            Err(e) => e.downcast_ref::<engine::BatchFailure>().map(|e| &e.timing),
+        };
+        for (i, s) in steps.iter().enumerate() {
+            let n = i + 1;
+            let row = timing.map(|v| &v["results"][i]);
+            let state = match failed {
+                Some(j) if j < n => "skipped",
+                Some(j) if j == n && row.is_some_and(|v| v["uncertain"] == true) => "unknown",
+                Some(j) if j == n => "failed",
+                Some(_) => "done",
+                None if row.is_none_or(|v| v["delivery"] == "unknown" || v["ok"] != true) => {
+                    "unknown"
+                }
+                _ => "done",
+            };
+            let elapsed = row
+                .and_then(|v| v["elapsedMs"].as_u64())
+                .filter(|v| *v <= 900000);
+            let mut point = marker.clone();
+            if state == "skipped" {
+                point = V::Null
+            } else if let Some(end) = point["offsetMs"].as_u64()
+                && let Some(reply) = timing
+                && let (Some(total), Some(pos)) = (
+                    reply["hostMs"].as_u64(),
+                    reply["results"][i]["completedMs"].as_u64(),
+                )
+                && pos <= total
+                && total <= ms + 5
+            {
+                point["offsetMs"] = json!(end.saturating_sub(total - pos))
+            }
+            let label = match string(&s["op"]) {
+                op @ ("click" | "rightClick" | "scroll" | "setValue" | "press" | "window"
+                | "windows" | "snapshot") => op,
+                _ => "invalid",
+            };
+            self.entry(&format!("{n}. {label}"), state, point, elapsed)?;
+        }
+        Ok(())
+    }
+    fn entry(&self, op: &str, outcome: &str, marker: V, elapsed: Option<u64>) -> Result<()> {
         if let Some(v) = &self.current {
             let path = dir(string(&v["id"]))?.join("activity.jsonl");
             let mut opts = fs::OpenOptions::new();
@@ -84,7 +153,7 @@ impl History {
             writeln!(
                 opts.open(path)?,
                 "{}",
-                json!({"at":now(),"marker":marker,"text":format!("{}{}",if ok{""}else{"Failed · "},op)})
+                json!({"at":now(),"marker":marker,"outcome":outcome,"elapsedMs":elapsed,"text":if outcome=="done"{op.to_owned()}else{format!("{outcome} · {op}")}})
             )?
         }
         Ok(())
@@ -193,7 +262,9 @@ impl History {
             }
             "history:read" => self.read(id, a[1].as_u64().unwrap_or(0)),
             "history:clear" => {
-                self.share = None;
+                if self.share.as_ref().is_some_and(|(shared, _)| shared == id) {
+                    self.revoke();
+                }
                 let trash = root()?.join(format!("deleting-{id}"));
                 fs::rename(dir(id)?, &trash)?;
                 fs::remove_dir_all(trash)?;
@@ -251,4 +322,46 @@ impl History {
             _ => bail!("Unknown history action"),
         }
     }
+}
+#[test]
+fn paired_sessions() -> Result<()> {
+    let mut h = History::default();
+    let mut ids = vec![];
+    for device in [Some("a"), Some("a"), Some("b"), None, None] {
+        h.begin("Same name", device)?;
+        let request = json!({"op":"batch","steps":[{"op":"click"},{"op":"setValue","text":"private"},{"op":"snapshot"}]});
+        h.activity(
+            &request,
+            &Err(anyhow!("Step 2 failed after 1 completed. password")),
+            91,
+            V::Null,
+        )?;
+        ids.push(h.current.as_ref().unwrap()["id"].clone());
+        h.end()?;
+    }
+    let rows = h.handle("history:list", &json!([]))?;
+    assert_eq!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["device"] == "a")
+            .count(),
+        2
+    );
+    for i in [3, 4] {
+        assert_eq!(header(string(&ids[i]))?["device"], ids[i]);
+    }
+    h.handle("history:allow", &json!([ids[1], true]))?;
+    let page = h.agent(0)?;
+    assert!(!page.to_string().contains("password") && !page.to_string().contains("private"));
+    assert_eq!(page["entries"][0]["elapsedMs"], 91);
+    for (i, k) in ["failed", "done", "failed", "skipped"].iter().enumerate() {
+        assert_eq!(page["entries"][i]["outcome"], *k);
+    }
+    h.handle("history:clear", &json!([ids[0]]))?;
+    assert!(h.read(string(&ids[0]), 0).is_err());
+    assert!(h.agent(0).is_ok());
+    h.handle("history:clear", &json!([ids[1]]))?;
+    assert!(h.agent(0).is_err());
+    Ok(())
 }

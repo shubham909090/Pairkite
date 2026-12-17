@@ -6,5 +6,10 @@ fn main() {
             .flag("-fobjc-arc")
             .compile("session");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+        println!("cargo:rerun-if-changed=overlay.c");
+        println!("cargo:rustc-link-lib=uuid");
+        cc::Build::new().file("overlay.c").compile("overlay");
+    }
     tauri_build::build()
 }

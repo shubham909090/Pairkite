@@ -18,8 +18,14 @@ if (version === '--init') {
   const files = {};
   for (const file of ['Pairkite-Setup-'+version+'-x64.exe','Pairkite-'+version+'-arm64-mac.zip']) {
     const bytes = readFileSync(join(dir,file));
-    if (bytes.length < 10_000_000 || bytes.length > 300_000_000) throw new Error('Unexpected package size');
-    files[file] = {size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+    const compact=process.argv[4]==='--zoop-nsis-x64' && file.endsWith('.exe');
+    if (compact) {
+      const pe=bytes.readUInt32LE(60);
+      if(bytes.toString('ascii',0,2)!=='MZ'||bytes.readUInt32LE(pe)!==0x4550||
+         !bytes.includes(Buffer.from('NullsoftInst')))throw new Error('Expected an NSIS installer');
+    }
+    if (bytes.length < (compact?5_000_000:10_000_000) || bytes.length > 300_000_000) throw new Error('Unexpected package size');
+    files[file] = {...(compact?{format:'zoop-nsis-x64-v1'}:{}),size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
   }
   const payload = JSON.stringify({product:'app.windowharbor.desktop',version,files});
   const signature = sign(null,Buffer.from(payload),readFileSync(secret));

@@ -116,36 +116,48 @@ async fn pinned_loopback_disconnect() -> Result<()> {
             .await?)
     }
     let seed = rand::random();
-    let host = make(seed, "host").await?;
-    let helper = make(seed, "helper").await?;
-    tokio::time::timeout(Duration::from_secs(8), async {
-        let accepting = async {
-            let c = host.accept().await.context("no host")?.await?;
-            ensure!(c.remote_id() == helper.id());
-            let (mut tx, mut rx) = c.accept_bi().await?;
-            let mut data = [0; 5];
-            rx.read_exact(&mut data).await?;
-            ensure!(&data == b"\0\x03one");
-            tx.write_all(b"\0\x03ack").await?;
-            let mut next = [0; 1];
-            ensure!(rx.read_exact(&mut next).await.is_err());
-            Ok::<_, anyhow::Error>(())
+    let mut previous = None;
+    for round in 0..2 {
+        let host = make(seed, "host").await?;
+        if let Some((identity, addr)) = previous {
+            ensure!(identity == host.id() && addr != host.addr());
+        }
+        previous = Some((host.id(), host.addr()));
+        let helper = make(seed, "helper").await?;
+        let payload = if round == 0 {
+            b"\0\x03one"
+        } else {
+            b"\0\x03two"
         };
-        let dialing = async {
-            let c = helper.connect(host.addr(), ALPN).await?;
-            ensure!(c.remote_id() == host.id());
-            let (mut tx, mut rx) = c.open_bi().await?;
-            tx.write_all(b"\0\x03one").await?;
-            let mut data = [0; 5];
-            rx.read_exact(&mut data).await?;
-            ensure!(&data == b"\0\x03ack");
-            c.close(0u32.into(), b"outage");
-            Ok::<_, anyhow::Error>(())
-        };
-        tokio::try_join!(accepting, dialing)
-    })
-    .await??;
-    host.close().await;
-    helper.close().await;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let accepting = async {
+                let c = host.accept().await.context("no host")?.await?;
+                ensure!(c.remote_id() == helper.id());
+                let (mut tx, mut rx) = c.accept_bi().await?;
+                let mut data = [0; 5];
+                rx.read_exact(&mut data).await?;
+                ensure!(&data == payload);
+                tx.write_all(b"\0\x03ack").await?;
+                let mut next = [0; 1];
+                ensure!(rx.read_exact(&mut next).await.is_err());
+                Ok::<_, anyhow::Error>(())
+            };
+            let dialing = async {
+                let c = helper.connect(host.addr(), ALPN).await?;
+                ensure!(c.remote_id() == host.id());
+                let (mut tx, mut rx) = c.open_bi().await?;
+                tx.write_all(payload).await?;
+                let mut data = [0; 5];
+                rx.read_exact(&mut data).await?;
+                ensure!(&data == b"\0\x03ack");
+                c.close(0u32.into(), b"outage");
+                Ok::<_, anyhow::Error>(())
+            };
+            tokio::try_join!(accepting, dialing)
+        })
+        .await??;
+        host.close().await;
+        helper.close().await;
+    }
     Ok(())
 }

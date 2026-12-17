@@ -40,6 +40,7 @@ function ask(question: string, detail: string, choices: string[]) {
   });
 }
 const ready = tauri.event.listen('zoop', async ({ payload: { channel, data } }: any) => {
+  if(channel==='visual:pulse'){window.dispatchEvent(new Event('zoop-frame'));return;}
   if (channel === 'locked') {
     location.reload();
     return;
@@ -132,6 +133,17 @@ export const ipcRenderer = {
       }
     }
     const result = await call(channel, ...args);
+    if (channel==='app:config' && result.prefs) {
+      const sound=document.querySelector<HTMLInputElement>('#sounds');
+      const box=document.querySelector<HTMLInputElement>('#helper-remember');
+      if(sound&&box){
+        sound.checked=result.prefs.sounds;
+        box.checked=result.prefs.remember;
+        try{localStorage.setItem('helperRemember',result.prefs.remember?'on':'off');}catch{}
+        const persist=()=>void call('app:preferences',{sounds:sound.checked,remember:box.checked});
+        for(const field of [sound,box])field.addEventListener('change',persist);
+      }
+    }
     if (channel === 'app:config' && !result.networkError) result.networkError = validate(result.network);
     return result;
   },

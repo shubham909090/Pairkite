@@ -45,6 +45,7 @@ import { BANNER_SIZE, type BannerMode, type Rect, clampToArea, defaultBannerBoun
 import { CommandPrompt, commandPromptPaths, isTrustedSender } from './commandPrompt';
 import { DeviceStore, isDeviceId, isPairSecret } from './deviceStore';
 import { HostSession } from './hostSession';
+import { migrateForOwner } from './migration';
 import { launchRefusal } from './launchGuard';
 import { locateNativeBinary, nativeBinDir } from './nativeBinary';
 import { type NetworkConfigResult, loadNetworkConfig } from './networkConfig';
@@ -1090,7 +1091,7 @@ function runDesktopApp(): void {
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
 
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (!argv.includes('--prepare-zoop-migration')) app.quit(); });
   app.on('before-quit', () => {
     endHostSession(false);
     endHelperSession();
@@ -1099,6 +1100,19 @@ function runDesktopApp(): void {
   });
 
   app.whenReady().then(async () => {
+    if(argv.includes('--prepare-zoop-migration')){
+      try {
+        await migrateForOwner(path.join(app.getPath('userData'),'devices.bin'),safeStorage,dialog,async()=>{
+          const page=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,devTools:false}});
+          try {
+            await page.loadFile(bannerPage);
+            return await page.webContents.executeJavaScript("({sounds:localStorage.getItem('session-sounds')!=='off',remember:localStorage.getItem('helperRemember')!=='off'})");
+          } finally {page.destroy();}
+        });
+      }catch{dialog.showErrorBox('Zoop migration','Migration failed. The original profile was retained. Choose a new file and check secure storage.');}
+      app.quit();
+      return;
+    }
     session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => callback(visual.mayCapture(wc,permission)));
     session.defaultSession.setPermissionCheckHandler((wc,permission) => visual.mayCapture(wc,permission));
     visual.install(session.defaultSession);

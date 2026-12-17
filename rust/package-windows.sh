@@ -16,7 +16,14 @@ check 7ec1b0a10e1af4d5306fcbcb5fb32d0d2fe2d38a160b9c06a0ef2973dd20209c native/Po
 "$SEVENZIP" e -so "$work/base.7z" resources/app.asar.unpacked/dist/PairkitePoint.exe >rust/bin/PairkitePoint.exe
 check fb2b431be26a4ddab789b103d10247b35a978acafc2a1b4cf22bb69b7b33c6c4 rust/bin/PairkitePoint.exe
 cargo build --locked --release --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnullvm
-"$MAKENSIS" -V2 rust/installer.nsi
+if [[ -n "${ZOOP_WEBVIEW2:-}" ]]; then
+  [[ "$ZOOP_WEBVIEW2" = /* && -f "$ZOOP_WEBVIEW2" && ! -L "$ZOOP_WEBVIEW2" ]]
+  [[ "${ZOOP_WEBVIEW2_SHA256:-}" =~ ^[a-f0-9]{64}$ ]]
+  check "$ZOOP_WEBVIEW2_SHA256" "$ZOOP_WEBVIEW2"
+  "$MAKENSIS" -V2 "-DZOOP_WEBVIEW2=$ZOOP_WEBVIEW2" rust/installer.nsi
+else
+  "$MAKENSIS" -V2 rust/installer.nsi
+fi
 cd release/zoop-lab
 "$SEVENZIP" t Zoop-Lab-Setup-x64.exe
 "$SEVENZIP" l Zoop-Lab-Setup-x64.exe

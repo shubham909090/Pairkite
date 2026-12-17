@@ -35,7 +35,12 @@ pub fn verify(a: &[String]) -> Result<()> {
     );
     let entry = &data["files"][name];
     let size = entry["size"].as_u64().context("Missing file")?;
-    ensure!((10_000_000..=300_000_000).contains(&size) && archive.metadata()?.len() == size);
+    let min = if name.ends_with(".exe") && entry["format"] == "zoop-nsis-x64-v1" {
+        5_000_000
+    } else {
+        10_000_000
+    };
+    ensure!((min..=300_000_000).contains(&size) && archive.metadata()?.len() == size);
     let mut hash = Sha256::new();
     ensure!(std::io::copy(&mut fs::File::open(archive)?, &mut hash)? == size);
     ensure!(

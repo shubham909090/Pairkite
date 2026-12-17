@@ -1,6 +1,6 @@
 use crate::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
+use image::{RgbImage, RgbaImage, codecs::jpeg::JpegEncoder};
 use xcap::Monitor;
 
 #[derive(Default)]
@@ -105,6 +105,42 @@ fn displays() -> Result<(Vec<Monitor>, V)> {
 pub fn arm() -> Result<V> {
     Ok(displays()?.1)
 }
+// Sample the center of each destination pixel directly into the final RGB
+// image. Source images can be Retina-sized and must not survive this call.
+fn draw_tile(img: &mut RgbImage, src: &RgbaImage, t: &V) -> Result<()> {
+    let x = usize::try_from(t["x"].as_u64().context("Tile position")?)?;
+    let w = usize::try_from(t["width"].as_u64().context("Tile width")?)?;
+    let h = usize::try_from(t["height"].as_u64().context("Tile height")?)?;
+    let stride = img.width() as usize;
+    let (sw, sh) = (src.width() as usize, src.height() as usize);
+    ensure!(
+        w > 0
+            && h > 0
+            && x.checked_add(w).is_some_and(|n| n <= stride)
+            && h <= img.height() as usize
+            && sw > 0
+            && sh > 0
+    );
+    let offsets: Vec<usize> = (0..w).map(|i| 4 * ((2 * i + 1) * sw / (2 * w))).collect();
+    for (j, line) in img
+        .as_mut()
+        .chunks_exact_mut(stride * 3)
+        .take(h)
+        .enumerate()
+    {
+        let sy = (2 * j + 1) * sh / (2 * h);
+        let source = &src.as_raw()[sy * sw * 4..][..sw * 4];
+        for (pixel, &offset) in line[x * 3..][..w * 3]
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(&offsets)
+        {
+            pixel.copy_from_slice(&source[offset..offset + 3]);
+        }
+    }
+    Ok(())
+}
 pub async fn pixels(app: &App) -> Result<V> {
     let state = app.state::<State>();
     let (layout, generation, epoch) = {
@@ -128,18 +164,7 @@ pub async fn pixels(app: &App) -> Result<V> {
                 ensure!(system::safe() && c.epoch == epoch && c.capture.generation == generation)
             }
             let src = m.capture_image()?;
-            let tile = imageops::resize(
-                &src,
-                t["width"].as_u64().unwrap() as u32,
-                t["height"].as_u64().unwrap() as u32,
-                imageops::FilterType::Nearest,
-            );
-            imageops::replace(
-                &mut img,
-                &image::DynamicImage::ImageRgba8(tile).into_rgb8(),
-                t["x"].as_i64().unwrap(),
-                0,
-            );
+            draw_tile(&mut img, &src, t)?;
         }
         ensure!(arm()? == layout);
         let mut data = vec![];
@@ -353,5 +378,71 @@ fn fallback_target() -> Result<()> {
     ] {
         assert!(foreground(wrong.as_array().unwrap(), Some(&target)).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn tile_boundaries() -> Result<()> {
+    let src = RgbaImage::from_fn(4, 4, |x, y| image::Rgba([x as u8, y as u8, 7, 255]));
+    let mut dest = RgbImage::new(5, 3);
+    draw_tile(&mut dest, &src, &json!({"x":2,"width":2,"height":2}))?;
+    assert_eq!(dest[(1, 0)].0, [0; 3]);
+    assert_eq!(dest[(2, 0)].0, [1, 1, 7]);
+    assert_eq!(dest[(3, 1)].0, [3, 3, 7]);
+    assert_eq!(dest[(3, 2)].0, [0; 3]);
+    assert_eq!(dest[(4, 1)].0, [0; 3]);
+    assert!(draw_tile(&mut dest, &src, &json!({"x":4,"width":2,"height":2})).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "synthetic frame cost in the optimized binary"]
+fn frame_cost() -> Result<()> {
+    use image::imageops;
+    let output = std::env::var_os("ZOOP_COST").context("Set ZOOP_COST")?;
+    let src = RgbaImage::from_fn(3840, 2160, |x, y| {
+        image::Rgba([(x / 4) as u8, (y / 4) as u8, ((x ^ y) / 8) as u8, 255])
+    });
+    let tiles = [
+        json!({"x":0,"width":960,"height":540}),
+        json!({"x":960,"width":960,"height":540}),
+    ];
+    let mut rows = vec![];
+    for i in 0..13 {
+        let mut old = None;
+        for fused in [i % 2 == 1, i % 2 == 0] {
+            let t = std::time::Instant::now();
+            let mut dest = RgbImage::new(1920, 540);
+            for tile in &tiles {
+                if fused {
+                    draw_tile(&mut dest, &src, tile)?
+                } else {
+                    let scaled = imageops::resize(&src, 960, 540, imageops::FilterType::Nearest);
+                    imageops::replace(
+                        &mut dest,
+                        &image::DynamicImage::ImageRgba8(scaled).into_rgb8(),
+                        tile["x"].as_i64().unwrap(),
+                        0,
+                    );
+                }
+            }
+            let draw = t.elapsed().as_micros();
+            let mut bytes = vec![];
+            JpegEncoder::new_with_quality(&mut bytes, 86).encode_image(&dest)?;
+            let text = STANDARD.encode(&bytes);
+            let total = t.elapsed().as_micros();
+            if let Some(previous) = &old {
+                ensure!(previous == &text, "Frame mismatch")
+            } else {
+                old = Some(text)
+            }
+            if i > 0 {
+                rows.push(
+                    json!({"fused":fused,"drawUs":draw,"totalUs":total,"jpegBytes":bytes.len()}),
+                )
+            }
+        }
+    }
+    fs::write(output, serde_json::to_vec_pretty(&rows)?)?;
     Ok(())
 }

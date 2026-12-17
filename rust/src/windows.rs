@@ -37,31 +37,130 @@ fn system() -> Result<PathBuf> {
 pub fn powershell() -> Result<PathBuf> {
     Ok(system()?.join(r"WindowsPowerShell\v1.0\powershell.exe"))
 }
-pub fn launch(name: &str) -> Result<V> {
-    let path = match name.to_lowercase().as_str() {
-        "notepad" => system()?.join("notepad.exe"),
-        "calculator" => system()?.join("calc.exe"),
-        "paint" => system()?.join("mspaint.exe"),
-        s => {
-            let sub = match s {
-                "google chrome" => r"Google\Chrome\Application\chrome.exe",
-                "edge" | "microsoft edge" => r"Microsoft\Edge\Application\msedge.exe",
-                "firefox" => r"Mozilla Firefox\firefox.exe",
-                _ => bail!("Unknown installed app"),
-            };
-            let mut paths: Vec<_> = ["ProgramFiles", "ProgramFiles(x86)"]
-                .iter()
-                .filter_map(std::env::var_os)
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(sub))
-                .filter(|p| p.is_file())
-                .collect();
-            ensure!(paths.len() == 1, "No unique installed application");
-            paths.remove(0)
+fn shortcut(file: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    unsafe extern "C" {
+        fn zoop_link(file: *const u16, path: *mut u16, capacity: i32) -> i32;
+    }
+    let f: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    let mut buf = vec![0; 32768];
+    if unsafe { zoop_link(f.as_ptr(), buf.as_mut_ptr(), 32768) } == 0 {
+        return None;
+    }
+    let len = buf.iter().position(|c| *c == 0)?;
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]));
+    if !matches!(path.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
+        || !path.is_absolute()
+    {
+        return None;
+    }
+    Some(path)
+}
+fn scan(
+    dir: &Path,
+    wanted: &str,
+    budget: &mut usize,
+    depth: u8,
+    paths: &mut Vec<PathBuf>,
+) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    if depth == 0 || !dir.is_dir() {
+        return Ok(());
+    }
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        *budget = budget
+            .checked_sub(1)
+            .context("Start menu too large for safe discovery")?;
+        if item.metadata()?.file_attributes() & 0x400 != 0 {
+            continue;
         }
+        if item.file_type()?.is_dir() {
+            scan(&item.path(), wanted, budget, depth - 1, paths)?;
+        } else if item.file_name().to_string_lossy().to_lowercase() == wanted
+            && let Some(path) = shortcut(&item.path())
+        {
+            paths.push(path)
+        }
+    }
+    Ok(())
+}
+pub fn installed(name: &str) -> Result<PathBuf> {
+    let key = name.to_lowercase();
+    match key.as_str() {
+        "explorer" | "file explorer" | "windows explorer" => {
+            return Ok(system()?.parent().unwrap().join("explorer.exe"));
+        }
+        "notepad" => return Ok(system()?.join("notepad.exe")),
+        "calculator" => return Ok(system()?.join("calc.exe")),
+        "paint" => return Ok(system()?.join("mspaint.exe")),
+        _ => {}
+    }
+    let (title, relative) = match key.as_str() {
+        "word" | "microsoft word" => ("word", r"Microsoft Office\root\Office16\WINWORD.EXE"),
+        "powerpoint" | "microsoft powerpoint" => {
+            ("powerpoint", r"Microsoft Office\root\Office16\POWERPNT.EXE")
+        }
+        "excel" | "microsoft excel" => ("excel", r"Microsoft Office\root\Office16\EXCEL.EXE"),
+        "outlook" | "microsoft outlook" => {
+            ("outlook", r"Microsoft Office\root\Office16\OUTLOOK.EXE")
+        }
+        "google chrome" => ("google chrome", r"Google\Chrome\Application\chrome.exe"),
+        "edge" | "microsoft edge" => ("microsoft edge", r"Microsoft\Edge\Application\msedge.exe"),
+        "firefox" => ("firefox", r"Mozilla Firefox\firefox.exe"),
+        _ => (key.as_str(), ""),
     };
-    std::process::Command::new(path)
+    let mut paths = vec![];
+    let mut budget = 6000;
+    for base in ["APPDATA", "ProgramData"]
+        .iter()
+        .filter_map(std::env::var_os)
+    {
+        scan(
+            &PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs"),
+            &format!("{title}.lnk"),
+            &mut budget,
+            6,
+            &mut paths,
+        )?;
+    }
+    let roots: Vec<_> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .chain(std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs")))
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
+    if !relative.is_empty() {
+        paths.extend(roots.iter().map(|p| p.join(relative)))
+    }
+    let mut found = HashMap::new();
+    for p in paths {
+        let Ok(full) = p.canonicalize() else { continue };
+        if !full.is_file() || !roots.iter().any(|root| full.starts_with(root)) {
+            continue;
+        }
+        let file = full.file_name().unwrap().to_string_lossy().to_lowercase();
+        if !file.ends_with(".exe")
+            || matches!(
+                file.as_str(),
+                "zoop.exe" | "pairkite.exe" | "windowharbor.exe" | "uninstall.exe" | "setup.exe"
+            )
+        {
+            continue;
+        }
+        found.insert(full.to_string_lossy().to_lowercase(), full);
+    }
+    ensure!(
+        found.len() == 1,
+        "No unique installed application. Check the exact Start menu name."
+    );
+    Ok(found.into_values().next().unwrap())
+}
+pub fn launch(path: PathBuf, name: &str) -> Result<V> {
+    ensure!(path.is_file());
+    std::process::Command::new(&path)
+        .current_dir(path.parent().context("No application directory")?)
         .env_clear()
         .envs(engine::environment())
         .spawn()?;

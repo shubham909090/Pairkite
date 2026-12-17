@@ -65,6 +65,9 @@ async fn views() -> Result<()> {
                 .starts_with("Step 1 failed after 0 completed.")
         );
         assert_eq!(stats().await?["clicks"], round + 1);
+        e.run(&json!({"op":"window","action":"focus","windowId":"w-2"}))
+            .await?;
+        e.run(&seq["steps"][1]).await?;
         for state in ["blur", "double", "prompt", "changed"] {
             fs::write(&mode, state)?;
             assert!(e.run(&seq["steps"][1]).await.is_err());
@@ -72,8 +75,13 @@ async fn views() -> Result<()> {
         fs::write(&mode, "thin")?;
         let thin = e.run(&requests[0]).await?;
         assert_eq!(thin["contentMissing"], true);
+        assert_eq!(thin["readRetried"], true);
         assert!(thin["controls"][0].get("ref").is_none());
-        fs::remove_file(&mode)?;
+        fs::write(&mode, "transient")?;
+        let fresh = e.run(&requests[0]).await?;
+        assert_eq!(fresh["readRetried"], true);
+        assert_eq!(fresh["contentMissing"], false);
+        assert!(fresh["controls"][0]["ref"].is_string());
     }
     fs::write(root.join("views.json"), serde_json::to_vec_pretty(&rows)?)?;
     Ok(())

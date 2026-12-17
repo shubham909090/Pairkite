@@ -80,3 +80,17 @@ test('Mac removes its preview ZIP on normal quit and after installation',async t
     assert.deepEqual(readdirSync(root),[]);
   }
 });
+
+test('compact Windows packages require explicit signed format and exact target',()=>{
+  function signedEntry(format?:string,size=6467236){
+    const payload=JSON.stringify({product:'app.windowharbor.desktop',version,files:{[file]:{format,size,sha256}}});
+    return JSON.stringify({payload,signature:sign(null,Buffer.from(payload),privateKey).toString('base64')});
+  }
+  assert.throws(()=>manifest(signedEntry(),version,'win32-x64',pem));
+  assert.throws(()=>manifest(signedEntry('other'),version,'win32-x64',pem));
+  assert.throws(()=>manifest(signedEntry('zoop-nsis-x64-v1',4999999),version,'win32-x64',pem));
+  const good=signedEntry('zoop-nsis-x64-v1');
+  assert.equal(manifest(good,version,'win32-x64',pem).size,6467236);
+  assert.throws(()=>manifest(good.replace('6467236','6467237'),version,'win32-x64',pem));
+  assert.throws(()=>manifest(good,version,'darwin-arm64',pem));
+});

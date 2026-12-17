@@ -25,6 +25,7 @@ mod setup;
 mod shell;
 mod system;
 mod update;
+mod upgrade;
 #[cfg(windows)]
 mod windows;
 
@@ -112,6 +113,7 @@ struct Session {
     invite: Option<auth::Invite>,
     dial: Option<relay::Dial>,
     collapsed: bool,
+    running: std::collections::BTreeMap<u64, &'static str>,
 }
 impl Session {
     fn active(&self) -> bool {
@@ -175,10 +177,13 @@ struct Core {
     ready: bool,
     banner_ready: bool,
     endpoint: Option<ipc::Endpoint>,
+    update: V,
 }
 type State = Mutex<Core>;
 impl Core {
     fn reset(&mut self, app: &App) {
+        self.s.running.clear();
+        emit(app, "host:running", json!(""));
         self.epoch += 1;
         self.pending.clear();
         self.engine.revoke();
@@ -204,6 +209,7 @@ impl Core {
         self.capture.stop(app);
         system::presence(app, false);
         self.reset(app);
+        system::overlay(app, false, false);
         self.s = Session::default();
         if self.history.end().is_err() {
             emit(app, "history:warning", V::Null)
@@ -211,6 +217,17 @@ impl Core {
         if let Some(b) = app.get_webview_window("banner") {
             let _ = b.hide();
         }
+    }
+    fn overlay(&self, app: &App, refresh: bool) {
+        let s = &self.s;
+        system::overlay(
+            app,
+            s.role == Role::Host
+                && !s.owner
+                && !s.paused
+                && (s.grants["interact"] == true || s.grants["terminalSession"] == true),
+            refresh,
+        )
     }
     fn banner(&self, app: &App) -> Result<()> {
         let s = &self.s;
@@ -240,7 +257,10 @@ impl Core {
             b.set_visible_on_all_workspaces(true)?;
             b.show()?;
         }
-        b.emit_to("banner","zoop",json!({"channel":"banner:state","data":{"helperName":s.name,"grants":s.grants,"collapsed":s.collapsed,"local":s.owner,"reconnecting":s.paused,"capture":if self.capture.recording{"Capturing"}else if self.capture.ready{"Sharing"}else{""},"resumeScreen":self.capture.state()}}))?;
+        self.overlay(app, false);
+        let running = s.running.values().next_back().copied().unwrap_or("");
+        emit(app, "host:running", json!(running));
+        b.emit_to("banner","zoop",json!({"channel":"banner:state","data":{"activity":running,"helperName":s.name,"grants":s.grants,"collapsed":s.collapsed,"local":s.owner,"reconnecting":s.paused,"capture":if self.capture.recording{"Capturing"}else if self.capture.ready{"Sharing"}else{""},"resumeScreen":self.capture.state()}}))?;
         Ok(())
     }
     fn ask(
@@ -327,7 +347,7 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             c.end(&app);
             return Err(e);
         }
-        if c.history.begin("Local agent").is_err() {
+        if c.history.begin("Local agent", Some("local")).is_err() {
             emit(&app, "history:warning", V::Null)
         }
         emit(&app, "host:device", c.s.grants.clone());
@@ -350,7 +370,8 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             let v = {
                 let c = state.lock().unwrap();
                 let mut v = c.s.status(local);
-                if !local && v["connected"] == false {
+                if !local {
+                    v["appVersion"] = json!(VERSION);
                     v["barReady"] = json!(c.banner_ready);
                     v["uiReady"] = json!(c.ready)
                 }
@@ -393,6 +414,39 @@ async fn agent(app: App, raw: &V) -> Result<V> {
         c.ask(&app, "workspace", json!({"request":req}))?
     };
     wait(&app, p, 900).await
+}
+// Labels come from a closed set. Never send argv, typed text or a window title to the bar.
+fn activity_label(r: &V) -> &'static str {
+    match string(&r["op"]) {
+        "terminal" => match string(&r["command"]).split_ascii_whitespace().next() {
+            Some("git") => "Running git",
+            Some("cargo") => "Running cargo",
+            Some("npm") => "Running npm",
+            Some("python" | "python3") => "Running Python",
+            Some("ls" | "dir" | "Get-ChildItem") => "Listing files",
+            Some("pwd" | "Get-Location") => "Reading location",
+            _ => "Running command",
+        },
+        "shell" => "Terminal session",
+        "batch" => "Running steps",
+        "snapshot" | "windows" => "Reading windows",
+        "press" | "setValue" => "Entering input",
+        "click" | "rightClick" => "Clicking",
+        "launch" => "Opening app",
+        "scroll" => "Scrolling",
+        _ => "Using apps",
+    }
+}
+#[test]
+fn redacted_activity() {
+    for command in [
+        "git -c token=SECRET",
+        "SECRET",
+        "echo SECRET",
+        "export PATH=SECRET",
+    ] {
+        assert!(!activity_label(&json!({"op":"terminal","command":command})).contains("SECRET"));
+    }
 }
 async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
     let state = app.state::<State>();
@@ -445,6 +499,21 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
     if let Some(p) = review {
         ensure!(wait(app, p, 90).await? == 1, "Command denied")
     }
+    let activity = if remote.is_none() && op != "visual" {
+        let mut c = state.lock().unwrap();
+        ensure!(c.epoch == epoch);
+        c.seq += 1;
+        let id = c.seq;
+        c.s.running.insert(id, activity_label(r));
+        if let Err(e) = c.banner(app) {
+            c.end(app);
+            return Err(e);
+        }
+        Some(id)
+    } else {
+        None
+    };
+    let started = std::time::Instant::now();
     let v = if let Some(p) = remote {
         wait(app, p, 900).await
     } else {
@@ -454,9 +523,25 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
             engine.run(r).await
         }
     };
-    let c = state.lock().unwrap();
+    let mut c = state.lock().unwrap();
     ensure!(epoch == c.epoch, "Session changed. Do not replay.");
-    if op != "visual" && c.history.log(op, v.is_ok(), c.recorder.marker()).is_err() {
+    if let Some(id) = activity {
+        c.s.running.remove(&id);
+        if c.banner(app).is_err() {
+            c.end(app);
+            bail!("Bar lost. Inspect before continuing.")
+        }
+    }
+    if op != "visual"
+        && c.history
+            .activity(
+                r,
+                &v,
+                started.elapsed().as_millis() as u64,
+                c.recorder.marker(),
+            )
+            .is_err()
+    {
         emit(app, "history:warning", V::Null)
     }
     emit(
@@ -496,6 +581,51 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             ),
         "Forbidden"
     );
+    if matches!(ch, "updates:check" | "updates:apply") {
+        let state = app.state::<State>();
+        let apply = ch == "updates:apply";
+        let version = {
+            let mut c = state.lock().unwrap();
+            ensure!(
+                c.s.role == Role::Idle && c.update["phase"] != "checking",
+                "Finish the session or update check first"
+            );
+            if apply {
+                ensure!(c.update["phase"] == "ready")
+            }
+            let version = string(&c.update["version"]).to_owned();
+            c.update = json!({"phase":"checking"});
+            emit(app, "updates:changed", c.update.clone());
+            version
+        };
+        let result = tokio::task::spawn_blocking(move || {
+            let dir = profile()?;
+            if apply {
+                upgrade::apply(&dir, &version).map(|_| version)
+            } else {
+                upgrade::prepare(&dir)
+            }
+        })
+        .await?;
+        let mut c = state.lock().unwrap();
+        c.update = match result {
+            Ok(v) if !apply => json!({"phase":"ready","version":v}),
+            Ok(_) if c.s.role == Role::Idle => {
+                c.endpoint.take();
+                drop(c);
+                app.restart()
+            }
+            Ok(_) => {
+                fs::remove_file(profile()?.join("Updates/pending.json"))?;
+                json!({"phase":"error","message":"Session started. Update cancelled."})
+            }
+            Err(e) => {
+                json!({"phase":"error","message":if e.to_string().starts_with("No offline"){e.to_string()}else{"Package verification failed. Current installation retained.".to_string()}})
+            }
+        };
+        emit(app, "updates:changed", c.update.clone());
+        return Ok(c.update.clone());
+    }
     if ch == "app:setup" {
         return match string(&a[0]) {
             "status" => setup::home(),
@@ -557,10 +687,21 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                 c.sync_screen(app)?
             }
         }
+        "app:preferences" => {
+            ensure!(a[0]["sounds"].is_boolean() && a[0]["remember"].is_boolean());
+            ipc::save(
+                &profile()?.join("preferences.json"),
+                &json!({"sounds":a[0]["sounds"],"remember":a[0]["remember"]}),
+            )?;
+        }
         "app:config" => {
+            let prefs = ipc::private(&profile()?.join("preferences.json"))
+                .ok()
+                .and_then(|v| serde_json::from_slice::<V>(&v).ok())
+                .unwrap_or_default();
             c.ready = true;
             return Ok(
-                json!({"platform":if cfg!(windows){"win32"}else{"darwin"},"version":VERSION,"network":c.network.as_ref().ok().cloned().unwrap_or(json!({})),"networkError":c.network.as_ref().err(),"agentCommand":command()?}),
+                json!({"prefs":{"sounds":prefs["sounds"]!=false,"remember":prefs["remember"]!=false},"platform":if cfg!(windows){"win32"}else{"darwin"},"version":VERSION,"network":c.network.as_ref().ok().cloned().unwrap_or(json!({})),"networkError":c.network.as_ref().err(),"agentCommand":command()?}),
             );
         }
         "app:accessibility" => return Ok(json!(accessible())),
@@ -592,11 +733,7 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             ensure!(role == Role::Idle);
             return Ok(json!(c.devices.forget(&a[0])?));
         }
-        "updates:status" | "updates:check" | "updates:apply" => {
-            return Ok(
-                json!({"phase":"disabled","message":"Updates disabled in isolated builds."}),
-            );
-        }
+        "updates:status" => return Ok(c.update.clone()),
         ch if ch.starts_with("history:") => return c.history.handle(ch, a),
         "answer" => c.answer(
             a[0].as_u64().context("Missing id")?,
@@ -695,6 +832,18 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                     Err(_) => reply["saveFailed"] = json!(true),
                 }
             }
+            if !c.s.saved.is_null() {
+                let g = c.s.grants.clone();
+                if c.devices.refresh(&reply["deviceId"], "host", &g).is_err() {
+                    reply["saveFailed"] = json!(true);
+                }
+            } else if !reply["deviceId"].is_null() {
+                c.s.saved = json!({"id":reply["deviceId"]});
+            }
+            let name = c.s.name.clone();
+            if c.history.begin(&name, reply["deviceId"].as_str()).is_err() {
+                emit(app, "history:warning", V::Null)
+            }
             return Ok(reply);
         }
         "helper:join" => {
@@ -742,7 +891,14 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             {
                 reply["deviceId"] = id
             }
-            if c.history.begin(&name).is_err() {
+            if !c.s.saved.is_null()
+                && c.devices
+                    .refresh(&reply["deviceId"], "helper", &V::Null)
+                    .is_err()
+            {
+                reply["saveFailed"] = json!(true);
+            }
+            if c.history.begin(&name, reply["deviceId"].as_str()).is_err() {
                 emit(app, "history:warning", V::Null)
             }
             return Ok(reply);
@@ -765,10 +921,23 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             if ch.ends_with(":grants") {
                 let before = c.s.grants.clone();
                 c.s.grants = grants(&a[0]);
-                if !["view", "interact", "terminal", "terminalSession"]
+                let reduced = ["view", "interact", "terminal", "terminalSession"]
                     .iter()
-                    .any(|k| before[*k] == true && c.s.grants[*k] != true)
-                {
+                    .any(|k| before[*k] == true && c.s.grants[*k] != true);
+                if reduced {
+                    c.engine.revoke();
+                    c.recorder.finish(app, true);
+                    c.capture.stop(app);
+                    c.overlay(app, true);
+                }
+                if role == Role::Host && !c.s.saved.is_null() {
+                    let id = c.s.saved["id"].clone();
+                    let current = c.s.grants.clone();
+                    if c.devices.refresh(&id, "host", &current).is_err() {
+                        emit(app, "devices:warning", V::Null);
+                    }
+                }
+                if !reduced {
                     c.banner(app)?;
                     return Ok(if helper {
                         json!(true)
@@ -815,8 +984,10 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                 }
             }
             if !ch.ends_with(":control") {
-                c.recorder.finish(app, true);
-                c.capture.stop(app);
+                if !ch.ends_with(":grants") {
+                    c.recorder.finish(app, true);
+                    c.capture.stop(app);
+                }
                 c.s.screen = json!("off");
                 emit(app, "host:screen", json!("off"))
             }
@@ -938,6 +1109,16 @@ fn start() -> Result<()> {
         } else {
             &args[..]
         };
+        if a.first().is_some_and(|s| s == "import-pairings") {
+            ensure!(
+                a.len() == 2
+                    && std::env::args()
+                        .nth(1)
+                        .is_some_and(|s| s.starts_with("--user-data-dir=")),
+                "Choose an explicit target profile and migration file"
+            );
+            return devices::import(Path::new(&a[1]));
+        }
         if a.first().is_some_and(|s| s == "import-backup") {
             ensure!(a.len() == 3, "import-backup SOURCE NEW_DIRECTORY");
             return migration::import(Path::new(&a[1]), Path::new(&a[2]));
@@ -962,6 +1143,9 @@ fn start() -> Result<()> {
         dir.symlink_metadata()?.is_dir() && !dir.join("Local State").exists(),
         "Use an isolated profile"
     );
+    if upgrade::bootstrap(&dir)? {
+        return Ok(());
+    }
     let network = match fs::read(dir.join("network.json")) {
         Ok(b) => serde_json::from_slice(&b).map_err(|_| "Invalid network.json".to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
@@ -990,6 +1174,7 @@ fn start() -> Result<()> {
         ready: false,
         banner_ready: false,
         endpoint: None,
+        update: json!({"phase":"idle"}),
     };
     tauri::Builder::default()
         .manage(Mutex::new(core))
@@ -1002,29 +1187,53 @@ fn start() -> Result<()> {
         .setup(move |app| {
             system::install();
             let a = app.handle().clone();
+            let pulse_app = a.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut timer = tokio::time::interval(Duration::from_nanos(1_000_000_000 / 12));
+                timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    timer.tick().await;
+                    let state = pulse_app.state::<State>();
+                    let c = state.lock().unwrap();
+                    if c.capture.ready
+                        && c.capture.recording
+                        && c.s.authorize(c.s.role, "visual").is_ok()
+                    {
+                        emit(&pulse_app, "visual:pulse", V::Null);
+                    }
+                }
+            });
             let ep = tauri::async_runtime::block_on(ipc::serve(a.clone(), dir))?;
             a.state::<State>().lock().unwrap().endpoint = Some(ep);
             #[cfg(windows)]
             {
                 let display_app = a.clone();
                 tauri::async_runtime::spawn(async move {
+                    let mut previous = None;
                     loop {
                         tokio::time::sleep(Duration::from_millis(750)).await;
                         let state = display_app.state::<State>();
                         let (layout, generation) = {
                             let c = state.lock().unwrap();
-                            if !c.capture.ready {
+                            if !c.capture.ready && c.s.role != Role::Host {
+                                previous = None;
                                 continue;
                             }
                             (c.capture.layout.clone(), c.capture.generation)
                         };
-                        let same = tokio::task::spawn_blocking(move || {
-                            capture::arm().is_ok_and(|v| v == layout)
-                        })
-                        .await
-                        .unwrap_or(false);
+                        let actual = tokio::task::spawn_blocking(capture::arm)
+                            .await
+                            .ok()
+                            .and_then(Result::ok);
                         let mut c = state.lock().unwrap();
-                        if !same && c.capture.generation == generation {
+                        if previous != actual {
+                            c.overlay(&display_app, true);
+                            previous = actual.clone();
+                        }
+                        if c.capture.ready
+                            && actual.as_ref() != Some(&layout)
+                            && c.capture.generation == generation
+                        {
                             c.recorder.finish(&display_app, true);
                             c.capture.stop(&display_app);
                             let _ = c.sync_screen(&display_app);
@@ -1127,7 +1336,7 @@ mod tests {
     #[test]
     fn history_lifetime() -> Result<()> {
         let mut h = history::History::default();
-        h.begin("Synthetic")?;
+        h.begin("Synthetic", None)?;
         let dir = h.media()?;
         let (_, orphan) = recording::partial(&dir)?.keep()?;
         let other = dir.join("unrelated.part");

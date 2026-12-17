@@ -17,7 +17,10 @@ export function manifest(text:string, version:string, target:string, key = publi
   const file = target === 'darwin-arm64' ? `Pairkite-${version}-arm64-mac.zip` :
     target === 'win32-x64' ? `Pairkite-Setup-${version}-x64.exe` : '';
   const entry = data.files?.[file];
-  if (!file || !Number.isSafeInteger(entry?.size) || entry.size < 10_000_000 || entry.size > 300_000_000 ||
+  // Existing releases keep the original floor. Only a signed Windows Rust
+  // entry in a bridge-aware release may opt into the smaller package class.
+  const min=target==='win32-x64' && entry?.format==='zoop-nsis-x64-v1' ? 5_000_000 : 10_000_000;
+  if (!file || !Number.isSafeInteger(entry?.size) || entry.size < min || entry.size > 300_000_000 ||
       !/^[a-f0-9]{64}$/.test(entry.sha256)) throw new Error('Invalid signed package');
   return {file,version,size:entry.size,sha256:entry.sha256};
 }

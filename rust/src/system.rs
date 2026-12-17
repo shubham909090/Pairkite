@@ -150,6 +150,7 @@ pub fn poll(app: &App, c: &mut Core) {
     }
     EVENTS.fetch_and(!events, Ordering::AcqRel);
     if events & 4 != 0 {
+        c.overlay(app, true);
         c.recorder.finish(app, true);
         c.capture.stop(app);
         let _ = c.sync_screen(app);
@@ -197,4 +198,11 @@ pub fn keyboard_target(pid: u32, wid: usize) -> bool {
     {
         unlocked() && windows::keyboard_target(pid, wid).unwrap_or(false)
     }
+}
+
+pub fn overlay(app: &App, active: bool, refresh: bool) {
+    unsafe extern "C" {
+        fn zoop_overlay(active: i32, refresh: i32);
+    }
+    let _ = app.run_on_main_thread(move || unsafe { zoop_overlay(active.into(), refresh.into()) });
 }

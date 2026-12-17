@@ -90,7 +90,7 @@ pub fn import(src: &Path, dst: &Path) -> Result<()> {
     ensure!(!dst.try_exists()?);
     fs::rename(stage.path(), dst)?;
     println!(
-        "Imported portable files. Original backup retained. Saved devices require pairing again."
+        "Imported portable files. Original backup retained. Import encrypted pairings separately or pair again."
     );
     Ok(())
 }

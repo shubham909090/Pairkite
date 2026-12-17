@@ -94,6 +94,26 @@ impl Devices {
         self.save(rows)?;
         Ok(json!(id))
     }
+    fn refreshed(&self, id: &V, role: &str, g: &V, at: u64) -> Result<Vec<V>> {
+        let mut rows = self.0.clone().context("Unlock saved devices")?;
+        let row = rows
+            .iter_mut()
+            .find(|r| r["id"] == *id && r["role"] == role)
+            .context("Device forgotten")?;
+        row["lastUsed"] = json!(at);
+        if role == "host" {
+            row["grants"] = grants(g);
+        }
+        Ok(rows)
+    }
+    pub fn refresh(&mut self, id: &V, role: &str, g: &V) -> Result<()> {
+        let rows = self.refreshed(id, role, g, now())?;
+        if let Err(e) = self.save(rows.clone()) {
+            self.0 = Some(rows);
+            return Err(e);
+        }
+        Ok(())
+    }
     pub fn forget(&mut self, id: &V) -> Result<bool> {
         let mut rows = self.0.clone().context("Unlock first")?;
         let before = rows.len();
@@ -119,4 +139,95 @@ fn sealed() {
     assert_eq!(decrypt(&c, &data).unwrap(), vec![v]);
     data[0] ^= 1;
     assert!(decrypt(&c, &data).is_err())
+}
+#[test]
+fn edits_replace_permissions() -> Result<()> {
+    let d = Devices(Some(vec![
+        json!({"id":"a","role":"host","grants":{"view":true,"interact":true,"terminal":true,"terminalSession":true}}),
+    ]));
+    let r = d.refreshed(&json!("a"), "host", &json!({"terminalSession":true}), 42)?;
+    assert_eq!(r[0]["grants"], grants(&V::Null));
+    assert_eq!(r[0]["lastUsed"], 42);
+    assert!(d.refreshed(&json!("a"), "helper", &V::Null, 42).is_err());
+    Ok(())
+}
+
+fn unpack(bytes: &[u8], key: &[u8]) -> Result<(Vec<V>, V)> {
+    use chacha20poly1305::ChaCha20Poly1305;
+    ensure!((28..=65536).contains(&bytes.len()) && key.len() == 32);
+    let cipher =
+        ChaCha20Poly1305::new_from_slice(key).map_err(|_| anyhow!("Invalid recovery code"))?;
+    let clear = cipher
+        .decrypt((&bytes[..12]).into(), &bytes[12..])
+        .map_err(|_| anyhow!("Invalid recovery code or file"))?;
+    let v: V = serde_json::from_slice(&clear)?;
+    ensure!(v["schema"] == 1);
+    let prefs = &v["settings"];
+    ensure!(prefs["sounds"].is_boolean() && prefs["remember"].is_boolean());
+    let mut all = vec![];
+    let mut ids = std::collections::HashSet::new();
+    for r in v["records"].as_array().context("Invalid migration")? {
+        let id = string(&r["id"]);
+        let secret = string(&r["secret"]);
+        ensure!(
+            all.len() < 12
+                && id.len() == 32
+                && hex::decode(id)?.len() == 16
+                && ids.insert(id)
+                && secret.len() == 64
+                && hex::decode(secret)?.len() == 32
+                && r["lastUsed"].is_u64()
+                && matches!(string(&r["role"]), "host" | "helper")
+        );
+        all.push(
+            json!({"id":id,"name":peer_name(string(&r["name"]),"Saved device"),"role":r["role"],
+            "secret":secret,"lastUsed":r["lastUsed"],"grants":grants(&V::Null)}),
+        );
+    }
+    Ok((
+        all,
+        json!({"sounds":prefs["sounds"],"remember":prefs["remember"]}),
+    ))
+}
+pub fn import(path: &Path) -> Result<()> {
+    let dir = profile()?;
+    ensure!(
+        dir.symlink_metadata()?.is_dir()
+            && !dir.join("Local State").exists()
+            && !dir.join("agent-endpoint.json").exists()
+    );
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .truncate(false)
+        .create(true)
+        .open(dir.join("zoop.lock"))?;
+    lock.try_lock().context("Quit Zoop before migration")?;
+    let prefs = dir.join("preferences.json");
+    ensure!(
+        !file()?.try_exists()? && !prefs.try_exists()?,
+        "Choose an unused destination"
+    );
+    let bytes = ipc::private(path)?;
+    let key = hex::decode(rpassword::prompt_password("Private migration code: ")?.trim())?;
+    let (rows, settings) = unpack(&bytes, &key)?;
+    ipc::save(&prefs, &settings)?;
+    if !rows.is_empty()
+        && let Err(e) = Devices::default().save(rows)
+    {
+        fs::remove_file(prefs)?;
+        return Err(e);
+    }
+    println!("Imported preferences and devices. No access granted.");
+    Ok(())
+}
+#[test]
+fn migration_contract() -> Result<()> {
+    let bytes = hex::decode(include_str!("../migration-vector.txt").trim())?;
+    assert!(unpack(&bytes, &[0; 32]).is_err());
+    let (rows, prefs) = unpack(&bytes, &[3; 32])?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], "11".repeat(16));
+    assert_eq!(rows[0]["grants"], grants(&V::Null));
+    assert_eq!(prefs["sounds"], false);
+    Ok(())
 }

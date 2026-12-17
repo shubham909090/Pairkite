@@ -10,6 +10,18 @@ use tokio::{
     sync::{Mutex as AsyncMutex, Semaphore, watch},
 };
 
+// Keep only timings on a failed sequence. Never retain the controls or text in an error.
+#[derive(Debug)]
+pub struct BatchFailure {
+    message: String,
+    pub timing: V,
+}
+impl std::fmt::Display for BatchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for BatchFailure {}
 pub struct Engine {
     binary: PathBuf,
     pool: Semaphore,
@@ -275,7 +287,13 @@ impl Engine {
                 _ => app,
             };
             #[cfg(windows)]
-            return windows::launch(name);
+            {
+                let target = name.to_owned();
+                let path =
+                    tokio::task::spawn_blocking(move || windows::installed(&target)).await??;
+                self.check()?;
+                return windows::launch(path, name);
+            }
             #[cfg(unix)]
             {
                 let paths: Vec<_> = [
@@ -321,7 +339,19 @@ impl Engine {
                         "",
                     )
                     .await?;
-                return Ok(json!({"ok":true,"windowId":d["window"]["id"],"surface":s}));
+                let id = string(&d["window"]["id"]);
+                ensure!(
+                    valid_id(id),
+                    "Surface opened without a confirmed target. Inspect before continuing."
+                );
+                let windows = self.list(dir.path()).await?;
+                let target = unique(&windows, id)?;
+                ensure!(
+                    !protected(target)
+                        && d["window"].get("pid").is_none_or(|p| p == &target["pid"]),
+                    "Surface changed"
+                );
+                return Ok(json!({"ok":true,"windowId":id,"window":target,"surface":s}));
             }
             let d = self.desktop(dir.path(), &["status"], "").await?;
             return Ok(
@@ -413,67 +443,115 @@ impl Engine {
             } else {
                 "--timeout-ms=8000"
             };
-            let d = self
-                .desktop(
-                    &home,
-                    &["snapshot", &selector, "--max-depth=30", timeout],
-                    "",
-                )
-                .await?;
-            let sid = string(&d["snapshot_id"]);
-            ensure!(
-                Regex::new("^[A-Za-z0-9_-]{3,64}$")?.is_match(sid)
-                    && d["window"]["id"] == id
-                    && d["window"].get("pid").is_none_or(|pid| pid == owner.0),
-                "Unproven window identity"
-            );
-            let after = self.read_list().await?;
-            let again = unique(&after, &id)?;
-            ensure!(again["pid"] == owner.0 && again["app"] == owner.1);
-            {
-                let mut scopes = self.scopes.lock().unwrap();
+            let started = Instant::now();
+            let mut retried = false;
+            loop {
+                let d = self
+                    .desktop(
+                        &home,
+                        &[
+                            "snapshot",
+                            &selector,
+                            "--max-depth=30",
+                            if retried {
+                                "--timeout-ms=1600"
+                            } else {
+                                timeout
+                            },
+                        ],
+                        "",
+                    )
+                    .await?;
+                let sid = string(&d["snapshot_id"]);
                 ensure!(
-                    scopes.len() < 65536,
-                    "Snapshot budget exhausted. Start a new session."
+                    (3..=64).contains(&sid.len())
+                        && sid
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                        && d["window"]["id"] == id
+                        && d["window"].get("pid").is_none_or(|pid| pid == owner.0),
+                    "Unproven window identity"
                 );
-                if let Some(prior) = scopes.get_mut(sid) {
-                    prior.clear();
-                    bail!("Snapshot ID reused. Inspect again (AMBIGUOUS_TARGET)")
+                let after = self.read_list().await?;
+                let again = unique(&after, &id)?;
+                ensure!(again["pid"] == owner.0 && again["app"] == owner.1);
+                {
+                    let mut scopes = self.scopes.lock().unwrap();
+                    ensure!(
+                        scopes.len() < 65536,
+                        "Snapshot budget exhausted. Start a new session."
+                    );
+                    if let Some(prior) = scopes.get_mut(sid) {
+                        prior.clear();
+                        bail!("Snapshot ID reused. Inspect again (AMBIGUOUS_TARGET)")
+                    }
+                    scopes.insert(sid.into(), id.clone());
                 }
-                scopes.insert(sid.into(), id.clone());
-            }
-            let mut controls = vec![];
-            flatten(
-                &d["tree"],
-                0,
-                &mut controls,
-                &mut w.refs,
-                if d["identity_unproven"] == true {
-                    ""
-                } else {
-                    sid
-                },
-                &string(&r["query"]).to_lowercase(),
-            );
-            let thin = controls.is_empty()
-                || d["identity_unproven"] == true
-                || (browser(&owner.1)
+                let mut controls = vec![];
+                flatten(
+                    &d["tree"],
+                    0,
+                    &mut controls,
+                    &mut w.refs,
+                    if d["identity_unproven"] == true {
+                        ""
+                    } else {
+                        sid
+                    },
+                    &string(&r["query"]).to_lowercase(),
+                );
+                // A backend may reuse a ref for two accessible items. Never dispatch
+                // an action to either, even if the caller filtered out one label.
+                for rf in duplicate_refs(&d["tree"]) {
+                    w.refs.remove(rf);
+                    for c in &mut controls {
+                        if c["ref"] == rf {
+                            c.as_object_mut().unwrap().remove("ref");
+                            c["ambiguous"] = json!(true);
+                        }
+                    }
+                }
+                let thin = controls.is_empty()
+                    || d["identity_unproven"] == true
+                    || (browser(&owner.1)
+                        && d["complete"] != true
+                        && controls.iter().all(|c| {
+                            matches!(
+                                string(&c["role"]).to_ascii_lowercase().as_str(),
+                                "toolbar" | "tab" | "menubar" | "window" | "group"
+                            )
+                        }));
+                if thin
+                    && !retried
+                    && browser(&owner.1)
                     && d["complete"] != true
-                    && controls.iter().all(|c| {
-                        matches!(
-                            string(&c["role"]).to_ascii_lowercase().as_str(),
-                            "toolbar" | "tab" | "menubar" | "window" | "group"
-                        )
-                    }));
-            if thin {
-                w.refs.clear();
-                for c in &mut controls {
-                    c.as_object_mut().unwrap().remove("ref");
+                    && d["identity_unproven"] != true
+                    && started.elapsed() < Duration::from_secs(1)
+                {
+                    // One observation only. Reprove ownership after the delay and
+                    // invalidate every ref from the partial response.
+                    retried = true;
+                    w.refs.clear();
+                    tokio::time::sleep(Duration::from_millis(90)).await;
+                    self.check()?;
+                    let windows = self.read_list().await?;
+                    let same = unique(&windows, &id)?;
+                    ensure!(
+                        same["pid"] == owner.0 && same["app"] == owner.1,
+                        "Window changed while reading"
+                    );
+                    continue;
                 }
+                if thin {
+                    w.refs.clear();
+                    for c in &mut controls {
+                        c.as_object_mut().unwrap().remove("ref");
+                    }
+                }
+                return Ok(
+                    json!({"ok":true,"batchVerify":true,"contentMissing":thin,"readRetried":retried,"next":if thin{"Check the exact window and refresh a scoped snapshot. Only use a fresh photo with approved screen sharing. Never guess a target."}else{"Use only refs from this snapshot."},"windowId":id,"snapshotId":sid,"title":win["title"],"app":win["app"],"complete":!thin&&d["complete"]==true&&controls.len()<600,"identityUnproven":d["identity_unproven"]==true,"controls":controls}),
+                );
             }
-            return Ok(
-                json!({"ok":true,"batchVerify":true,"contentMissing":thin,"next":if thin{"Check the exact window and refresh a scoped snapshot. Only use a fresh photo with approved screen sharing. Never guess a target."}else{"Use only refs from this snapshot."},"windowId":id,"snapshotId":sid,"title":win["title"],"app":win["app"],"complete":!thin&&d["complete"]==true&&controls.len()<600,"identityUnproven":d["identity_unproven"]==true,"controls":controls}),
-            );
         }
         let d = match op {
             "window" => {
@@ -510,10 +588,28 @@ impl Engine {
             "press" => {
                 let key = string(&r["key"]);
                 ensure!(valid_key(key), "Unsupported shortcut");
-                ensure!(
-                    focused(&wins, win) && !owner.1.is_empty(),
-                    "Focus one unambiguous window. No key sent."
-                );
+                ensure!(!owner.1.is_empty() && win["minimized"] != true);
+                if !focused(&wins, win) {
+                    let mut foreground = wins.iter().filter(|w| w["focused"] == true);
+                    ensure!(
+                        foreground.next().is_some_and(|w| !protected(w))
+                            && foreground.next().is_none(),
+                        "Foreground ambiguous or protected. No key sent."
+                    );
+                    self.check()?;
+                    w.refs.clear();
+                    self.desktop(&home, &["focus-window", &selector, "--headed"], "")
+                        .await?;
+                    let after = self.list(&home).await?;
+                    let target = unique(&after, &id)?;
+                    ensure!(
+                        target["pid"] == owner.0
+                            && target["app"] == owner.1
+                            && focused(&after, target)
+                            && !protected(target),
+                        "Target changed during focus. No key sent."
+                    );
+                }
                 let pid = u32::try_from(owner.0)?;
                 let wid = id
                     .strip_prefix("w-")
@@ -623,7 +719,7 @@ impl Engine {
         }
         let start = Instant::now();
         let steps = validate_batch(r)?;
-        let mut results = vec![];
+        let mut results: Vec<V> = vec![];
         for (i, step) in steps.iter().enumerate() {
             let mut s = step.clone();
             let wait = string(&r["waitFor"]);
@@ -631,14 +727,24 @@ impl Engine {
                 s["query"] = json!(wait)
             }
             let read_start = Instant::now();
-            let mut result = self.one(&s).await.map_err(|e| {
-                anyhow!(
-                    "Step {} failed after {i} completed. Do not replay. {e}",
-                    i + 1
-                )
-            })?;
+            let failure = |e: anyhow::Error, uncertain: bool| {
+                let mut times: Vec<_> = results
+                    .iter()
+                    .map(|v| json!({"elapsedMs":v["elapsedMs"],"completedMs":v["completedMs"]}))
+                    .collect();
+                let end = start.elapsed().as_millis();
+                times.push(json!({"elapsedMs":read_start.elapsed().as_millis(),"completedMs":end,"uncertain":uncertain}));
+                anyhow!(BatchFailure {
+                    message: format!(
+                        "Step {} failed after {i} completed. Do not replay. {e}",
+                        i + 1
+                    ),
+                    timing: json!({"results":times,"hostMs":end})
+                })
+            };
+            let mut result = self.one(&s).await.map_err(|e| failure(e, false))?;
             if result["delivery"] == "unknown" && i + 1 < steps.len() {
-                bail!("Uncertain delivery. Check state.")
+                return Err(failure(anyhow!("Uncertain delivery. Check state."), true));
             }
             if s["op"] == "snapshot" && !wait.is_empty() {
                 for delay in [90, 240] {
@@ -651,11 +757,11 @@ impl Engine {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(delay)).await;
-                    result = self.one(&s).await.map_err(|e| {
-                        anyhow!("Observation failed. Do not replay prior actions. {e}")
-                    })?
+                    result = self.one(&s).await.map_err(|e| failure(e, false))?
                 }
             }
+            result["elapsedMs"] = json!(read_start.elapsed().as_millis());
+            result["completedMs"] = json!(start.elapsed().as_millis());
             results.push(result)
         }
         let mut result = json!({"ok":true,"results":results,"hostMs":start.elapsed().as_millis()});
@@ -848,6 +954,27 @@ fn excerpt(text: &str, query: &str) -> String {
         part
     }
 }
+fn duplicate_refs(tree: &V) -> HashSet<&str> {
+    let mut seen = HashSet::new();
+    let mut repeated = HashSet::new();
+    let mut nodes = vec![tree];
+    while let Some(node) = nodes.pop() {
+        if let Some(id) = node["ref_id"].as_str()
+            && !seen.insert(id)
+        {
+            repeated.insert(id);
+        }
+        if let Some(children) = node["children"].as_array() {
+            nodes.extend(children)
+        }
+    }
+    repeated
+}
+#[test]
+fn duplicated_targets() {
+    let data = json!({"children":[{"ref_id":"@abc:e1"},{"ref_id":"@abc:e2","children":[{"ref_id":"@abc:e1"}]}]});
+    assert_eq!(duplicate_refs(&data), HashSet::from(["@abc:e1"]));
+}
 fn flatten(
     n: &V,
     depth: u32,
@@ -1029,6 +1156,10 @@ esac
     let batch = json!({"op":"batch","steps":[{"op":"click","ref":"@snap1B:e1"},{"op":"click","ref":"@snap2A:e1"}]});
     let err = e.run(&batch).await.unwrap_err();
     assert!(err.to_string().contains("Uncertain"));
+    let timing = &err.downcast_ref::<BatchFailure>().unwrap().timing;
+    assert!(timing["results"][0]["elapsedMs"].is_u64());
+    assert_eq!(timing["results"][0]["uncertain"], true);
+    assert!(!timing.to_string().contains("snap1B"));
     e.run(&json!({"op":"click","ref":"@snap2A:e1"})).await?;
     Ok(())
 }
