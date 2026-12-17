@@ -1,0 +1,55 @@
+{
+  "electron": {
+    "dmg": {
+      "bytes": 115169236,
+      "sha256": "70e10de9715def0cfa70702697bdaa7f38b450d5d15df3262cf34c9bafa61e88"
+    },
+    "nsis": {
+      "bytes": 108830527,
+      "sha256": "b8ef7ea5142715214a692546f65319c3c4d40e378b10f80fed114de24d337749"
+    },
+    "windowsArchiveFilesBytes": 348201270
+  },
+  "rust": {
+    "dmg": {
+      "bytes": 11166560,
+      "sha256": "f408457917677c38f7afb6de07c758b28c12e9d26233371004f52b7075efecfd"
+    },
+    "nsis": {
+      "bytes": 6421284,
+      "sha256": "60aabd77d03d9aa6c6be6c27037b8e1b46835ab6eca503a7766a5c6fb77da631"
+    },
+    "windowsArchiveFilesBytes": 21624519,
+    "windowsFiles": {
+      "zoop.exe": {
+        "bytes": 16909312,
+        "sha256": "b01edfd455d7ecc3fb8aaf94867715589b4a968892a0dbb1633d52525dc600df"
+      },
+      "PairkitePoint.exe": {
+        "bytes": 7680,
+        "sha256": "fb2b431be26a4ddab789b103d10247b35a978acafc2a1b4cf22bb69b7b33c6c4"
+      },
+      "agent-desktop-win32-x64.exe": {
+        "bytes": 4483584,
+        "sha256": "48a53a92809ea506985ae67d3961327474670964899307e0657ca65ae811192c"
+      },
+      "WebView2Loader.dll": {
+        "bytes": 160880,
+        "sha256": "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5"
+      },
+      "LICENSE": {
+        "bytes": 1070,
+        "sha256": "001fd7e5a1cc97e467b331b7243f0bea9c190ba7d422c81383f028d35da92cc3"
+      },
+      "THIRD_PARTY_NOTICES.md": {
+        "bytes": 48942,
+        "sha256": "50d64d7eb1bc84e622079ebe5250c7d4910e8e9ea372c399ff5b67f0a05c0682"
+      },
+      "SKILL.md": {
+        "bytes": 13051,
+        "sha256": "f91373298628b81806ba705a0bf9dca166825c3c4124d7e069625d01833e7b11"
+      }
+    }
+  },
+  "scope": "Archive file sizes exclude generated uninstallers and system runtimes. Windows binaries were not run."
+}

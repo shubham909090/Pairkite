@@ -1,0 +1,73 @@
+# For a new disposable Windows x64 user with the system WebView2 runtime.
+# Run from the repo root. The flag is mandatory because this tests HKCU setup.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Installer,
+    [Parameter(Mandatory)][string]$ExpectedSHA256,
+    [switch]$DisposableVM
+)
+$ErrorActionPreference = "Stop"
+if (!$DisposableVM -or ![Environment]::Is64BitProcess) { throw "Use 64-bit PowerShell in a disposable VM" }
+$Installer = (Resolve-Path -LiteralPath $Installer).Path
+if ((Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash -ne $ExpectedSHA256) { throw "Wrong installer" }
+$install = Join-Path $env:LOCALAPPDATA "Programs\Zoop Lab"
+$reg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZoopLab"
+$shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Zoop Lab.lnk"
+foreach ($item in @($install, $reg, $shortcut)) {
+    if (Test-Path -LiteralPath $item) { throw "Existing Lab installation. Use a clean snapshot." }
+}
+$root = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$exe = Join-Path $install "zoop.exe"
+$arg = '"--user-data-dir=' + $root.FullName + '"'
+function Invoke-ZoopCheck([string]$Command, [bool]$ShouldPass) {
+    $stdout = Join-Path $root.FullName "stdout"
+    $stderr = Join-Path $root.FullName "stderr"
+    $client = Start-Process -FilePath $exe -ArgumentList "$arg --cli $Command" -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    if (!$client.WaitForExit(12000)) {
+        $client.Kill()
+        throw "CLI timeout"
+    }
+    $client.WaitForExit()
+    if (($client.ExitCode -eq 0) -ne $ShouldPass) { throw "Unexpected CLI exit for $Command" }
+    if ($ShouldPass) { return Get-Content -Raw -LiteralPath $stdout | ConvertFrom-Json }
+}
+$app = $null
+$installed = $false
+try {
+    $setup = Start-Process -FilePath $Installer -ArgumentList "/S" -Wait -PassThru
+    if ($setup.ExitCode -ne 0) { throw "Install failed" }
+    $installed = $true
+    foreach ($item in @($exe, $reg, $shortcut, "$install\WebView2Loader.dll", "$install\PairkitePoint.exe", "$install\agent-desktop-win32-x64.exe")) {
+        if (!(Test-Path -LiteralPath $item)) { throw "Missing $item" }
+    }
+    $bytes = (Get-ChildItem -File -Recurse -LiteralPath $install | Measure-Object -Property Length -Sum).Sum
+    $app = Start-Process -FilePath $exe -ArgumentList $arg -PassThru
+    $endpoint = Join-Path $root.FullName "agent-endpoint.json"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($timer.Elapsed.TotalSeconds -gt 20 -or $app.HasExited) { throw "No agent endpoint" }
+        Start-Sleep -Milliseconds 100
+    } until (Test-Path -LiteralPath $endpoint)
+    if ((Get-Content -LiteralPath $endpoint -Raw | ConvertFrom-Json).pid -ne $app.Id) { throw "Wrong endpoint" }
+    do {
+        $state = Invoke-ZoopCheck "session" $true
+        if ($timer.Elapsed.TotalSeconds -gt 30 -or $state.connected) { throw "Unexpected session state" }
+        Start-Sleep -Milliseconds 200
+    } until ($state.uiReady -and $state.barReady)
+    Invoke-ZoopCheck "local windows" $false
+    Invoke-ZoopCheck "history" $false
+    Invoke-ZoopCheck "windows" $false
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw "Quit failed" }
+    if (Test-Path -LiteralPath $endpoint) { throw "Stale endpoint" }
+} finally {
+    if ($app -and !$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+    if ($installed) {
+        $remove = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList "/S" -PassThru -Wait
+        if ($remove.ExitCode -ne 0) { throw "Uninstall failed" }
+    }
+    Remove-Item -LiteralPath $root.FullName -Recurse -Force
+}
+foreach ($item in @($install, $reg, $shortcut)) {
+    if (Test-Path -LiteralPath $item) { throw "Uninstall left $item" }
+}
+[pscustomobject]@{InstalledFileBytes=$bytes; InstallerSHA256=$ExpectedSHA256; Uninstalled=$true} | ConvertTo-Json

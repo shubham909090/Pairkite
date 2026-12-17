@@ -1,0 +1,99 @@
+# Zoop Lab for macOS arm64 and Windows x64
+
+**Hold release. Keep Electron 0.6.2 installed.** This branch builds 0.7.0-dev.1 for internal evaluation only. It has no production publisher signatures, trusted upgrade path or complete native workflow validation. Use only disposable accounts with synthetic data. See the [compatibility and validation matrix](MATRIX.md) and [full source inventory](inventory.tsv).
+
+## Architecture
+
+Tauri 2.13.1 uses WKWebView on macOS and WebView2 on Windows. The Rust executable owns the local endpoint, grants, request lifetimes, pairing proofs, cancellation, window state, native capture, transfers, storage, CLI and MCP. The same binary starts the GUI by default. The async Rust SDK lives in [client](client/src/lib.rs).
+
+The renderer, AgentWorkspace, WebRTC signaling and recovery, browser media encoder and tool descriptions reuse TypeScript. The build bundles assets and replaces the Electron preload dependency with a Tauri adapter. The distribution contains no Node or Electron runtime. The build needs Node. The native desktop helper is pinned by scripts/agent-desktop-checksums.json. The existing Swift and C# point helpers verify foreground targets. Windows also needs an installed WebView2 runtime. The distribution does not include an offline installer for that runtime.
+
+The renderer still handles trusted approval UI. A review must cover the native command boundary and all consent controls before use with private data. Share screens can expose everything visible across displays, including other apps and notifications. Take control before private input. Until physical handoff is verified, end the session before working with sensitive content.
+
+## Rebuild and test
+
+Run from the repository root in a disposable macOS arm64 build environment. This run used macOS 27.2.1, Node 22.22.1, npm 10.9.4, Rust 1.100.1 with Clippy and rustfmt, Swift 6.4.2, Python 3.11 or later and FFmpeg with libvpx. The first build needs dependencies available locally or through the package managers. Locked dependencies do not guarantee byte-identical signed bundles or disk images.
+
+```sh
+set -eu
+npm ci --ignore-scripts --no-audit --no-fund
+npm run check
+node --test scripts/relay/*.test.mjs qa/packaged/native-resources.test.cjs
+node_modules/.bin/tsx rust/compat.ts
+node rust/frontend.mjs
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=960x540:rate=12 \
+  -t 3 -c:v libvpx -b:v 1200k -an "$work/test.webm"
+(
+  cd rust
+  cargo fmt --all -- --check
+  cargo clippy --locked --release --all-targets -- -D warnings
+  ZOOP_TEST_WEBM="$work/test.webm" cargo test --locked --release
+)
+bash rust/package-mac.sh
+```
+
+Set ZOOP_BASELINE to an absolute directory containing the original Pairkite-0.6.2-arm64-mac.zip, Pairkite-0.6.2-arm64.dmg, Pairkite-Setup-0.6.2-x64.exe, pairkite-cli-0.6.2.tgz and pairkite-update.json. Use trusted originals matching the evidence hashes. The Windows build extracts only the pinned helper from the original installer. It verifies the installer, corresponding C# source and helper hashes. Production packaging must also support an audited source rebuild of that helper.
+
+Use llvm-mingw-20261215-ucrt-macos-universal.tar.xz with SHA-256 b4351e7d29b9b0a706802a29e9006b0c617e06608d8d781d521d463c783bf46c. Set LLVM_MINGW to its extracted directory. Set MAKENSIS and SEVENZIP to the makensis and 7zz executables. This run used NSIS 3.12 and 7-Zip 24.09. Run the two packagers sequentially because they regenerate the same frontend.
+
+```sh
+rustup target add x86_64-pc-windows-gnullvm
+export ZOOP_BASELINE MAKENSIS SEVENZIP
+(
+  export PATH="$LLVM_MINGW/bin:$PATH"
+  export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
+  export CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang
+  export AR_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-ar
+  cargo clippy --manifest-path rust/Cargo.toml --locked --release --all-targets --target x86_64-pc-windows-gnullvm -- -D warnings
+  bash rust/package-windows.sh
+)
+python3 rust/qa-artifacts.py "$ZOOP_BASELINE"
+python3 rust/qa-mac.py "$ZOOP_BASELINE"
+(cd release/zoop-lab && shasum -a 256 -c mac.sha256 && shasum -a 256 -c windows.sha256)
+```
+
+The Mac comparison extracts both ZIPs, launches each in fresh temporary profiles with temporary home and skill paths, installs the original Node CLI tarball offline and checks both aliases and SDK against disconnected endpoints. It never grants desktop control. The artifact check mounts the image read-only, copies and verifies the app, checks a synthetic backup and extracts the Windows installers. Run with Python assertions enabled.
+
+On a clean disposable x64 Windows VM, disconnect the network and run the following after staging the installer and a separately verified digest. The script writes a Lab shortcut and per-user uninstall entry, checks readiness and access denial, then uninstalls. This script has not run on Windows.
+
+```powershell
+.\rust\qa-windows.ps1 -DisposableVM -Installer .\release\zoop-lab\Zoop-Lab-Setup-x64.exe -ExpectedSHA256 $digest
+```
+
+## Internal use and recovery
+
+- Output goes to `release/zoop-lab`. Lab has the identifier `com.pairkite.zoop.lab`. On Mac copy Zoop Lab.app to a disposable test directory. On Windows the per-user destination is `%LOCALAPPDATA%\Programs\Zoop Lab`. Respect OS publisher and permission warnings. Do not bypass them.
+- Invoke the installed executable as `zoop` below. On Mac the relative path is `Zoop Lab.app/Contents/MacOS/zoop`. The first argument can be `--user-data-dir=/absolute/test/path`. Use the same profile for the test app and its clients. A real Electron profile must stay separate.
+- Run `zoop --cli guide`, `zoop --cli session` or `zoop --mcp`. Agent setup checks for Codex and Claude Code. It offers native confirmation before running a detected client and also provides manual commands and JSON. The registration path has only been checked with synthetic config data. Review the resolved executable before registering anything. Skill install writes to the selected client home. Test it only with temporary home variables. The SDK accepts an explicit profile and a JSON request, for example `zoop_client::call(profile, serde_json::json!({"kind":"session"})).await?`.
+- In a disposable account only, request `zoop local start` and use the on-screen approval. Initially choose View only. Check `zoop local windows`, then end with the bar or `zoop local stop`. For remote use both people must compare the six digits and the owner must approve each connection. Do not replay an ambiguous action.
+- For a closed, trusted test backup use `zoop import-backup /absolute/backup /absolute/new-directory`. The destination must be absent. The import copies recognized History-v1 records, media and network.json. Treat the latter as sensitive because it can include TURN credentials. Device secrets, browser state, live endpoint, permissions and approvals stay out. Re-pair explicitly. Never point Lab at the live installation or reset TCC.
+- `zoop verify-package MANIFEST VERSION ARCHIVE` verifies the existing product ID, signature, stable version, exact file name, size and SHA-256. It does not install anything. The app update feed is disabled. The legacy verifier requires at least 10,000,000 bytes. The Windows Lab installer falls below that floor. Neither Lab package has production naming or a signed update manifest.
+- To return to 0.6.2, end access and quit Lab. Remove only the copied Lab bundle or use its own uninstaller. Keep all profile directories intact. Use the original Electron app with its original profile. This side-by-side fallback has no automated data merge or transaction rollback. Lab credentials and exported media require separate owner-managed removal.
+
+## Local observations
+
+[Raw measurements](evidence/measurements.json), [package evidence](evidence/artifacts.json), [checksums](evidence/SHA256SUMS) and [test record](evidence/checks.txt) cover the builds from 17 December 2026. Sizes are regular file bytes. Mac totals exclude symlinks. Windows payload totals exclude generated uninstallers and independently provided OS components.
+
+| Observed quantity | Electron 0.6.2 | Rust Lab |
+|---|---:|---:|
+| Mac DMG bytes | 115,169,236 | 11,166,560 |
+| Mac ZIP bytes | 121,229,382 | 10,063,491 |
+| Mac extracted app bytes | 278,903,193 | 29,514,987 |
+| Windows setup bytes | 108,830,527 | 6,421,284 |
+| Windows archive payload bytes | 348,201,270 | 21,624,519 |
+| Mac median launch to first authenticated status, 3 runs | 197.17 ms | 182.48 ms |
+| Mac median fresh CLI session query, 15 runs | 145.63 ms | 7.66 ms |
+
+The Mac trials alternated order on the same machine. They used fresh profiles and normal filesystem caches. First status can precede a responsive UI. Process-tree samples at three seconds omit system-managed WebKit services and include a different number of processes. They cannot establish comparable total memory or CPU. No physical cold-start, desktop workload latency, recording overhead, Windows installed footprint or Windows runtime measurements are available.
+
+## RC decision checklist
+
+- [x] Preserve baseline, isolate Lab, lock dependencies, verify helper hashes, compile both targets and inspect packages.
+- [x] Run local Rust, TypeScript, relay and resource tests, synthetic media decode, cross-client status and negative authorization checks.
+- [ ] Close every remaining native gate in [MATRIX.md](MATRIX.md). Include actual physical handoff, private input, lock, lost connections and failure under load.
+- [ ] Complete installed-client setup, browser coverage, trusted consent review, offline WebView2 provisioning, storage transition and permission continuity. Audit dependencies, licenses and bundled notices.
+- [ ] Establish a signed upgrade path accepted by 0.6.2. Verify staged artifacts, retain the previous app and data, check startup and restore on failure. Rehearse missing disk space, bad signatures, interrupted installation, relaunch failure and uninstall on both platforms.
+- [ ] Verify production app IDs and entitlements. Sign nested code and app with Developer ID, notarize and staple Mac distribution. Authenticode-sign and timestamp Windows binaries and setup. Validate offline on fresh systems.
+- [ ] Repeat performance trials including the browser processes, full UI and capture. Obtain a fresh release review of the final signed hashes. No release, repository push or hosted workflow was initiated here.

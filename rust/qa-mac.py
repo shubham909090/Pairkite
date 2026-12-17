@@ -1,0 +1,136 @@
+"""Run on macOS arm64 with the directory holding the signed 0.6.2 files as argv[1]."""
+import hashlib, json, os, shutil, socket, subprocess, sys, tempfile, time
+from pathlib import Path
+
+base=Path(sys.argv[1]).resolve()
+out=Path("release/zoop-lab").resolve()
+lab=out/"Zoop-Lab-arm64.zip"
+old=base/"Pairkite-0.6.2-arm64-mac.zip"
+if not __debug__:
+    raise SystemExit("Run with assertions enabled")
+assert hashlib.sha256(old.read_bytes()).hexdigest() == "57a77a1eb4f274ffef3ddf8ffc49c784bd547c59842e740980be47c8d633a9d2"
+tarball = base / "pairkite-cli-0.6.2.tgz"
+assert hashlib.sha256(tarball.read_bytes()).hexdigest() == "007c25849fb288eb309d4caef1b8ce15cb4a6d3e1d147267cd86a6884d5716c2"
+clock=time.monotonic
+def size(root):
+    return sum(f.stat().st_size for f in root.rglob('*') if f.is_file() and not f.is_symlink())
+def run(exe,*args,ok=True):
+    p=subprocess.run([exe,flag,*args],env=env,capture_output=True,timeout=12)
+    assert (p.returncode==0)==ok, (args,p.returncode,p.stderr[:300])
+    return p.stdout
+def request(endpoint,token,req):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(3)
+        s.connect(endpoint["path"])
+        s.sendall(json.dumps(dict(id=7,token=token,request=req)).encode()+b"\n")
+        return json.loads(s.makefile("rb").readline())
+def sample(pid):
+    lines=subprocess.check_output(["ps","-axo","pid=,ppid=,rss=,%cpu="],text=True).splitlines()
+    rows=[row.split() for row in lines if len(row.split())==4]
+    pids={str(pid)}
+    for _ in range(5):
+        pids.update(r[0] for r in rows if r[1] in pids)
+    live=[r for r in rows if r[0] in pids]
+    return dict(processes=len(live),rssKiB=sum(int(r[2]) for r in live),cpuPercent=sum(float(r[3]) for r in live))
+def measure(exe,client,rust):
+    start=clock()
+    p=subprocess.Popen([exe,flag],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    endpoint=None
+    try:
+        path=profile/"agent-endpoint.json"
+        while clock()-start<15 and not path.exists():
+            if p.poll() is not None: raise RuntimeError(p.stderr.read()[:500])
+            time.sleep(.005)
+        ep=json.loads(path.read_bytes())
+        assert ep["pid"]==p.pid
+        endpoint=ep["path"]
+        assert request(ep,ep["token"],{"kind":"session"})["result"]["connected"] is False
+        ready=(clock()-start)*1000
+        assert request(ep,"bad",{"kind":"session"})["ok"] is False
+        for req in [{"kind":"engine","request":{"op":"windows"}},{"kind":"history"},
+                    {"kind":"device","action":"run","command":{"kind":"engine","request":{"op":"windows"}}}]:
+            assert request(ep,ep["token"],req)["ok"] is False
+        time.sleep(3)
+        stats=sample(p.pid)
+        times=[]
+        for i in range(5):
+            then=clock()
+            assert not json.loads(run(exe,"--cli","session"))["connected"]
+            times.append(round((clock()-then)*1000,2))
+        assert not json.loads(run(client,"--cli","session"))["connected"]
+        sdk_env = {**env, "PAIRKITE_PROFILE": str(profile)}
+        for alias in ("zoop", "pairkite"):
+            output = subprocess.check_output(
+                [root / "node_modules/.bin" / alias, "session"], env=sdk_env, cwd=root, timeout=10
+            )
+            assert json.loads(output)["connected"] is False
+        script = """
+        const {run} = require('@pairkite/cli');
+        (async () => {
+          const checks = await Promise.allSettled([run('session'), run('local','windows'), run('history')]);
+          if (checks[0].value.connected !== false || checks.slice(1).some(r=>r.status!=='rejected')) process.exit(1);
+        })().catch(()=>process.exit(1));
+        """
+        subprocess.run(["node", "-e", script], env=sdk_env, cwd=root, timeout=10, check=True)
+        run(exe,"--cli","local","windows",ok=False)
+        run(exe,"--cli","history",ok=False)
+        if rust:
+            run(exe,"--remote-debugging-port=9222",ok=False)
+            assert run(exe,"--cli","guide")==Path("skills/pairkite/SKILL.md").read_bytes()
+            msgs=[{"id":i+1,"method":m} for i,m in enumerate(["initialize","tools/list","resources/list"])]
+            msgs.append({"id":4,"method":"resources/read","params":{"uri":"windowharbor://guide"}})
+            replies=subprocess.check_output([exe,flag,"--mcp"],input=b''.join(json.dumps(m).encode()+b'\n' for m in msgs),env=env,timeout=5)
+            values=[json.loads(v)["result"] for v in replies.splitlines()]
+            assert len(values[1]["tools"])>=16 and values[3]["contents"][0]["text"].startswith("---")
+        if rust:
+            status=request(ep,ep["token"],{"kind":"session"})["result"]
+            assert status["barReady"] and status["uiReady"],status
+        assert p.poll() is None
+        return {"firstStatusMs":round(ready,2),"cliSessionMs":times,**stats}
+    finally:
+        if p.poll() is None:
+            p.terminate()
+            try:p.wait(timeout=5)
+            except subprocess.TimeoutExpired:p.kill();p.wait()
+        if endpoint and endpoint.startswith("/tmp/windowharbor-") and Path(endpoint).is_socket():
+            Path(endpoint).unlink()
+with tempfile.TemporaryDirectory(prefix="zoop-test-") as d:
+    root=Path(d)
+    env={**os.environ,"HOME":d,"CFFIXED_USER_HOME":d,"TMPDIR":d,"CODEX_HOME":d+"/codex","CLAUDE_CONFIG_DIR":d+"/claude"}
+    profile=root/"unused"
+    flag="--user-data-dir="+str(profile)
+    subprocess.run(
+        ["npm", "install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
+         "--prefix", root, "--cache", root / ".npm", tarball],
+        env=env, cwd=root, check=True, timeout=30, capture_output=True
+    )
+    bins=[]
+    report={}
+    for name,z,app,binary in [("rust",lab,"Zoop Lab.app","zoop"),("electron",old,"Pairkite.app","Pairkite")]:
+        subprocess.run(["ditto","-x","-k",z,root],check=True)
+        exe=root/app/"Contents/MacOS"/binary
+        bins.append(exe)
+        report[name]=dict(zipBytes=z.stat().st_size,filesBytes=size(root/app),sha256=hashlib.sha256(z.read_bytes()).hexdigest(),samples=[])
+    subprocess.run(["codesign","--verify","--deep","--strict",root/"Zoop Lab.app"],check=True)
+    for pkg in [old,base/"Pairkite-Setup-0.6.2-x64.exe"]:
+        run(bins[0],"verify-package",base/"pairkite-update.json","0.6.2",pkg)
+    bad=root/"tampered.json"
+    bad.write_text((base/"pairkite-update.json").read_text().replace("0.6.2","0.6.3"))
+    run(bins[0],"verify-package",bad,"0.6.3",old,ok=False)
+    fake=root/old.name
+    with fake.open("wb") as f:f.truncate(old.stat().st_size)
+    run(bins[0],"verify-package",base/"pairkite-update.json","0.6.2",fake,ok=False)
+    for target in ["agents","claude","codex"]:
+        run(bins[0],"skill","install",target)
+        run(bins[0],"skill","install",target)
+    for i in range(3):
+        for idx in ([0,1] if i%2==0 else [1,0]):
+            profile=root/f'p-{i}-{idx}'
+            profile.mkdir(mode=0o700)
+            flag="--user-data-dir="+str(profile)
+            result=measure(bins[idx],bins[1-idx],idx==0)
+            print(idx,result,flush=True)
+            report["electron" if idx else "rust"]["samples"].append(result)
+    shutil.rmtree(root/"Zoop Lab.app")
+    assert not (root/"Zoop Lab.app").exists() and (root/"Pairkite.app").exists()
+    (out/"measurements.json").write_text(json.dumps(report,indent=2)+"\n")
