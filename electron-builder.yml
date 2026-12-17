@@ -21,6 +21,7 @@ files:
   - package.json
   - "!node_modules/**"
 
+compression: maximum
 asar: true
 asarUnpack:
   - dist/iroh.node
@@ -112,6 +113,9 @@ win:
         - agent-desktop-win32-${arch}.exe.sha256
 
 nsis:
+  # The preview updater verifies and downloads the whole installer. Use a
+  # solid 7z payload instead of optimizing for unused differential blocks.
+  differentialPackage: false
   oneClick: true
   perMachine: false
   deleteAppDataOnUninstall: true
