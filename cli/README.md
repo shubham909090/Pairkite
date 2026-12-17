@@ -11,6 +11,14 @@ Control an approved Mac or Windows PC from your coding agent, terminal or Node p
 
 Keep the same prefix throughout a task. A missing peer never redirects a command to your computer. Run one controller per desktop to avoid competing for focus.
 
+### Which client should I run?
+
+- **Already connected in Electron or Zoop Lab?** Use `zoop session` with the Node CLI or Rust console. Both can talk to either running desktop. Use **Watch live** in the app you joined from.
+- **No desktop app on the helper computer?** Use the Node CLI for `join`, `peer`, `watch`, `archive` and `here`. The native console is a client for a running desktop.
+- **Both apps running?** Set `PAIRKITE_PROFILE` to the absolute profile folder of the intended app before starting your agent. The clients refuse to guess between multiple profiles. Run `zoop session` to confirm the target and permissions before acting.
+
+The apps share the remote protocol. History and saved devices stay in the profile where you made them. A standalone helper uses a fresh invite.
+
 ## Help another computer
 
 The owner opens Zoop and chooses **Create invite**. Run `zoop join`, paste the invite at the hidden prompt, compare the six digits on a trusted call and wait for approval. Never put an invite in command arguments, chat or logs. Keep this terminal open. Ctrl+C ends the session. In another terminal, try the following.

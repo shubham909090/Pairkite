@@ -103,7 +103,9 @@ try {
           if(m.t==='req')link.send({t:'res',id:m.id,response:{ok:true,result:{windows:[{windowId:'w-1',app:'Test',title:'Fixture'}]}}});
           if(m.t==='watch'){
             const jpeg=document.createElement('canvas').toDataURL('image/jpeg').split(',')[1];
-            link.send({t:'watched',id:m.id,jpeg});
+            window.listen = m.listen === true;
+            if (window.listen) window.everListened = true;
+            link.send({ t: 'watched', id: m.id, jpeg, sound: true, pcm: window.listen ? 'AQACAA==' : undefined });
           }
         });
       });
@@ -129,6 +131,7 @@ try {
     grants: { view: true },
     screen: 'sharing',
     liveView: 1,
+    liveAudio: 1,
   });
   await helper.wait('Connected.');
   assert.equal(run('peer', 'windows').windows[0].app, 'Test');
@@ -150,8 +153,23 @@ try {
   await view.wait('http://');
   const url = view.read().match(/http:\/\/127\.0\.0\.1:\d+\/#\w+/)[0];
   const page = await browser.newPage();
+  await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.rendered = this.buffer?.sampleRate === 24000 && this.buffer?.length === 2;
+      return start.apply(this, args);
+    };
+  });
   await page.goto(url);
   await page.waitForFunction(() => document.querySelector('img')?.naturalWidth > 0, null, { timeout: 6000 });
+  await page.waitForSelector('button:visible', { timeout: 3000 });
+  assert.equal(await host.evaluate(() => !!window.everListened), false);
+  await page.click('button');
+  await page.waitForFunction(() => window.rendered === true, null, { timeout: 3000 });
+  assert.equal(await host.evaluate(() => window.listen), true);
+  await page.click('button');
+  await host.waitForFunction(() => window.listen === false, null, { timeout: 3000 });
+  console.log('PASS · CLI viewer starts muted, Listen starts PCM playback, Mute stops audio requests');
   assert.equal(page.url(), new URL(url).origin + '/');
   assert.equal((await fetch(new URL(url).origin + '/frame', { method: 'POST' })).status, 403);
   assert.equal(run('peer', 'windows').windows.length, 1);
