@@ -1,5 +1,5 @@
 import type {HarborApi} from '../preload/preload';
-import type {HistoryPage} from '../main/history';
+import type {HistoryPage,Summary} from '../main/history';
 
 function make<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){
   const el=document.createElement(tag);
@@ -10,9 +10,18 @@ function make<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls=''){
 const time=(at:number)=>new Date(at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'});
 const date=(at:number)=>new Date(at).toLocaleDateString([], {weekday:'short',day:'numeric',month:'short',year:'numeric'});
 
+function size(bytes:number){
+  const units=['B','KB','MB','GB','TB'];
+  let index=0;
+  while(bytes>=1000 && index<units.length-1){bytes/=1000;index++;}
+  return Number(bytes.toFixed(bytes<10?1:0))+' '+units[index];
+}
+
 export function historyView(api:HarborApi){
   const list=document.getElementById('history-list')!;
   const error=document.getElementById('history-error')!;
+  const tools=document.getElementById('history-tools')!;
+  let recordings=false;
   let current='';
   let player:HTMLVideoElement|undefined;
   function unload(){
@@ -37,59 +46,112 @@ export function historyView(api:HarborApi){
     return b;
   }
   function close(){
-    unload();version++;current='';clearTimeout(timer);list.replaceChildren();error.textContent='';
+    unload();version++;current='';clearTimeout(timer);
+    tools.replaceChildren();list.replaceChildren();error.textContent='';
   }
-  async function home(){
+  function folder(id?:string){
+    return button(id==='cli'?'CLI folder':'Open folder',()=>api.history.folder(id),'secondary');
+  }
+  function deletion(s:Summary,token:number,actions:HTMLElement,detail=false){
+    const clear=button(detail?'Clear history':'Clear',async()=>{
+      actions.hidden=true;confirm.hidden=false;cancel.focus();
+    },'link remove');
+    if(!detail)clear.setAttribute('aria-label','Clear visit on '+date(s.started)+' at '+time(s.started));
+    const confirm=make('div','','history-actions history-confirm');
+    const cancel=button('Cancel',async()=>{confirm.hidden=true;actions.hidden=false;clear.focus();},'secondary');
+    confirm.hidden=true;
+    const question=make('span');
+    question.append(make('strong',date(s.started)+' · '+time(s.started)),make('br'),
+      'Delete this visit, its recordings, screenshots and activity?');
+    confirm.append(question,cancel,button('Delete',async()=>{
+      unload();
+      await api.history.clear(s.id);
+      if(token===version)await home(recordings);
+    },'danger'));
+    return {clear,confirm};
+  }
+  async function home(onlyVideos=false){
     close();
+    recordings=onlyVideos;
     const token=version;
     anchor();
     try{
-      const rows=await api.history.list();
+      const {visits,cli}=await api.history.library();
       if(token!==version)return;
-      if(!rows.length)list.append(make('p','Sessions you help with will appear here.','history-empty'));
-      const groups=new Map<string,HTMLElement>();
-      for(const r of rows){
-        let device=groups.get(r.device);
-        if(!device){
-          device=make('div','','history-group');
-          device.append(make('h2',r.name+' · '+r.device.slice(0,4).toUpperCase()));
-          list.append(device);
-          groups.set(r.device,device);
+      const filters=make('div','','history-filters');
+      const all=button('All visits',async()=>display(false),'');
+      const movies=button('Recordings',async()=>display(true),'');
+      filters.setAttribute('role','group');
+      filters.setAttribute('aria-label','Show in history');
+      filters.append(all,movies);
+      tools.append(filters);
+      if(cli)tools.append(folder('cli'));
+      tools.append(folder());
+      const showVisit=async(id:string,video?:string)=>{
+        const page=await api.history.read(id);
+        if(version!==token)return;
+        const play=render(page);
+        if(video)await play(video);
+      };
+      function display(only:boolean){
+        recordings=only;
+        all.setAttribute('aria-pressed',String(!only));
+        movies.setAttribute('aria-pressed',String(only));
+        list.replaceChildren();
+        const groups=new Map<string,HTMLElement>();
+        for(const r of visits){
+          const count=r.videos.length;
+          if(only && !count)continue;
+          let device=groups.get(r.device);
+          if(!device){
+            device=make('div','','history-group');
+            device.append(make('h2',r.device==='local'?'This computer':r.name+' · '+r.device.slice(0,4).toUpperCase()));
+            list.append(device);
+            groups.set(r.device,device);
+          }
+          const visit=make('div','','history-visit');
+          const actions=make('div','','visit-actions');
+          const b=button('',()=>showVisit(r.id),'history-row');
+          const range=time(r.started)+(r.ended?' – '+time(r.ended):' · Interrupted');
+          const stats=[date(r.started),count?count+(count===1?' video':' videos'):'',r.bytes?size(r.bytes):''].filter(Boolean);
+          b.append(make('span',stats.join(' · ')),make('span',range+'  ›','muted'));
+          const {clear,confirm}=deletion(r,token,actions);
+          actions.append(b,clear);
+          visit.append(actions,confirm);
+          if(only)for(const video of r.videos){
+            const row=make('div','','history-row');
+            const play=button('Play video',()=>showVisit(r.id,video.name));
+            play.append(make('span',time(video.at)+' · '+size(video.bytes),'muted'));
+            row.append(play,button('Show file',async()=>{await api.history.reveal(r.id,video.name);}));
+            visit.append(row);
+          }
+          device.append(visit);
         }
-        const b=button('',async()=>{const page=await api.history.read(r.id);if(version===token)render(page);},'history-row');
-        b.append(make('span',date(r.started)),make('span',time(r.started)+(r.ended?' – '+time(r.ended):' · Interrupted')+'  ›','muted'));
-        device.append(b);
+        if(!groups.size)list.append(make('p',only?'No recordings saved yet.':'Your past visits will appear here.','history-empty'));
       }
-    }catch{error.textContent='Couldn’t load local history.';}
+      display(onlyVideos);
+    }catch{if(token===version)error.textContent='Couldn’t load local history.';}
   }
   function render(page:HistoryPage){
     unload();
     const token=++version;
     const {session:s,sharedUntil}=page;
     current=s.id;
+    tools.replaceChildren();
     clearTimeout(timer);
     list.replaceChildren();
     anchor();
     const top=make('div','','history-group');
-    top.append(make('h2',s.name+' · '+s.device.slice(0,4).toUpperCase()),make('p',date(s.started)+' · '+time(s.started),'muted'));
+    top.append(make('h2',s.device==='local'?'This computer':s.name+' · '+s.device.slice(0,4).toUpperCase()),make('p',date(s.started)+' · '+time(s.started),'muted'));
     const shared=sharedUntil>Date.now();
     const update=async(on:boolean)=>{
       const next=await api.history.allow(s.id,on);
       if(version===token)render(next);
     };
     const access=button(shared?'Stop sharing':'Share with agent',()=>update(!shared),shared?'secondary':'primary');
-    const clear=button('Clear history',async()=>{
-      actions.hidden=true;confirm.hidden=false;cancel.focus();
-    },'link remove');
     const actions=make('div','','history-actions');
-    actions.append(access,clear);
-    const confirm=make('div','','history-actions');
-    const cancel=button('Cancel',async()=>{confirm.hidden=true;actions.hidden=false;clear.focus();},'secondary');
-    confirm.hidden=true;
-    confirm.append(make('span','Delete this session and its files?'),cancel,button('Delete',async()=>{
-      await api.history.clear(s.id);
-      if(token===version)await home();
-    },'danger'));
+    const {clear,confirm}=deletion(s,token,actions,true);
+    actions.append(access,folder(s.id),clear);
     top.append(actions,confirm,make('p',shared?'Shared until '+time(sharedUntil)+' · Ask your agent to use local_history.':'Give local agents access to this session and its files for 30 minutes.','small muted'));
     list.append(top);
     if(shared)timer=window.setTimeout(()=>{if(token===version)render({...page,sharedUntil:0});},Math.max(0,sharedUntil-Date.now()));
@@ -161,6 +223,7 @@ export function historyView(api:HarborApi){
       }));
     }
     append(page);
+    return play;
   }
-  return {home,close,back:()=>{if(!current)return false;void home();return true;}};
+  return {home,close,back:()=>{if(!current)return false;void home(recordings);return true;}};
 }

@@ -73,7 +73,7 @@ Use 0.6.1 or later on both computers. Version 0.6.0 supports short clips only.
 
 1. The owner closes sensitive windows and selects **Allow recording** on the first approval screen. This also turns on **Share screens**. During a session, use **Share screens** (or **Share** on the small bar) to open these switches. The new session switch covers all displays, including notifications, without audio. The helper can stop and start separate videos until you turn it off or sharing ends. Hosts on 0.6.2 and earlier require fresh permission after every stop.
 2. The helper chooses **Record session** or runs `zoop record start`. Wait for the recording indicator. Use the desktop normally, including photos and visual input. The desktop app keeps recording after the command returns.
-3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History → Play video**. Choose an activity timestamp to jump to that action. **Show file** reveals the original video. New builds prefer MP4 and use WebM when either side lacks support. Existing videos keep their format. Only share it after reviewing the contents and getting permission.
+3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History & recordings → Recordings → Play video**. Choose an activity timestamp to jump to that action. **Show file** reveals the original video. New builds prefer MP4 and use WebM when either side lacks support. Existing videos keep their format. Only share it after reviewing the contents and getting permission.
 
 **Take control** pauses the agent and disables the screen tracks. The system may still show its capture indicator because Zoop keeps the approved sources open. **Give back** restores sharing and resumes the same recording if it was running. Nothing during the pause is added to the video. To give back without sharing or recording, turn the corresponding switch off while paused. The owner can always use their own mouse and keyboard.
 
@@ -87,11 +87,15 @@ Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end
 
 ### Session history
 
-On the helper’s home screen, open **History**. Pick a device and date to review activity or open a screenshot or video. The history stores action summaries and times. It omits typed values, command lines, command output and the text of accessibility snapshots. Images and videos can still contain sensitive content.
+Open **History & recordings** at the top of the helper’s home screen. **All visits** groups visits by device and date and shows the size of saved media. **Recordings** lists every saved clip and video from completed or interrupted visits. Play a video or choose **Show file** to reveal the original in Finder or File Explorer.
 
-**Share with agent** lets local Zoop clients retrieve this session for 30 minutes, including paths to its captures. A live connection is unnecessary. Ask the agent to use `local_history` or `pairkite history`. For additional pages, pass `next` as the offset. Sharing a different session replaces access. **Stop sharing**, quitting, locking or suspending the helper ends access.
+**Open folder** opens the archive, or the selected visit’s folder when viewing a visit. If you also use standalone `zoop join`, **CLI folder** opens its separate archive. Use `zoop archive clear ID` for those visits.
 
-**Clear history → Delete** removes that one session and its files from Pairkite. Forgetting a device leaves its history intact. History stays in the helper’s local app data until cleared. No extra copies go to Downloads. Deletion cannot remove files copied elsewhere or content already sent to an agent or a backup. The access switch controls the Pairkite tools. Programs with direct access to your OS account can still read your files.
+The history stores action summaries and times. It omits typed values, command lines, command output and the text of accessibility snapshots. Images and videos can still contain sensitive content.
+
+**Share with agent** lets local Zoop clients retrieve this session for 30 minutes, including paths to its captures. A live connection is unnecessary. Ask the agent to use `local_history` or `zoop history`. For additional pages, pass `next` as the offset. Sharing a different session replaces access. **Stop sharing**, quitting, locking or suspending the helper ends access.
+
+Choose **Clear** beside a visit or **Clear history** inside it, then **Delete**. This removes only that visit’s recordings, screenshots and activity from Zoop and revokes its agent access. Forgetting a device leaves its history intact. History stays in the helper’s local app data until cleared. No extra copies go to Downloads. Deletion cannot remove files copied elsewhere or content already sent to an agent or a backup. The access switch controls the Zoop tools. Programs with direct access to your OS account can still read your files.
 
 ## Saved devices on Mac
 

@@ -21,9 +21,9 @@
         <button id="quick-update" class="primary" hidden></button>
         <button id="history-open">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg>
-          History
+          History &amp; recordings
         </button>
-        <button id="choose-setup">
+        <button id="choose-setup" title="Agent setup" aria-label="Agent setup">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
           Agent setup
         </button>
@@ -143,10 +143,11 @@
       <!-- Agent setup (helper's computer) -->
       <section data-view="history" class="view top" hidden>
         <div id="history-page">
-          <h1>History</h1>
+          <h1>History &amp; recordings</h1>
           <p class="muted">Saved on this computer until you clear it.</p>
-          <div id="history-list"></div>
+          <div id="history-tools"></div>
           <p id="history-error" role="status"></p>
+          <div id="history-list"></div>
         </div>
       </section>
 

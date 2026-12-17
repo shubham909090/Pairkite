@@ -7,6 +7,7 @@ const idPattern=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const mediaPattern=/^Pairkite-[0-9a-f-]{36}\.(jpg|webm|mp4)$/;
 
 export type Summary={id:string; device:string; name:string; started:number; ended?:number; interrupted?:boolean};
+export type Visit=Summary & {bytes:number; videos:{name:string;at:number;bytes:number}[]};
 type Entry={at:number; text:string; elapsedMs?:number; video?:string; playback?:{file:string;offsetMs:number}};
 type Marker={base:string;offsetMs:number};
 type Media={name:string; at:number; path:string};
@@ -42,6 +43,7 @@ export class History {
   private shared?:{id:string;until:number};
   constructor(private root:string){
     mkdirSync(root,{recursive:true,mode:0o700});
+    this.folder();
     for(const entry of readdirSync(root,{withFileTypes:true})){
       if(!entry.isDirectory())continue;
       if(/^deleting-/.test(entry.name)&&idPattern.test(entry.name.slice(9))){
@@ -55,16 +57,28 @@ export class History {
       }
     }
   }
+  // The UI sends a visit ID, never a path. Recheck the root on each lookup.
+  folder(id?:string):string{
+    if(id!==undefined){
+      if(id===this.current)throw Error('Finish the session first.');
+      this.header(id);
+      return this.dir(id);
+    }
+    if(!lstatSync(this.root).isDirectory())throw Error('History unavailable.');
+    return this.root;
+  }
   private dir(id:string){
     if(typeof id!=='string'||!idPattern.test(id))throw Error('Invalid session.');
-    const dir=join(this.root,id);
+    const dir=join(this.folder(),id);
     if(!lstatSync(dir).isDirectory())throw Error('Session unavailable.');
     return dir;
   }
   private header(id:string):Summary{
-    const data=JSON.parse(readFileSync(join(this.dir(id),'session.json'),'utf8'));
+    const path=join(this.dir(id),'session.json');
+    if(!lstatSync(path).isFile())throw Error('Invalid session.');
+    const data=JSON.parse(readFileSync(path,'utf8'));
     if(data.id!==id||typeof data.name!=='string'||!Number.isFinite(data.started))throw Error('Invalid session.');
-    return {...data,interrupted:!data.ended && this.active?.id!==id};
+    return {...data,device:typeof data.device==='string'&&data.device?data.device:id,interrupted:!data.ended && this.active?.id!==id};
   }
   private save(s:Summary){
     const dir=this.dir(s.id);
@@ -107,6 +121,27 @@ export class History {
     }
     return result.sort((a,b)=>b.started-a.started);
   }
+  // Index finalized media without opening videos or reading activity logs.
+  library():Visit[]{
+    return this.list().map(session=>{
+      const videos:Visit['videos']=[];
+      let bytes=0;
+      for(const file of this.mediaFiles(session.id)){
+        bytes+=file.bytes;
+        if(!file.name.endsWith('.jpg'))videos.push({name:file.name,at:file.at,bytes:file.bytes});
+      }
+      return {...session,bytes,videos:videos.sort((a,b)=>b.at-a.at)};
+    });
+  }
+  private *mediaFiles(id:string){
+    const dir=this.dir(id);
+    for(const name of readdirSync(dir)){
+      if(!mediaPattern.test(name))continue;
+      const path=join(dir,name);
+      const stat=lstatSync(path,{throwIfNoEntry:false});
+      if(stat?.isFile())yield {name,path,at:stat.mtimeMs,bytes:stat.size};
+    }
+  }
   private file(id:string,name:string){
     if(typeof name!=='string'||!mediaPattern.test(name))throw Error('Invalid recording.');
     const path=join(this.dir(id),name);
@@ -125,9 +160,7 @@ export class History {
         if(line)try{entries.push(JSON.parse(line));}catch{/* incomplete final event after a crash */}
       }
     }
-    for(const file of readdirSync(dir)){
-      if(mediaPattern.test(file))media.push(this.file(id,file));
-    }
+    for(const {name,path,at} of this.mediaFiles(id))media.push({name,path,at});
     // Resolve against this session only, after successful finalization. An
     // interrupted transfer or missing file must never link to a later video.
     const videos=new Map(media.filter(m=>/\.(mp4|webm)$/.test(m.name)).map(m=>[m.name.split('.')[0],m.name]));
@@ -156,7 +189,7 @@ export class History {
   revoke(){this.shared=undefined;}
   forAgent(offset?:number){
     if(!this.shared||this.shared.until<=Date.now())
-      throw Error('Choose a past session in Pairkite → History and turn on Share with agent.');
+      throw Error('Choose a past session in Zoop → History & recordings and turn on Share with agent.');
     return this.read(this.shared.id,offset);
   }
   clear(id:string){

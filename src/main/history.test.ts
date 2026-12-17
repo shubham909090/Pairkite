@@ -15,6 +15,9 @@ test('local history survives restart, grants only one selected session and clear
   h.record(first,{op:'terminal',command:'private contents'},true,{exitCode:0,stdout:'private output'},12,'build');
   h.record(first,{op:'setValue',ref:'ref',text:'private field'},true);
   assert.throws(()=>h.allow(first,true));
+  assert.throws(()=>h.folder(first));
+  assert.throws(()=>h.clear(first));
+  assert.deepEqual(h.library(),[]);
   const frame='a'.repeat(32);
   for(const action of ['photo','clip'] as const){
     const data=Buffer.from(action==='photo'?'ffd8ff00':'1a45dfa3','hex').toString('base64');
@@ -30,6 +33,16 @@ test('local history survives restart, grants only one selected session and clear
   const archive=new History(root);
   assert.equal(existsSync(abandoned),false);
   assert.equal(archive.list().length,2);
+  assert.equal(archive.folder(),root);
+  assert.equal(archive.folder(first),join(root,first));
+  assert.throws(()=>archive.folder('../'));
+  const visit=archive.library().find(v=>v.id===first)!;
+  assert.equal(visit.bytes,8);
+  assert.equal(visit.videos.length,1);
+  assert.match(visit.videos[0].name,/\.webm$/);
+  assert.equal(visit.videos[0].bytes,4);
+  assert.equal('path' in visit.videos[0],false);
+  assert.equal(archive.library().find(v=>v.id===second)!.videos.length,0);
   assert.equal(archive.read(second).session.interrupted,true);
   assert.throws(()=>archive.forAgent());
   archive.allow(first,true);
@@ -49,6 +62,8 @@ test('local history survives restart, grants only one selected session and clear
   archive.clear(first);
   assert.throws(()=>archive.forAgent());
   assert.throws(()=>archive.read(first));
+  assert.throws(()=>archive.folder(first));
+  assert.deepEqual(archive.library().map(v=>v.id),[second]);
   assert.deepEqual(readdirSync(root),[second]);
   assert.ok(page.media.every(f=>!existsSync(f.path)));
   assert.equal(archive.read(second).entries[0].text,'Listed windows');
