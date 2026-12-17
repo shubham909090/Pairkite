@@ -174,9 +174,16 @@ export function describeRequest(r: EngineRequest): string {
 
 export const PROTOCOL_VERSION = 1;
 
+// Informational only. Never persisted as a grant or used to authorize capture.
+export type ScreenState = 'off' | 'sharing' | 'recording-allowed' | 'recording';
+export function parseScreenState(raw: unknown): ScreenState | undefined {
+  return raw === 'off' || raw === 'sharing' || raw === 'recording-allowed' || raw === 'recording' ? raw : undefined;
+}
+
 export type PeerMessage =
+  | { t: 'screen'; state: ScreenState }
   | { t: 'hello'; v: number; name: string; proof: string; remember?: boolean }
-  | { t: 'welcome'; name: string; grants: Grants; proof: string; pairSecret?: string }
+  | { t: 'welcome'; screen?: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string }
   | { t: 'deny'; reason: string }
   // `sync` marks the host's answer to a helper's `sync`: the current grants after a recovery.
   | { t: 'grants'; grants: Grants; sync?: true }

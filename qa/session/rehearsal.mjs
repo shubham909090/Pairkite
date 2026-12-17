@@ -430,7 +430,9 @@ async function pairedDesktop(host, helper) {
         assert.ok(status.startsWith('Sharing'),status.slice(0,60));
       });
       await cliFails(helper,/Allow recording/i,'record','start');
+      assert.equal((await cli(helper,'session')).screen,'sharing');
       await host.page.check('#a-video');
+      await eventually('recording consent reaches helper',async()=>assert.equal((await cli(helper,'session')).screen,'recording-allowed'));
       const recording=await cli(helper,'record','start');
       assert.equal(recording.recording,true);
       await host.page.getByText('Recording · Turn off to stop',{exact:true}).waitFor();
@@ -1016,6 +1018,11 @@ async function rehearse() {
   assert.ok(!progress.includes('Studio Mac') && !progress.includes('Mira'));
   assert.deepEqual(toolJson((await mcp(helper, mcpCalls.slice(0, 3)))[2]), pending);
   pass('agent sees Join and approval progress without invite, comparison code or peer names');
+  assert.equal(await host.page.isChecked('#g-video'),false);
+  await host.page.check('#g-video');
+  assert.equal(await host.page.isChecked('#g-share'),true);
+  await host.page.uncheck('#g-share');
+  assert.equal(await host.page.isChecked('#g-video'),false);
   assert.equal(await host.page.isChecked('#g-interact'), false);
   assert.equal(await host.page.isChecked('#g-terminal'), false);
   if (process.env.TD_QA_STOP) assert.equal(await host.page.isVisible('#g-remember-row'), false);
@@ -1033,6 +1040,7 @@ async function rehearse() {
   const session = await cli(helper, 'session');
   assert.equal(session.connected, true);
   assert.equal(session.helping, 'Studio Mac');
+  assert.equal(session.screen,'off');
   if (process.env.TD_QA_STOP) {
     for (const inst of [host, helper]) assert.deepEqual(await inst.page.evaluate(async () => (await window.harbor.devices.home()).devices), []);
     pass('helper opted out, neither computer saved a pairing');
@@ -1096,6 +1104,9 @@ async function rehearse() {
       assert.ok(out.includes('527'));
     });
     const strip=host.app.windows().find(p=>p.url().endsWith('banner.html'));
+    await strip.click('#live');
+    await eventually('bar opens sharing controls',async()=>assert.equal(await host.page.evaluate(()=>document.activeElement.id),'a-share'));
+    assert.equal(await host.page.isChecked('#a-share'),false);
     await strip.click('#handoff');
     await eventually('owner has control',async()=>assert.equal((await cli(helper,'session')).stage,'owner-control'));
     await cliFails(helper,/owner has control/i,'status');

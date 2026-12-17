@@ -3,7 +3,7 @@ import {dial} from './dial';
 // main process; this page moves messages and shows people what is happening.
 import { Peer } from 'peerjs';
 import type { HarborApi } from '../preload/preload';
-import { type Grants, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, isInviteCode, parseGrants } from '../shared/protocol';
+import { type Grants, type ScreenState, parseScreenState, HELLO_TIMEOUT_MS, PROTOCOL_VERSION, checkHello, cleanName, isInviteCode, parseGrants } from '../shared/protocol';
 import { initVisual } from './visual';
 import { AccessWatch, type AxReading, axRow } from './accessWatch';
 import { homeAgentLine } from './homeAgent';
@@ -289,7 +289,7 @@ function resetActivity(listId: string, emptyText: string): void {
 }
 
 /** terminalSession is added only when commands are on and "For this session" is chosen. */
-let beginSharing: () => Promise<void>;
+let beginSharing: (record?:boolean) => Promise<void>;
 function readGrants(prefix: string): Grants {
   const grants = parseGrants({
     view: $<HTMLInputElement>(`${prefix}-view`).checked,
@@ -334,6 +334,7 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
     if (!viewBox.checked) {
       interactBox.checked = false;
       $<HTMLInputElement>(`${prefix}-share`).checked = false;
+      $<HTMLInputElement>(`${prefix}-video`).checked = false;
     }
     onChange?.();
   });
@@ -525,6 +526,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         $<HTMLInputElement>('g-remember').checked = true;
         // Least privilege by default: only "see". Using apps and running commands are opt-in.
         $<HTMLInputElement>('g-share').checked=false;
+        $<HTMLInputElement>('g-video').checked=false;
         writeGrants('g', saved ? saved.grants : { view: true, interact: false, terminal: false });
         const allow = $<HTMLButtonElement>('approve-allow');
         const deny = $<HTMLButtonElement>('approve-deny');
@@ -536,6 +538,8 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           // One approval at a time: a second click would fail in main and tear down the first.
           allow.disabled = true;
           deny.disabled = true;
+          const share=$<HTMLInputElement>('g-share').checked;
+          const record=$<HTMLInputElement>('g-video').checked;
           let granted: Awaited<ReturnType<typeof api.host.approve>>;
           // First pairing: the person's choice. A saved helper is already remembered.
           const remember = canRemember && $<HTMLInputElement>('g-remember').checked;
@@ -581,8 +585,8 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
             if (recovery === r) r.linkState(state);
           });
           // The pairing secret travels only inside the verified, encrypted welcome. Never shown or logged.
-          const welcome: { t: 'welcome'; name: string; grants: Grants; proof: string; pairSecret?: string } = {
-            t: 'welcome',
+          const welcome: { t: 'welcome'; screen: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string } = {
+            t: 'welcome', screen:'off',
             name: hostName,
             grants: granted.grants,
             proof: granted.proof,
@@ -607,7 +611,9 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           resetActivity('host-activity', 'Nothing yet.');
           renderConnection('host', 'live', false);
           show('host-active');
-          if ($<HTMLInputElement>('g-share').checked && granted.grants.view) void beginSharing();
+          if (share && granted.grants.view && $<HTMLInputElement>('g-share').checked) {
+            void beginSharing(record && $<HTMLInputElement>('g-video').checked);
+          }
         };
         deny.onclick = () => {
           if (deny.disabled) return;
@@ -781,6 +787,16 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     link = current;
     let transcript = '';
     let connected = false;
+    // Capture can start while the authenticated welcome is still being checked.
+    let screens: ScreenState | undefined;
+    function showScreens(state:ScreenState|undefined) {
+      screens=state;
+      const note=$('screen-status');
+      note.hidden=!state;
+      note.textContent=state==='recording'?'Recording all screens':state==='recording-allowed'?'Screens shared · Recording allowed':
+        state==='sharing'?'Screens shared · Photos and short clips':'Screens off · Ask them to choose Share screens on the top bar';
+      if(state)void api.helper.screen(state);
+    }
     let byeSeen = false;
     /** The saved host behind this session, if any: a lost connection then offers Reconnect. */
     let sessionDevice: string | undefined;
@@ -839,6 +855,14 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
       if (!a.active) return;
       if (connected && recovery?.message(message)) return;
       switch (message.t) {
+        case 'screen': {
+          const state=parseScreenState(message.state);
+          if(state){
+            if(connected)showScreens(state);
+            else screens=state;
+          }
+          return;
+        }
         case 'welcome': {
           if (connected) return;
           // The pairing secret goes straight to main; it is never shown or logged here.
@@ -856,12 +880,16 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
             return;
           }
           connected = true;
+          showScreens(screens ?? parseScreenState(message.screen));
           sessionDevice = reconnect ? saved.id : ok.deviceId;
           a.settle();
           const r = new Recovery({
             role: 'helper',
             send: (m) => current.send(m),
-            pause: () => void api.helper.connection('reconnecting').catch(() => {}),
+            pause: () => {
+              if(screens)showScreens('off');
+              void api.helper.connection('reconnecting').catch(() => {});
+            },
             resume: async (grants) => {
               if (!(await api.helper.connection('live', grants))) return undefined;
               renderHelperGrants(grants);
@@ -891,6 +919,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
         case 'control':
           if (!connected || typeof message.local !== 'boolean' || typeof message.turn !== 'string' || message.turn.length!==36) return;
           cue(!message.local);
+          if(screens)showScreens('off');
           showHelperHold(message.local);
           await api.helper.control(message.local,message.turn);
           return;
@@ -920,11 +949,13 @@ function showOwner(local:boolean){
   $('owner-note').hidden=!local;
   $('active-control').textContent=local?'Give back':'Take control';
   $('a-share').toggleAttribute('disabled',local);
+  $('a-video').toggleAttribute('disabled',local);
   $('active-control').closest('section')!.classList.toggle('holding',local);
 }
 
 function showHelperHold(local:boolean){
   $('helper-note').hidden=!local;
+  $('video-control').hidden=local;
   $('helper-grants').hidden=local;
   $('helper-grants').closest('section')!.classList.toggle('holding',local);
 }
@@ -1442,6 +1473,17 @@ async function init(): Promise<void> {
     renderConnection('host','live',false);
     show('host-active');
   });
+  api.host.onShowSharing(()=>{
+    if(view!=='host-active')return;
+    const share=$<HTMLInputElement>('a-share');
+    if(share.disabled){$('active-control').focus();return;}
+    const target=share.checked?$('a-video'):share;
+    target.focus({preventScroll:true});
+    target.closest('label')!.scrollIntoView({block:'center'});
+  });
+  api.host.onScreen(state=>{
+    if(view==='host-active')link?.send({t:'screen',state});
+  });
   api.host.onControl(({local,turn})=>{
     if(view!=='host-active')return;
     cue(!local);
@@ -1453,6 +1495,13 @@ async function init(): Promise<void> {
   api.host.onForceEnd(() => endHosting());
   $('g-share').onchange=()=>{
     if ($<HTMLInputElement>('g-share').checked) $<HTMLInputElement>('g-view').checked=true;
+    else $<HTMLInputElement>('g-video').checked=false;
+  };
+  $('g-video').onchange=()=>{
+    if ($<HTMLInputElement>('g-video').checked) {
+      $<HTMLInputElement>('g-share').checked=true;
+      $<HTMLInputElement>('g-view').checked=true;
+    }
   };
   linkGrantBoxes('g');
   linkGrantBoxes('a', async () => {

@@ -14,16 +14,16 @@ Follow the user's target. If unclear, ask which computer. Never switch from remo
 
 1. Discover with `zoop local windows --group`. Read with `zoop local snapshot --app Chrome --interactive` or `zoop local snapshot w-1 w-2` using actual IDs.
 2. Read independent windows together. Coordinate a single input writer. Use `zoop local batch` for up to 12 known steps. Stop at decisions. Never reuse refs after another read of that window.
-3. For screen capture the user enables **Share screens** separately. Explicit local photos and clips go to Downloads/Zoop. Remove only disposable test files you created. Never capture passwords or private apps.
+3. Check the optional `screen` field in the session result. Missing means unknown. After a handoff, check again. When off, the owner can open **Share screens** in the top bar. For screen capture the user enables **Share screens** separately. Explicit local photos and clips go to Downloads/Zoop. Remove only disposable test files you created. Never capture passwords or private apps.
 4. On owner-control, stop acting and use `zoop local wait`. After Give back check permission and read fresh state. Never repeat an action with an uncertain outcome.
 
 **Another computer** — Use the remote instructions below. Without the local prefix, CLI operations always target the remote session.
 
-Start with `remote_session` or its CLI equivalent, `--cli session`. If the user just asked you to connect or check setup, report the connection state and permissions and wait for their task. A working local agent connection does not imply an approved remote session.
+Start with `remote_session` or its CLI equivalent, `--cli session`. After handoff, check `screen` before requesting a capture. If off, the owner chooses **Share screens** on the top bar and enables it. Missing means unknown on older hosts. If the user just asked you to connect or check setup, report the connection state and permissions and wait for their task. A working local agent connection does not imply an approved remote session.
 
 ## Choose an interface
 
-If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands for that session. Keep the profile argument before `--cli` for every call. An existing MCP connection may point to another window. Otherwise use the Zoop MCP tools (`zoop`, formerly `pairkite` or `windowharbor`) when present, or use the executable and arguments from **Copy for agent** in the helper's terminal. The CLI returns JSON and exits nonzero on error. The offline guide is also available as the MCP resource `pairkite://guide` (older clients may still read `windowharbor://guide`) or Markdown from `--cli guide` in builds that include it.
+If **Copy for agent** specifies `--user-data-dir`, use its exact CLI commands for that session. Keep the profile argument before `--cli` for every call. An existing MCP connection may point to another window. Otherwise use the Zoop MCP tools (`zoop`, formerly `pairkite` or `windowharbor`) when present. For repeated CLI calls on the default profile, prefer the standalone `zoop` CLI if installed. It connects directly to the running app without launching Electron for each step. Otherwise use the executable and arguments from **Copy for agent** in the helper's terminal. The CLI returns JSON and exits nonzero on error. The offline guide is also available as the MCP resource `pairkite://guide` (older clients may still read `windowharbor://guide`) or Markdown from `--cli guide` in builds that include it.
 
 | MCP tool | Arguments after `--cli` | Required permission |
 | --- | --- | --- |

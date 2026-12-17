@@ -15,6 +15,7 @@ export class Visual {
   private active?:ScreenLayout;
   private frame?:Frame;
   private busy=false;
+  private clipActive=false;
   private job?:ChildProcess;
   private generation=0;
   private expiry?:NodeJS.Timeout;
@@ -35,9 +36,14 @@ export class Visual {
   allowVideo(on:boolean){
     if(on && (!this.ready||!this.deps.allowed()))throw Error('Turn on Share screens first.');
     this.video.allow(on);
+    this.deps.changed();
   }
   videoData(id:string,data:unknown){return this.video.push(id,data);}
-  get status(){return this.ready ? (this.busy||this.video.recording?'Capturing':'Sharing') : '';}
+  get screenState(): import('../shared/protocol').ScreenState {
+    if (!this.ready || !this.deps.allowed()) return 'off';
+    return this.video.recording ? 'recording' : this.video.allowed ? 'recording-allowed' : 'sharing';
+  }
+  get status(){return this.ready ? (this.clipActive||this.video.recording?'Capturing':'Sharing') : '';}
   mayCapture(wc: WebContents|null,permission:string){
     return permission==='display-capture' && !!wc && wc===this.deps.contents() &&
       !!this.active && !this.ready && this.deps.allowed();
@@ -89,7 +95,7 @@ export class Visual {
     this.pending?.done(null);
     this.pending=undefined;
     this.active=this.frame=this.recording=undefined;
-    this.busy=this.ready=false;
+    this.clipActive=this.busy=this.ready=false;
     this.remaining=[];
     if(wasActive) {
       const wc=this.deps.contents();
@@ -104,7 +110,7 @@ export class Visual {
     const selected=this.active;
     const token=this.generation;
     const valid=()=>this.deps.allowed()&&this.ready&&this.active===selected&&this.generation===token;
-    if(!selected||!valid())throw Error('Ask the owner to turn on Share screens.');
+    if(!selected||!valid())throw Error('Ask the owner to choose Share screens on the top bar and turn it on.');
     if(r.action==='readVideo'||r.action==='endVideo'||r.action==='beginVideo'){
       if(r.action==='beginVideo'&&this.busy)throw Error('Finish the current capture first.');
       return this.video.run(r);
@@ -120,7 +126,8 @@ export class Visual {
       return {ok:true,data};
     }
     this.busy=true;
-    this.deps.changed();
+    this.clipActive=r.action==='clip';
+    if(this.clipActive)this.deps.changed();
     const prior=this.frame;
     this.frame=undefined;
     this.recording=undefined;
@@ -183,7 +190,11 @@ export class Visual {
       }
       return {ok:true,frame:id,parts,data:bytes.subarray(0,PART).toString('base64')};
     }finally{
-      if(token===this.generation){this.job=undefined;this.busy=false;this.deps.changed();}
+      if(token===this.generation){
+        this.job=undefined;
+        this.busy=false;
+        if(this.clipActive){this.clipActive=false;this.deps.changed();}
+      }
     }
   }
 }

@@ -38,7 +38,7 @@ export const TOOLS: ToolSpec[] = [
     name: 'remote_session',
     description:
       'Call this first and after any failure. Returns the actual state: connected (true/false), who you are helping, and the granted permissions ' +
-      '(view, interact, terminal). Use only granted tools. If connected is false, follow the returned hint; an optional stage tells how far ' +
+      '(view, interact, terminal). Optional screen state is off, sharing, recording-allowed or recording. Missing means unknown. Use only granted tools. If connected is false, follow the returned hint; an optional stage tells how far ' +
       'joining got on this side (e.g. ready = pasted but Join not pressed, approval, failed_*). It is advisory only. First time: the user pastes ' +
       'the invite (WH2-…; older WH1-… still works) in Zoop\'s "Give help", presses Join and waits for the other person to Allow. ' +
       'Saved devices reconnect without an invite, but the other person still selects Allow every session. Never ask for or share the invite code.',

@@ -144,7 +144,7 @@ The [Windows build and tests](https://github.com/shubham909090/Pairkite/actions/
 | Public signaling | In 0.1.0 two profiles on the same Mac compared verification codes using the default public settings. Rejection kept the helper disconnected. A second run accepted read-only access, queried native status and disconnected from the helper. A malformed private configuration disabled both roles. These checks do not establish reliability between different networks. |
 | Dependencies | The production-only npm audit and separate rehearsal audit reported zero findings. The full audit lists 11 moderate findings involving glob and minimatch in the build toolchain. PeerJS is bundled from devDependencies, so a production-only audit cannot certify the shipped app. |
 
-See the [workflow and run history](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml). Jobs use disposable GitHub-hosted Windows and Mac machines. Packaging never publishes automatically.
+See the [workflow and run history](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml). For an approved release, manually start **verify-desktop** on the intended commit and confirm both platforms pass for that commit. Ordinary pushes and pull requests do not start builds. Jobs use disposable GitHub-hosted Windows and Mac machines. Packaging never publishes automatically.
 
 ## Before production use
 

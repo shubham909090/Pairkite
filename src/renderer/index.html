@@ -231,13 +231,15 @@
 
       <!-- Host: approve helper -->
       <section data-view="host-approve" class="view">
-        <h1 class="ask"><span class="peer-name" id="approve-name"></span> <span>wants to help</span></h1>
-        <p class="remembered" id="approve-remembered" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.9.9" /><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9" /></svg>
-          Paired device<span class="remembered-tag" id="approve-tag" title="Device ID" hidden></span>
-        </p>
-        <p class="lead" id="approve-lead">Allow only if their code matches.</p>
-        <div class="sas" id="approve-code"></div>
+        <div class="approval-identity">
+          <h1 class="ask"><span class="peer-name" id="approve-name"></span> <span>wants to help</span></h1>
+          <p class="remembered" id="approve-remembered" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.9.9" /><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9" /></svg>
+            Paired device<span class="remembered-tag" id="approve-tag" title="Device ID" hidden></span>
+          </p>
+          <p class="lead" id="approve-lead">Allow only if their code matches.</p>
+          <div class="sas" id="approve-code"></div>
+        </div>
         <fieldset class="grants card">
           <legend class="sr-only">Allow</legend>
           <label class="grant">
@@ -249,8 +251,12 @@
             <input type="checkbox" class="switch" id="g-interact" />
           </label>
           <label class="grant risk">
-            <span class="grant-text"><strong>Share screens</strong><small>Screenshots and silent video of all displays</small></span>
+            <span class="grant-text"><strong>Share screens</strong><small>All displays · Photos and silent clips up to 15 seconds</small></span>
             <input type="checkbox" class="switch" id="g-share" />
+          </label>
+          <label class="grant sub risk">
+            <span class="grant-text"><strong>Allow recording</strong><small>One silent video of all screens · Turns on sharing</small></span>
+            <input type="checkbox" class="switch" id="g-video" />
           </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="g-terminal-note">Runs as you</small></span>
@@ -285,7 +291,7 @@
           <button class="danger big" id="active-end">End session</button>
         </div>
         <p class="small" id="yield-note" hidden>Click or type outside Zoop to pause your helper.</p>
-        <p class="turn-note" role="status" id="owner-note" hidden>You have control. Capture and terminal stopped.</p>
+        <p class="turn-note" role="status" id="owner-note" hidden>You have control. Sharing and terminal stopped. Give back before sharing again.</p>
         <fieldset class="grants card">
           <legend class="sr-only">Allowed</legend>
           <label class="grant">
@@ -300,7 +306,7 @@
             <span class="grant-text"><strong>Share screens</strong><small id="share-destination">All displays · Photos and clips stay on their computer</small></span>
             <input type="checkbox" class="switch" id="a-share" />
           </label>
-          <label class="grant sub risk" id="video-permission" hidden>
+          <label class="grant sub risk" id="video-permission">
             <span class="grant-text"><strong id="video-label">Allow recording</strong><small id="video-note">One silent video of all screens · Saved in their History</small></span>
             <input type="checkbox" class="switch" id="a-video" />
           </label>
@@ -354,6 +360,7 @@
             <div class="snippet"><span class="snippet-label" id="snip-raw-label">Other (stdio)</span><code id="snip-raw" aria-labelledby="snip-raw-label"></code><button class="secondary small-btn" data-copy="snip-raw" aria-label="Copy stdio command">Copy</button></div>
           </div>
         </details>
+        <p id="screen-status" class="quiet-line" role="status" hidden></p>
         <button class="link" id="video-control">Record session</button>
         <p id="video-result" class="quiet-line" role="status" hidden></p>
         <button class="secondary big" id="helper-end">Disconnect</button>

@@ -1,7 +1,7 @@
 // The only bridge between the sandboxed pages and the main process.
 import { contextBridge, ipcRenderer } from 'electron';
 import { type HelperStage, parseHelperStage } from '../shared/helperStage';
-import type { Grants } from '../shared/protocol';
+import type { Grants, ScreenState } from '../shared/protocol';
 import type { UpdateStatus } from '../shared/updates';
 
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
@@ -55,6 +55,8 @@ const api = {
     control: (local:boolean) => invoke('host:control', local),
     onPresence:(cb:(available:boolean)=>void)=>on('host:presence',cb),
     onDevice:(cb:(grants:Grants)=>void)=>on('host:device',cb),
+    onScreen:(cb:(state:ScreenState)=>void)=>on('host:screen',cb),
+    onShowSharing:(cb:()=>void)=>on('host:showSharing',cb),
     onControl:(cb:(s:{local:boolean;turn:string})=>void)=>on('host:controlChanged',cb),
     onActivity: (cb: (a: any) => void) => on('host:activity', cb),
     onForceEnd: (cb: () => void) => on('host:forceEnd', cb),
@@ -65,6 +67,7 @@ const api = {
     proof: (transcript: string) => invoke('helper:proof', transcript),
     verifyHost: (transcript: string, proof: unknown, hostName: unknown, grants: unknown, pairSecret?: unknown, remember?: boolean) =>
       invoke('helper:verifyHost', transcript, proof, hostName, grants, pairSecret, remember) as Promise<false | { deviceId?: string }>,
+    screen:(state:ScreenState)=>invoke('helper:screen',state),
     setGrants: (grants: unknown) => invoke('helper:grants', grants),
     /** 'reconnecting' fails pending requests and pauses the agent; 'live' resumes with the host's resent grants. */
     connection: (state: 'reconnecting' | 'live', grants?: unknown) => invoke('helper:connection', state, grants) as Promise<boolean>,
@@ -119,7 +122,7 @@ const api = {
   },
   banner: {
     end: () => invoke('banner:end'),
-    focus: () => invoke('banner:focus'),
+    focus: (sharing = false) => invoke('banner:focus',sharing),
     /** Shrinks the session bar to a small pill (true) or restores the full bar (false). */
     collapse: (collapsed: boolean) => invoke('banner:collapse', collapsed === true),
     onState: (cb: (s: any) => void) => on('banner:state', cb),

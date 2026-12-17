@@ -13,7 +13,8 @@ export class LocalDesktop {
   private capturing=false;
   private waiters=new Set<()=>void>();
   constructor(private host:HostSession,private media:string|(()=>string),
-    private activity?:(step:EngineRequest,ok:boolean,result:unknown,elapsed:number)=>void){}
+    private activity?:(step:EngineRequest,ok:boolean,result:unknown,elapsed:number)=>void,
+    private screen?:()=>import('../shared/protocol').ScreenState){}
   reset(){
     this.generation++;
     this.workspace.reset();
@@ -34,6 +35,7 @@ export class LocalDesktop {
       }
       if(!host.isActive)return {target:'local',connected:false};
       return {target:'local',connected:true,stage:host.ownerControl?'owner-control':'ready',
+        ...(this.screen ? {screen:this.screen()} : {}),
         grants:host.ownerControl?NO_GRANTS:host.currentGrants};
     }
     if(req?.kind!=='engine'||!req.request)throw Error('Use a local desktop command.');

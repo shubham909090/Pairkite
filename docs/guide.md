@@ -62,9 +62,13 @@ On the computer receiving help, turn on **Share screens** at approval or during 
 
 Use 0.6.1 or later on both computers. Version 0.6.0 supports short clips only.
 
-1. The owner closes sensitive windows, turns on **Share screens**, then **Allow recording**. This authorizes one recording of all displays, including notifications. Audio is excluded.
+1. The owner closes sensitive windows and selects **Allow recording** on the first approval screen. This also turns on **Share screens**. During a session, use **Share screens** (or **Share** on the small bar) to open these switches. This authorizes one recording of all displays, including notifications. Audio is excluded.
 2. The helper chooses **Record session** or runs `zoop record start`. Wait for the recording indicator. Use the desktop normally, including photos and visual input. The desktop app keeps recording after the command returns.
 3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History → Play video**. Use **Show file** to find the WebM for sharing. Only share it after reviewing the contents and getting permission.
+
+Taking control pauses the agent and stops sharing. **Give back** lets the agent work again without restarting capture. Turn sharing back on explicitly if needed. The owner can always use their own mouse and keyboard.
+
+With both apps updated, `zoop session` and `remote_session` report `screen` as `off`, `sharing`, `recording-allowed` or `recording`. An absent field means unknown.
 
 For local testing, approve `zoop local start`, turn on the same two switches and use `zoop local record start`, `zoop local record status` and `zoop local record stop`. Local recordings appear under **This computer** in History.
 

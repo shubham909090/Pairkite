@@ -8,7 +8,8 @@ import {createInterface} from 'node:readline';
 export class OwnerPresence {
   private child?: ChildProcess;
   private enabled = false;
-  constructor(private yieldToOwner:()=>void, private status:(ready:boolean)=>void) {}
+  constructor(private yieldToOwner:()=>void, private status:(ready:boolean)=>void,
+              private bar:()=>BrowserWindow|undefined) {}
 
   setActive(active:boolean) {
     if (this.enabled === active) return;
@@ -42,7 +43,10 @@ export class OwnerPresence {
       if (kind==='pointer') {
         const p=screen.getCursorScreenPoint();
         for (const win of BrowserWindow.getAllWindows()) {
-          if (win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocusable() ||
+          if (win.isDestroyed() || !win.isVisible() || win.isMinimized() ||
+              // The live bar deliberately never takes focus. Its own buttons
+              // must not trigger an automatic takeover before their click.
+              (win!==this.bar() && !win.isFocusable()) ||
               !(win.isFocused() || win.isAlwaysOnTop())) continue;
           const {x,y,width,height}=win.getBounds();
           if (p.x>=x && p.x<x+width && p.y>=y && p.y<y+height) return;

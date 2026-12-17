@@ -4,7 +4,7 @@ const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById
 export function initVisual(api:HarborApi) {
   const toggle=el<HTMLInputElement>('a-share');
   const allow=el<HTMLInputElement>('a-video');
-  const permission=el('video-permission');
+  const view=el<HTMLInputElement>('a-view');
   const label=el('video-label');
   const control=el<HTMLButtonElement>('video-control');
   const note=el('video-result');
@@ -37,6 +37,11 @@ export function initVisual(api:HarborApi) {
   };
   allow.onchange=async event=>{
     if(!event.isTrusted)return;
+    if (allow.checked && !toggle.checked) {
+      void begin(true);
+      return;
+    }
+    if (starting) return; // begin() reads the final choice after the OS prompt.
     try{await api.visual.allowVideo(allow.checked);}
     catch{allow.checked=false;message('Turn on Share screens first.');}
   };
@@ -45,6 +50,7 @@ export function initVisual(api:HarborApi) {
   const videos:HTMLVideoElement[]=[];
   let renderTimer:number|undefined;
   let epoch=0;
+  let starting=false;
   let last:HTMLCanvasElement|undefined;
   let recorder: MediaRecorder|undefined;
   function message(text=''){
@@ -56,7 +62,7 @@ export function initVisual(api:HarborApi) {
     movie?.dispose();
     movie=undefined;
     allow.checked=false;
-    permission.hidden=true;
+    starting=false;
     label.textContent='Allow recording';
     last=undefined;
     if(recorder?.state==='recording')recorder.stop();
@@ -79,12 +85,14 @@ export function initVisual(api:HarborApi) {
   toggle.onchange=event=>{
     if(!event.isTrusted)return;
     if(!toggle.checked){stop();return;}
-    const view=el<HTMLInputElement>('a-view');
-    if(!view.checked){view.checked=true;view.dispatchEvent(new Event('change'));}
     void begin();
   };
-  async function begin(){
+  async function begin(record=false){
+    if(toggle.disabled || starting)return;
     const current=++epoch;
+    starting=true;
+    if(!view.checked){view.checked=true;view.dispatchEvent(new Event('change'));}
+    allow.checked=record;
     toggle.checked=true;
     message('Starting screen sharing…');
     try {
@@ -105,7 +113,10 @@ export function initVisual(api:HarborApi) {
       await Promise.all(videos.map(v=>v.play()));
       if(current!==epoch)return;
       await api.visual.started();
-      if(current===epoch){permission.hidden=false;message('Sharing all screens');}
+      if(current!==epoch)return;
+      starting=false;
+      if(allow.checked)await api.visual.allowVideo(true);
+      if(current===epoch)message('Sharing all screens');
     }catch{
       if(current!==epoch)return;
       reset();

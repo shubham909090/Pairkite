@@ -74,7 +74,11 @@ button.live {
 button.live:disabled { opacity: 1; cursor: default; }
 .live .stop { display: none; flex: none; }
 button.live:enabled { cursor: pointer; padding-right: 7px; }
-button.live:enabled .stop { display: block; }
+button.live.sharing:enabled .stop { display: block; }
+button.live:enabled { height:28px; letter-spacing:0; font-size:12px; text-transform:none; }
+button.live:not(.sharing):enabled { background:var(--btn); color:var(--ink); }
+button.live:not(.sharing):enabled:hover { background:var(--btn-hover); }
+button.live:not(.sharing):enabled:hover .dot { background:var(--red); }
 button.live:enabled:hover { background: var(--red); color: #fff; }
 button.live:enabled:hover .dot { background: #fff; }
 .dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex: none; }
@@ -88,6 +92,10 @@ button.live:enabled:hover .dot { background: #fff; }
 .text {
   flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px;
   overflow: hidden; color: var(--muted);
+}
+.text { container-type: inline-size; }
+@container (max-width: 215px) {
+  .chip-label { display:none; }
 }
 .text strong {
   color: var(--ink); font-weight: 650;
@@ -116,6 +124,8 @@ button {
   border: 0; border-radius: 8px; height: 30px; padding: 0 11px; cursor: pointer; flex: none;
   transition: background-color 120ms ease, color 120ms ease;
 }
+.permissions { padding:0 7px; background:transparent; color:var(--ink); }
+.permissions:hover { background:var(--btn-hover); }
 .icon { width: 30px; padding: 0; display: inline-grid; place-items: center; background: transparent; color: var(--muted); }
 .icon:hover { background: var(--btn-hover); color: var(--ink); }
 .end { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; padding: 0 12px 0 11px; background: var(--red); color: #fff; font-weight: 650; }

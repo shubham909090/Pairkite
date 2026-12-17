@@ -30,7 +30,7 @@ import { type HelperStage, helperStageHint, parseHelperStage } from '../shared/h
 import {
   type AgentResponse,
   type EngineRequest,
-  type Grants,
+  type Grants, type ScreenState, parseScreenState,
   NO_GRANTS,
   cleanName,
   describeRequest,
@@ -183,7 +183,7 @@ function runDesktopApp(): void {
   let mainWindow: BrowserWindow | undefined;
   let banner: BrowserWindow | undefined;
   const controlOverlay = new ControlOverlay();
-  const presence = new OwnerPresence(() => changeControl(true), available => send('host:presence',available));
+  const presence = new OwnerPresence(() => changeControl(true), available => send('host:presence',available), () => banner);
   // Bar or pill. Every new session starts as the full bar; only the last spot carries over.
   let bannerMode: BannerMode = 'expanded';
   let bannerLast: Rect | undefined;
@@ -228,11 +228,19 @@ function runDesktopApp(): void {
   let hostTurn: string | undefined;
   let helperTurn: string | undefined;
   let ownerHasControl = false;
+  let lastScreen:ScreenState='off';
   const visual:Visual = new Visual({
     allowed:()=>hostSession.isActive && !hostSession.ownerControl && !hostSession.isPaused && hostSession.currentGrants.view,
     contents:()=>mainWindow?.webContents,
     canPoint:()=>hostSession.currentGrants.interact,
-    changed:()=>updateBanner(),
+    changed:()=>{
+      updateBanner();
+      const state=visual.screenState;
+      if (lastScreen!==state) {
+        lastScreen=state;
+        send('host:screen',state);
+      }
+    },
     windows:async()=>{
       const result=await hostSession.handle({op:'windows'});
       if(!result.ok)throw Error(result.error);
@@ -296,7 +304,7 @@ function runDesktopApp(): void {
             return path.join(downloads,'Zoop');
           },(step,ok,result,elapsed)=>{
             if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed));
-          });
+          },()=>visual.screenState);
           deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
           showBanner();
           send('host:device',grants);
@@ -339,7 +347,7 @@ function runDesktopApp(): void {
   // Remembered host behind helperKey (a reconnect). Its local name and record win over anything the peer claims.
   let helperKeyDevice: { id: string; name: string } | undefined;
   // `reconnecting`: approved, but the connection dropped briefly. Nothing is sent until it resyncs.
-  let helper: { connected: boolean; reconnecting: boolean; hostName: string; grants: Grants } = {
+  let helper: { screen?: ScreenState; connected: boolean; reconnecting: boolean; hostName: string; grants: Grants } = {
     connected: false,
     reconnecting: false,
     hostName: '',
@@ -493,7 +501,7 @@ function runDesktopApp(): void {
         hint:'The owner has control. Wait until they give it back. Recheck permissions, then take fresh snapshots. Never replay actions.'
       };
       return helper.connected
-        ? { connected: true, helping: helper.hostName, grants: helper.grants }
+        ? { connected: true, helping: helper.hostName, grants: helper.grants, screen: helper.screen }
         : helperStage
           ? { connected: false, stage: helperStage, hint: helperStageHint(helperStage), guide }
           : { connected: false, hint: DISCONNECTED_HINT, guide };
@@ -753,17 +761,19 @@ function runDesktopApp(): void {
     if (!helper.connected || typeof local!=='boolean' || typeof turn!=='string' || turn.length!==36) return;
     helperTurn = turn;
     ownerHasControl = local;
+    if(helper.screen) helper.screen='off';
     failPending('Control changed. Check the result before taking any further action.');
     resetHelperWork();
   });
   handle('banner:end', () => endHostSession(true), true);
   handle(
     'banner:focus',
-    () => {
+    (sharing:unknown) => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
+      if(sharing===true && hostSession.isActive) send('host:showSharing',true);
     },
     true,
   );
@@ -816,6 +826,11 @@ function runDesktopApp(): void {
       return { deviceId };
     },
   );
+  handle('helper:screen', (raw:unknown) => {
+    if (!helper.connected || helper.reconnecting || ownerHasControl) return;
+    const state=parseScreenState(raw);
+    if (state) helper.screen=state;
+  });
   handle('helper:grants', (grants: unknown) => {
     if (!helper.connected) return;
     const next = parseGrants(grants);
@@ -834,6 +849,7 @@ function runDesktopApp(): void {
     if (state === 'reconnecting') {
       if (!helper.reconnecting) {
         helper.reconnecting = true;
+        if(helper.screen) helper.screen='off';
         failPending(INTERRUPTED_ERROR);
         resetHelperWork();
       }

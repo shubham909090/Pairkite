@@ -83,12 +83,13 @@ export function bannerSentence(helper: string, grants: Partial<Grants> | undefin
 }
 
 let owner=false;
+let sharing=false;
 function render(state: { local?: boolean; helperName: string; grants: Grants; collapsed?: boolean; reconnecting?: boolean; capture?: string; running?: boolean }): void {
   const helper = oneLineName(state.helperName);
   const allowed = grantChips(state.grants);
   const reconnecting = state.reconnecting === true;
   owner=state.local===true;
-  const status = owner ? {live:'You', verb:'is paused · you’re in control',chips:false} : bannerStatus(reconnecting);
+  const status = owner ? {live:'You', verb:'is paused',chips:false} : bannerStatus(reconnecting);
   document.body.classList.toggle('owner',owner);
   $('handoff').textContent=owner?'Give back':'Take control';
   ($('handoff') as HTMLButtonElement).disabled=owner&&reconnecting;
@@ -96,12 +97,18 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
   document.body.classList.toggle('reconnecting', reconnecting);
 
   $('name').textContent = helper;
-  $('live-text').textContent = owner ? "You" : reconnecting ? status.live : state.capture ? (state.capture==='Capturing'?'REC':'Share') : state.running?'Shell':status.live;
-  $('live').title=state.capture?'Stop screen sharing':'';
-  $('live').toggleAttribute('disabled',!state.capture);
+  sharing=!!state.capture;
+  const compact=state.collapsed===true;
+  const live=$('live');
+  const stopping=state.capture==='Capturing' ? (compact?'REC':'REC · Stop') : (compact?'Stop':'Stop sharing');
+  $('live-text').textContent = owner ? 'You' : reconnecting ? status.live : sharing ? stopping : compact?'Share':'Share screens';
+  live.classList.toggle('sharing',sharing);
+  live.toggleAttribute('disabled',owner||reconnecting);
+  live.title=sharing?'Stop screen sharing':'Open screen sharing and recording permissions';
+  live.setAttribute('aria-label',owner||reconnecting ? status.live : live.title);
   // "<name> can [See] [Use apps]": the live dot already says someone is connected.
   // Paused: "<name> is reconnecting…" with no chips, so nothing claims access is live.
-  $('verb').textContent = status.verb;
+  $('verb').textContent = state.running && status.chips ? '· Shell' : status.verb;
   $('grants').hidden = !status.chips;
   $('grants').replaceChildren(
     ...(!status.chips
@@ -121,7 +128,7 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
 
   const sentence = owner ? 'You have control. Remote access is paused.' : bannerSentence(helper, state.grants, reconnecting);
   $('summary').title = sentence;
-  if(!state.capture) $('live').title = sentence;
+  if(owner||reconnecting) live.title = sentence;
   document.querySelector('.bar')!.setAttribute('aria-label', sentence);
   $('end').title = `End the session: ${helper} loses all access now`;
 }
@@ -129,9 +136,9 @@ function render(state: { local?: boolean; helperName: string; grants: Grants; co
 if (api?.banner) {
   api.banner.onState(render);
   $('handoff').onclick=()=>void api.host.control(!owner);
-  $('live').onclick=()=>void api.visual.stop();
+  $('live').onclick=()=>sharing ? void api.visual.stop() : void api.banner.focus(true);
   $('end').addEventListener('click', () => api.banner.end());
-  $('open').addEventListener('click', () => api.banner.focus());
+  $('open').addEventListener('click', () => api.banner.focus(sharing));
   $('collapse').addEventListener('click', () => api.banner.collapse(true));
   $('expand').addEventListener('click', () => api.banner.collapse(false));
 }

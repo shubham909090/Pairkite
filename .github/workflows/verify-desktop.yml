@@ -1,10 +1,7 @@
 name: verify-desktop
 
 on:
-  pull_request:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md', 'docs/**']
+  # Reserve hosted macOS and Windows runners for explicit release checks.
   workflow_dispatch:
 
 permissions:

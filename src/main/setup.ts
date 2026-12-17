@@ -198,7 +198,8 @@ export function agentPromptText(agent: AgentCommand, platform: NodeJS.Platform):
       ]
     : [
         `1. If you have the Zoop MCP tools (server "${SERVER_NAME}", or "${LEGACY_SERVER_NAMES.join('" or "')}" from before), call remote_session.`,
-        `2. Otherwise, run these in ${shell}: the guide (read it), then the session check.`,
+        '2. If the standalone Zoop CLI is installed for this profile, run zoop guide and zoop session.',
+        `3. Otherwise, run these in ${shell}: the guide (read it), then the session check.`,
         ...cli,
       ];
   return [

@@ -16,6 +16,7 @@ export class VideoStream {
   private stream?: Stream;
   constructor(private signal: (action: 'start' | 'stop' | 'reset', id: string) => void,
               private changed: () => void) {}
+  get allowed() { return this.armed; }
   get recording() { return !!this.stream && !this.stream.ended; }
 
   allow(on: boolean) {
