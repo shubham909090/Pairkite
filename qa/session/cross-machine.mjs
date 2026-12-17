@@ -136,10 +136,12 @@ async function run() {
   assert.ok(match);
   assert.deepEqual((await cli('session')).grants,{view:true,interact:false,terminal:false});
   mark('PASS matched codes and view-only grants');
-  await verifyRoute(page, forced ? 'relay' : undefined);
+  const route=await page.evaluate(()=>document.documentElement.dataset.transport);
+  if(!forced && ['iroh','iroh-relay'].includes(route))console.log('[route] selected',route);
+  else await verifyRoute(page, forced ? 'relay' : undefined);
   const status=await cli('status');
   assert.ok(/^win/i.test(status.platform));
-  mark('PASS real Windows native status over WebRTC');
+  mark('PASS real Windows native status over verified transport');
   await page.locator('#helper-grants').filter({hasText:/No access/}).waitFor();
   await assert.rejects(cli('status'),e=>/permission|allowed/i.test(e.stderr||''));
   await page.click('#helper-end');

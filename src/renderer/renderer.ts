@@ -1,3 +1,4 @@
+import {dial} from './dial';
 // Window UI and the WebRTC side of both roles. Invite proofs and grant enforcement live in the
 // main process; this page moves messages and shows people what is happening.
 import { Peer } from 'peerjs';
@@ -435,7 +436,9 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
       conn.on('open', () => conn.close());
       return;
     }
-    const current = new Link(conn);
+    const nonce=conn.metadata?.zoop;
+    const fallback=!config.network.peerServer&&!config.network.iceServers&&typeof nonce==='string'&&/^[a-f0-9]{32}$/.test(nonce);
+    const current = new Link(fallback?dial(conn,'host',nonce,api.internet):conn);
     link = current;
     let transcript = '';
     let approved = false;
@@ -768,7 +771,10 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     a.wait('direct');
     reportStage('contacting');
     helperWaitText(reconnect ? `Reconnecting to ${savedName}…` : 'Connecting…', 'Reaching the other computer.');
-    const conn = p.connect(peerId, { serialization: 'raw', reliable: true });
+    const nonce=crypto.randomUUID().replaceAll('-','');
+    const fallback=!config.network.peerServer&&!config.network.iceServers;
+    const direct = p.connect(peerId, { serialization: 'raw', reliable: true,metadata:fallback?{zoop:nonce}:undefined });
+    const conn=fallback?dial(direct,'helper',nonce,api.internet):direct;
     const current = new Link(conn);
     link = current;
     let transcript = '';

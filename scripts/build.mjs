@@ -30,6 +30,10 @@ if (process.platform === 'win32' && production) {
 
 // Only the current target's N-API modules and worker code. No npm install on end user devices.
 const nativeTarget=process.platform+'-'+process.arch;
+const irohTarget=process.platform==='win32'?nativeTarget+'-msvc':nativeTarget;
+if(['win32-x64-msvc','darwin-arm64'].includes(irohTarget)){
+  cpSync('node_modules/@number0/iroh-'+irohTarget+'/iroh.'+irohTarget+'.node','dist/iroh.node');
+}
 const ptyDir='dist/pty/prebuilds/'+nativeTarget;
 if (['win32','darwin'].includes(process.platform)) {
   mkdirSync(ptyDir,{recursive:true});

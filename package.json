@@ -24,6 +24,7 @@
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
+    "@number0/iroh": "1.2.0",
     "@types/node": "24.19.5",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",

@@ -48,6 +48,11 @@ export class InviteKey {
     return new InviteKey(mac(PAIR_SECRET_LABEL), `td${mac(PAIR_PEER_ID_LABEL).subarray(0, 16).toString('hex')}`);
   }
 
+  internetSeed(nonce:string):Buffer {
+    if(!/^[a-f0-9]{32}$/.test(nonce))throw Error('Invalid dial');
+    return this.mac('Zoop/QUIC/1',nonce);
+  }
+
   private mac(label: string, transcript: string): Buffer {
     return createHmac('sha256', this.secret).update(`${label}\n${transcript}`).digest();
   }
@@ -80,6 +85,10 @@ export class HostInvite {
     now = Date.now(),
   ) {
     this.expiresAt = now + INVITE_TTL_MS;
+  }
+
+  internetSeed(nonce:string){
+    if(this.key&&Date.now()<this.expiresAt)return this.key.internetSeed(nonce);
   }
 
   get usable(): boolean {

@@ -1,3 +1,4 @@
+import type {dial} from './dial';
 // A framed, JSON message link over a PeerJS data channel.
 import type { DataConnection } from 'peerjs';
 import { FrameReader, type PeerMessage, frameMessage, sdpFingerprint, transcriptFor } from '../shared/protocol';
@@ -34,7 +35,7 @@ export class Link {
   private closeHandler: () => void = () => {};
   private stateHandler: (state: LinkState) => void = () => {};
 
-  constructor(readonly conn: DataConnection) {
+  constructor(readonly conn: DataConnection | ReturnType<typeof dial>) {
     conn.on('data', (data) => {
       if (this.closed || typeof data !== 'string') return;
       this.heard = true;
@@ -161,6 +162,7 @@ export class Link {
 
   /** Transcript of this connection's DTLS certificates, from the given side's point of view. */
   transcript(role: 'host' | 'helper'): string {
+    if('internetTranscript' in this.conn && this.conn.internetTranscript)return this.conn.internetTranscript;
     const pc = this.conn.peerConnection;
     const local = sdpFingerprint(pc.localDescription?.sdp);
     const remote = sdpFingerprint(pc.remoteDescription?.sdp);

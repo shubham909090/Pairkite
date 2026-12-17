@@ -1,3 +1,4 @@
+import { Internet } from './internet';
 import { OwnerPresence } from './ownerPresence';
 import { History } from './history';
 import { randomUUID } from 'node:crypto';
@@ -203,6 +204,22 @@ function runDesktopApp(): void {
   let hostSessionDevice: string | undefined;
   const terminal = new Interactive();
   let running='';
+  let internet:Internet|undefined;
+  handle('internet:start',(role:unknown,id:unknown)=>{
+    if((role!=='host'&&role!=='helper')||typeof id!=='string'||!publicNetwork())return false;
+    const seed=role==='host'?hostInvite?.internetSeed(id):helperKey?.internetSeed(id);
+    if(!seed)return false;
+    internet?.close();
+    internet=new Internet(id,event=>send('internet:event',event));
+    void internet.run(role,seed).catch(()=>console.warn('Internet fallback unavailable'));
+    return true;
+  });
+  function publicNetwork(){
+    const net=networkConfig();
+    return !net.error && !!net.config && !net.config.peerServer && !net.config.iceServers;
+  }
+  handle('internet:write',(id:string,data:string)=>{if(internet&&id===internet.id)internet.write(data)});
+  handle('internet:close',(id:string)=>{if(internet&&id===internet.id)internet.close()});
   let hostTurn: string | undefined;
   let helperTurn: string | undefined;
   let ownerHasControl = false;
@@ -280,6 +297,7 @@ function runDesktopApp(): void {
 
   function endHostSession(notifyRenderer: boolean): void {
     const wasActive = hostSession.isActive;
+    internet?.close();
     hostTurn = undefined;
     hostSession.end();
     commandPrompt.cancel();
@@ -319,6 +337,7 @@ function runDesktopApp(): void {
   }
 
   function endHelperSession(): void {
+    internet?.close();
     if(helper.connected)archive(store=>store.end());
     helperTurn = undefined;
     ownerHasControl = false;

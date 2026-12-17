@@ -12,6 +12,12 @@ const on = (channel: string, callback: (payload: any) => void) => {
 };
 
 const api = {
+  internet:{
+    start:(role:string,id:string)=>invoke('internet:start',role,id),
+    write:(id:string,data:string)=>invoke('internet:write',id,data),
+    close:(id:string)=>invoke('internet:close',id),
+    listen:(cb:(event:{id:string;transcript?:string;route?:string;data?:string;closed?:boolean})=>void)=>on('internet:event',cb)
+  },
   config: () => invoke('app:config'),
   copy: (text: string) => invoke('app:copy', text),
   accessibility: {
