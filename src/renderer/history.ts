@@ -71,6 +71,33 @@ export function historyView(api:HarborApi){
     },'danger'));
     return {clear,confirm};
   }
+  function mediaRow(id:string,file:{name:string;at:number},open:HTMLButtonElement,token:number){
+    const row=make('div','','history-row media-row');
+    const reveal=button('Show file',async()=>{await api.history.reveal(id,file.name);});
+    row.append(open,reveal);
+    if(!/\.(mp4|webm)$/.test(file.name))return row;
+    const remove=button('Delete recording',async()=>{
+      const cancel=button('Cancel',async()=>{row.replaceChildren(open,reveal,remove);remove.focus();},'secondary');
+      const confirm=button('Delete',async()=>{
+        if(token!==version || !row.isConnected)return;
+        cancel.disabled=true;
+        unload();
+        try{
+          await api.history.deleteRecording(id,file.name);
+          if(token!==version)return;
+          if(!current)return await home(recordings);
+          const page=await api.history.read(id);
+          if(token===version)render(page);
+        }finally{cancel.disabled=false;}
+      },'danger');
+      const prompt=make('span');
+      prompt.append(make('strong','Delete the '+time(file.at)+' video?'),make('br'),'Everything else in this visit stays.');
+      row.replaceChildren(prompt,cancel,confirm);
+      cancel.focus();
+    },'link remove');
+    row.append(remove);
+    return row;
+  }
   async function home(onlyVideos=false){
     close();
     recordings=onlyVideos;
@@ -116,15 +143,17 @@ export function historyView(api:HarborApi){
           const range=time(r.started)+(r.ended?' – '+time(r.ended):' · Interrupted');
           const stats=[date(r.started),count?count+(count===1?' video':' videos'):'',r.bytes?size(r.bytes):''].filter(Boolean);
           b.append(make('span',stats.join(' · ')),make('span',range+'  ›','muted'));
-          const {clear,confirm}=deletion(r,token,actions);
-          actions.append(b,clear);
-          visit.append(actions,confirm);
+          actions.append(b);
+          visit.append(actions);
+          if(!only){
+            const {clear,confirm}=deletion(r,token,actions);
+            actions.append(clear);
+            visit.append(confirm);
+          }
           if(only)for(const video of r.videos){
-            const row=make('div','','history-row');
             const play=button('Play video',()=>showVisit(r.id,video.name));
             play.append(make('span',time(video.at)+' · '+size(video.bytes),'muted'));
-            row.append(play,button('Show file',async()=>{await api.history.reveal(r.id,video.name);}));
-            visit.append(row);
+            visit.append(mediaRow(r.id,video,play,token));
           }
           device.append(visit);
         }
@@ -167,7 +196,7 @@ export function historyView(api:HarborApi){
       unload();
       const video=player=make('video');
       video.controls=true;
-      video.muted=true;
+      video.muted=false;
       if(offsetMs>0)video.onloadedmetadata=()=>{
         if(player!==video)return;
         const limit=Number.isFinite(video.duration)?Math.max(0,video.duration-0.1):Infinity;
@@ -196,11 +225,8 @@ export function historyView(api:HarborApi){
           if(await api.history.open(s.id,file.name))throw Error();
         },'history-row');
         open.append(make('span',file.name.endsWith('.jpg')?'Screenshot':'Play video'),make('span',time(file.at)+'  ↗','muted'));
-        const row=make('div','','history-row');
         open.className='link';
-        const reveal=button('Show file',async()=>{await api.history.reveal(s.id,file.name);});
-        row.append(open,reveal);
-        files.append(row);
+        files.append(mediaRow(s.id,file,open,token));
       }
       for(const entry of p.entries){
         const row=make('div','','history-row');

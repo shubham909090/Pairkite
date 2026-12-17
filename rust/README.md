@@ -1,12 +1,16 @@
 # Zoop Lab for macOS arm64 and Windows x64
 
-**Hold release. Keep Electron 0.6.3 installed.** This branch builds 0.7.0-dev.1 for internal evaluation only. It has no production publisher signatures, verified production upgrade or complete native workflow validation. Use only disposable accounts with synthetic data. See the [compatibility and validation matrix](MATRIX.md) and [full source inventory](inventory.tsv).
+**Zoop Lab 0.7.0-dev.1 is a separate test prerelease.** It uses its own profile and requires new pairing. The Mac build is ad hoc signed for Apple silicon. The Windows x64 installer is unsigned and requires WebView2. It has no production publisher signatures, verified production upgrade or complete native workflow validation. Use only disposable accounts with synthetic data. See the [compatibility and validation matrix](MATRIX.md) and [full source inventory](inventory.tsv).
 
-See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. **The [existing Lab packages](evidence/watch/SHA256SUMS) predate the Watch live fix for busy commands.** This follow-up changed source only.
+See [Watch live and Mac host verification](WATCH.md) for the latest privacy rules, local results and deferred attended tests. The [older Lab checksums](evidence/watch/SHA256SUMS) describe earlier fixtures. Use the checksums attached to the [test release](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.1) for these builds.
+
+## Recordings
+
+Choose **Allow recording** and optionally **Include computer sound** before recording. Playback audio can include other apps and notifications. The microphone is never selected. Watch live remains silent. If the output device also exposes an input, sound capture may be unavailable. In **Recordings**, choose **Delete recording** to keep the rest of a visit. **Clear history** removes the entire visit.
 
 ## Clients
 
-For a developer who wants no desktop install, the [Node client](../cli/README.md) supports independent sessions and local app testing. It shares the protocol with the desktop apps. The [native console and SDK](CLIENTS.md) use a running desktop. New source includes worker assignments and separate terminals. Existing Lab downloads and earlier test reports predate these additions.
+For a developer who wants no desktop install, the [Node client](../cli/README.md) supports independent sessions and local app testing. It shares the protocol with the desktop apps. The [native console and SDK](CLIENTS.md) use a running desktop. This build includes worker assignments and separate terminals.
 
 ## Architecture
 

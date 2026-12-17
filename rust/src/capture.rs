@@ -8,6 +8,9 @@ pub struct Capture {
     pub layout: V,
     pub ready: bool,
     pub recording: bool,
+    pub audio_enabled: bool,
+    pub audio: Option<audio::Tap>,
+    pub clip: bool,
     pub allowed: bool,
     stopping: bool,
     pub frame: Option<(String, u64, V)>,
@@ -54,6 +57,8 @@ impl Capture {
     }
     pub fn handoff(&mut self, app: &App, held: bool) {
         self.watch_at = None;
+        self.audio = None;
+        self.clip = false;
         self.generation += 1;
         self.frame = None;
         if self.ready {
@@ -63,6 +68,8 @@ impl Capture {
         }
     }
     fn complete(&mut self, clean: bool) {
+        self.audio = None;
+        self.audio_enabled &= clean;
         self.allowed = clean && self.stopping && self.ready && self.recording;
         self.stopping = false;
         self.recording = false;
@@ -337,6 +344,9 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
             c.capture.frame = None
         }
         let pending = c.ask(app, "capture", json!({"request":r}))?;
+        if action == "clip" {
+            c.capture.clip = true;
+        }
         (
             pending,
             c.capture.generation,
@@ -351,6 +361,10 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
             c.epoch == epoch && generation == c.capture.generation && system::safe(),
             "Sharing changed"
         );
+        if action == "clip" {
+            c.capture.clip = false;
+            c.capture.audio = None;
+        }
         if matches!(action, "beginVideo" | "readVideo" | "endVideo") {
             let finished = reply.is_err() || reply.as_ref().is_ok_and(|v| v["done"] == true);
             if finished {

@@ -49,7 +49,7 @@ async function viewerTest(){
 }
 async function test(){
   await viewerTest();
-  for(const id of ['a-share','a-video','a-view','video-label','video-control','video-result','pick-status','owner-note','a-screen-settings']){
+  for(const id of ['a-share','a-audio','a-audio-row','a-video','a-view','video-label','video-control','video-result','pick-status','owner-note','a-screen-settings']){
     const el=document.createElement('input');
     el.id=id;
     el.hidden=true;

@@ -27,7 +27,9 @@ export class Media {
     this.hold(true);
     this.stream.reset();
   }
-  allow(on: boolean) {
+  private audio=false;
+  allow(on: boolean, audio=false) {
+    this.audio=on && audio;
     this.stream.allow(on);
   }
   push(id: string, data: unknown) {
@@ -37,7 +39,7 @@ export class Media {
     if (this.pending?.id === id) this.pending.finish(data);
   }
   async run(r: any) {
-    const format = r.format === 'mp4' ? (r.avcSamples === true ? 'avc1' : 'mp4') : undefined;
+    const format = this.audio && this.stream.allowed ? 'mp4' : r.format === 'mp4' ? (r.avcSamples === true ? 'avc1' : 'mp4') : undefined;
     if (r.action === 'beginVideo') {
       if (this.pending || this.stream.recording) throw Error('Already recording');
       this.format = format;

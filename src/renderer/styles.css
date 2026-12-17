@@ -722,6 +722,10 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
 .history-group h2 { margin: 2px 0 6px; font-size: 15px; overflow-wrap: anywhere; }
 .history-group p { margin: 6px 0; }
 .history-row { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; gap: 12px; padding: 11px 0; font-size: 13px; font-weight: 480; border-radius: 0; }
+.media-row { flex-wrap: wrap; gap: 6px 12px; }
+.media-row > :first-child { margin-right: auto; flex-wrap: wrap; }
+.media-row .remove { color: var(--danger); }
+.media-row > button { white-space: nowrap; }
 .history-row + .history-row { border-top: 1px solid var(--line); }
 .history-row span:first-child { overflow-wrap: anywhere; }
 .history-row .muted { flex-shrink: 0; font-variant-numeric: tabular-nums; }

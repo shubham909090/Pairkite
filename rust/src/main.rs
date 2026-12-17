@@ -10,6 +10,7 @@ use std::{
 };
 use tauri::{AppHandle as App, Emitter, Manager};
 use tokio::sync::oneshot;
+mod audio;
 mod auth;
 mod capture;
 mod cli;
@@ -735,13 +736,28 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             c.capture.ready = true;
             c.sync_screen(app)?
         }
+        "visual:audio" => {
+            c.s.authorize(role, "visual")?;
+            ensure!(
+                matches!(role, Role::Host | Role::Local)
+                    && c.capture.ready
+                    && c.capture.audio_enabled
+                    && (c.capture.recording || (c.capture.clip && c.capture.allowed)),
+                "Computer audio not approved"
+            );
+            return c.capture.audio.get_or_insert_with(audio::Tap::start).read();
+        }
         "visual:allowVideo" => {
             if a[0] == true {
                 c.s.authorize(role, "visual")?;
                 ensure!(c.capture.ready && !c.capture.recording);
+                c.capture.audio_enabled = a[1] == true;
                 c.capture.allowed = true
             } else {
                 c.recorder.finish(app, true);
+                c.capture.audio = None;
+                c.capture.audio_enabled = false;
+                c.capture.clip = false;
                 c.capture.allowed = false;
                 c.capture.recording = false;
                 c.capture.generation += 1

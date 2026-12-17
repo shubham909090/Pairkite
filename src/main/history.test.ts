@@ -83,3 +83,33 @@ test('an interrupted clip cannot spill into a new session',async t=>{
   assert.equal(h.read(id).media.length,0);
   assert.deepEqual(readdirSync(h.mediaDir(h.current)),['session.json']);
 });
+
+test('delete a single recording, retain the visit, sharing and other media, and remove stale seeks', t=>{
+  const root=mkdtempSync(join(tmpdir(),'zoop-delete-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const h=new History(root);
+  h.begin('Desk');
+  const id=h.current!, dir=h.mediaDir(id);
+  const base='Pairkite-'+id, movie=base+'.mp4';
+  const other='Pairkite-00000000-0000-4000-8000-000000000001.webm', photo=base+'.jpg';
+  for(const file of [movie,other,photo])writeFileSync(join(dir,file),'test');
+  h.timeline(id,()=>({base,offsetMs:123}));
+  h.record(id,{op:'windows'},true);
+  h.video(id,movie,Date.now(),400,false);
+  assert.throws(()=>h.deleteRecording(id,movie));
+  h.end();
+  const before=h.allow(id,true);
+  assert.ok(before.entries.some(e=>e.playback?.file===movie));
+  for(const bad of ['../'+movie,photo,'session.json',movie+'.part','activity.jsonl'])
+    assert.throws(()=>h.deleteRecording(id,bad));
+  h.deleteRecording(id,movie);
+  const page=h.forAgent();
+  assert.equal(page.sharedUntil,before.sharedUntil);
+  assert.deepEqual(page.entries.map(e=>e.text),before.entries.map(e=>e.text));
+  assert.ok(page.entries.every(e=>!e.playback && !e.video));
+  assert.equal(existsSync(join(dir,movie)),false);
+  assert.deepEqual(page.media.map(f=>f.name).sort(),[other,photo].sort());
+  h.deleteRecording(id,other);
+  assert.equal(h.library()[0].bytes,4);
+  assert.deepEqual(h.library()[0].videos,[]);
+});

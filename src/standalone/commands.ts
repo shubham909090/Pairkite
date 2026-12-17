@@ -29,7 +29,7 @@ export const usage = `Standalone · no desktop install on this computer
   zoop watch                open a private link to view the shared screen
   zoop here start           allow local UI testing in this terminal
   zoop here windows         inspect your own computer from another terminal
-  zoop archive list | show ID [offset] | share ID | clear ID
+  zoop archive list | show ID [offset] | share ID | delete-video ID FILENAME | clear ID
 
 Desktop · use the running app for unprefixed commands`;
 
@@ -187,14 +187,22 @@ async function local() {
 }
 
 async function archive(args: string[]) {
-  const [action, id, offset] = args;
+  const [action, id, value] = args;
   const dir = folder('peer');
   terminal();
   await exclusive(dir, async () => {
     const history = new History(join(dir, 'history'));
     if (action === 'list' && args.length === 1) return console.log(JSON.stringify(history.list(), null, 2));
     if (action === 'show' && id && args.length <= 3)
-      return console.log(JSON.stringify(history.read(id, Number(offset ?? 0)), null, 2));
+      return console.log(JSON.stringify(history.read(id, Number(value ?? 0)), null, 2));
+    if (action === 'delete-video' && id && value && args.length === 3) {
+      if (!/\.(webm|mp4)$/.test(value)) throw Error('Choose an MP4 or WebM from zoop archive show ID.');
+      history.openFile(id, value);
+      if ((await prompt(`Delete only ${value} from visit ${id}? Type delete (hidden): `)) !== 'delete')
+        throw Error('Cancelled.');
+      history.deleteRecording(id, value);
+      return console.error('Recording deleted. Visit kept.');
+    }
     if (action === 'clear' && id && args.length === 2) {
       if ((await prompt('Delete this session and all its media? Type delete (hidden): ')) !== 'delete')
         throw Error('Cancelled.');

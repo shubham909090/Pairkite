@@ -100,6 +100,7 @@ if (document.querySelector('.bar')) {
 export const contextBridge = {
   exposeInMainWorld: (name: string, api: unknown) => {
     (api as any).visual.nativeWatch = (width:number) => call('visual:watch',width);
+    (api as any).visual.nativeAudio = () => call('visual:audio');
     (api as any).visual.nativeFrame = () => call('visual:pixels');
     Object.defineProperty(window, name, { value: api });
   },
@@ -130,7 +131,7 @@ export const ipcRenderer = {
     if (channel === 'visual:videoData') return media.push(args[0], args[1]);
     if (channel === 'visual:allowVideo') {
       await call(channel, ...args);
-      return media.allow(args[0]);
+      return media.allow(args[0],args[1]===true);
     }
     if (channel === 'host:approve') args[1] = cleanName(args[1], 'Helper');
     if (channel === 'helper:verifyHost') args[2] = cleanName(args[2], 'Remote computer');

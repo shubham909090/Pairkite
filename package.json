@@ -30,6 +30,7 @@
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
+    "mp4-muxer": "5.2.2",
     "node-pty": "1.1.0",
     "peerjs": "1.5.5",
     "tsx": "4.23.16",

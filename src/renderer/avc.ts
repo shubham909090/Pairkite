@@ -1,3 +1,4 @@
+import {audioMux,type SoundPull} from './audioMux';
 // The host sends bounded Annex B access units. Only the helper writes the MP4.
 // Clock units on the wire are ms. No wall clock or encoder timebase enters history.
 export class ActiveClock {
@@ -15,7 +16,7 @@ export class ActiveClock {
 }
 
 export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
-  deliver:(data:string|Uint8Array)=>Promise<boolean>, limitMs=Infinity) {
+  deliver:(data:string|Uint8Array)=>Promise<boolean>, limitMs=Infinity, readAudio?:SoundPull) {
   const canvas=document.createElement('canvas');
   const width=canvas.width=source.width+(source.width%2);
   const height=canvas.height=source.height+(source.height%2);
@@ -30,6 +31,7 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
     disposed=true;
     clearInterval(timer);
     window.removeEventListener('zoop-frame',tick);
+    mux?.close();
     if(encoder.state!=='closed')encoder.close();
     canvas.width=canvas.height=0;
   }
@@ -58,11 +60,16 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
     chunk?.copyTo(bytes.subarray(13));
     push(bytes);
   }
+  const header:Uint8Array[]=[];
+  const mux=readAudio?audioMux(width,height,readAudio,data=>{
+    if(started)push(data);else header.push(data);
+  },fail):undefined;
   const encoder=new VideoEncoder({
     error:fail,
-    output(chunk){
+    output(chunk,meta){
       if(disposed)return;
-      if(!started){started=true;push('started');}
+      if(!started){started=true;push('started');header.splice(0).forEach(push);}
+      if(mux){try{mux.video(chunk,meta);}catch{fail();}return;}
       packet(chunk.type==='key'?1:0,chunk.timestamp/1000,chunk);
     }
   });
@@ -74,10 +81,11 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
       // An inactive WebView can deliver the clip timer late. Do not read
       // another source frame or stretch the final sample past the deadline.
       if(t>=limitMs){stop();return;}
+      mux?.tick(t);
       draw();
       ctx.drawImage(source,0,0);
-      const frame=new VideoFrame(canvas,{timestamp:t*1000});
-      const keyFrame=t-key>=2000;
+      const frame=new VideoFrame(canvas,{timestamp:t*1000,duration:83333});
+      const keyFrame=t-key>=(mux?1000:2000);
       try{encoder.encode(frame,{keyFrame});}finally{frame.close();}
       if(keyFrame)key=t;
       last=t;
@@ -85,7 +93,7 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
   }
   try {
     encoder.configure({codec:'avc1.42E028',width,height,bitrate:1_200_000,
-      framerate:12, latencyMode:'realtime',avc:{format:'annexb'}});
+      framerate:12, latencyMode:'realtime',avc:{format:mux?'avc':'annexb'}});
     // A native pulse keeps hidden WebViews moving despite clamped timers.
     window.addEventListener('zoop-frame',tick);
     timer=setInterval(tick,1000/12);
@@ -97,9 +105,9 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
     clearInterval(timer);
     window.removeEventListener('zoop-frame',tick);
     const end=Math.min(limitMs,Math.max(last+1,clock.elapsed(performance.now())));
-    void encoder.flush().then(()=>{
+    void encoder.flush().then(async()=>{
       if(disposed)return;
-      packet(2,end);
+      if(mux)await mux.finish(end);else packet(2,end);
       push('done');
     }).catch(fail);
   }
@@ -108,6 +116,7 @@ export function encodeMovie(source:HTMLCanvasElement, draw:()=>void,
     hold(pause:boolean){
       if(disposed||pause===held)return;
       held=pause;
+      mux?.hold();
       clock.hold(pause,performance.now());
       if(!held){key=-2000;tick();}
     },

@@ -28,7 +28,7 @@ Use `zoop peer wait` when the owner takes control. Check grants and get fresh sn
 
 **Capture** with `zoop peer photo` or `zoop peer clip 5`. With **Allow recording** use `zoop peer record start`, `status` and `stop` while the agent works. The helper keeps activity summaries and requested media under `Zoop CLI/peer/history` in Application Support on Mac or roaming AppData on Windows. Watching alone writes no frames.
 
-**After disconnect**, run `zoop archive list` and `zoop archive show ID`. Use `zoop archive share ID` to let local agents read one session via `zoop peer history` or `local_history` for 30 minutes. Ctrl+C revokes sharing. Use `zoop archive clear ID` and confirm to remove that session and its media. Archive commands need an interactive terminal and an idle peer profile.
+**After disconnect**, run `zoop archive list` and `zoop archive show ID`. Use `zoop archive share ID` to let local agents read one session via `zoop peer history` or `local_history` for 30 minutes. Ctrl+C revokes sharing. To delete one recording, run `zoop archive delete-video ID FILENAME` with the video’s `name` from `zoop archive show ID` and confirm. Use `zoop archive clear ID` only to remove the entire visit and its media. Archive commands need an interactive terminal and an idle peer profile.
 
 ## Test an app here
 

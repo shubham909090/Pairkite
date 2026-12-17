@@ -108,11 +108,12 @@ const api = {
     play:(id:string,name:string)=>invoke('history:play',id,name) as Promise<string>,
     reveal:(id:string,name:string)=>invoke('history:reveal',id,name),
     open:(id:string,name:string)=>invoke('history:open',id,name) as Promise<string>,
+    deleteRecording:(id:string,name:string)=>invoke('history:deleteRecording',id,name) as Promise<void>,
     clear:(id:string)=>invoke('history:clear',id),
     onWarning:(fn:()=>void)=>on('history:warning',fn),
   },
   visual: {
-    allowVideo:(on:boolean)=>invoke('visual:allowVideo',on),
+    allowVideo:(on:boolean,audio=false)=>invoke('visual:allowVideo',on,audio),
     videoData:(id:string,data:unknown)=>invoke('visual:videoData',id,data) as Promise<boolean>,
     onVideo:(fn:(event:{id:string;format?:'avc1'|'mp4';action:'start'|'stop'|'reset'|'finished'})=>void)=>on('visual:video',fn),
     command:(action:'start'|'stop'|'status')=>invoke('video:command',action) as Promise<VideoStatus>,

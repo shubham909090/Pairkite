@@ -235,6 +235,14 @@ impl History {
             .collect();
         for row in entries.iter_mut().filter_map(V::as_object_mut) {
             row.remove("playback");
+            if let Some(name) = row.get("video").and_then(V::as_str)
+                && videos
+                    .get(name.split('.').next().unwrap_or_default())
+                    .copied()
+                    != Some(name)
+            {
+                row.remove("video");
+            }
             if let Some(marker) = row.remove("marker")
                 && let Some(file) = videos.get(string(&marker["base"]))
                 && let Some(ms) = marker["offsetMs"].as_u64().filter(|n| *n <= 3_610_000)
@@ -336,7 +344,7 @@ impl History {
                 fs::remove_dir_all(trash)?;
                 Ok(V::Null)
             }
-            "history:open" | "history:reveal" | "history:play" => {
+            "history:open" | "history:reveal" | "history:play" | "history:deleteRecording" => {
                 let name = string(&a[1]);
                 let ext = if name.ends_with(".jpg") {
                     ".jpg"
@@ -352,6 +360,11 @@ impl History {
                 ensure!(uuid::Uuid::parse_str(media)?.to_string() == media);
                 let path = dir(id)?.join(name);
                 ensure!(path.symlink_metadata()?.is_file());
+                if ch == "history:deleteRecording" {
+                    ensure!(matches!(ext, ".webm" | ".mp4"), "Invalid recording");
+                    fs::remove_file(path)?;
+                    return Ok(V::Null);
+                }
                 if ch == "history:play" {
                     use base64::{Engine, engine::general_purpose::STANDARD};
                     use std::io::{Read, Seek, SeekFrom};
@@ -468,5 +481,48 @@ fn recording_library() -> Result<()> {
         h.handle("history:library", &json!([]))?["visits"],
         json!([])
     );
+    Ok(())
+}
+
+#[test]
+fn delete_just_one_video() -> Result<()> {
+    let mut h = History::default();
+    h.begin("Desk", None)?;
+    let folder = h.media()?;
+    let id = h.current.as_ref().unwrap()["id"].clone();
+    let base = format!("Pairkite-{}", uuid::Uuid::new_v4());
+    let movie = format!("{base}.mp4");
+    let other = format!("Pairkite-{}.webm", uuid::Uuid::new_v4());
+    let photo = format!("Pairkite-{}.jpg", uuid::Uuid::new_v4());
+    for file in [&movie, &other, &photo] {
+        fs::write(folder.join(file), b"fixture")?;
+    }
+    h.log("click", true, json!({"base":base,"offsetMs":120}))?;
+    let delete = "history:deleteRecording";
+    assert!(h.handle(delete, &json!([id, movie])).is_err());
+    h.end()?;
+    h.handle("history:allow", &json!([id, true]))?;
+    let before = h.agent(0)?;
+    assert_eq!(before["entries"][0]["playback"]["file"], movie);
+    for bad in [
+        photo.clone(),
+        "session.json".into(),
+        format!("../{movie}"),
+        format!("{movie}.part"),
+    ] {
+        assert!(h.handle(delete, &json!([id, bad])).is_err());
+    }
+    h.handle(delete, &json!([id, movie]))?;
+    assert!(!folder.join(&movie).exists());
+    assert!(folder.join(&photo).exists() && folder.join(&other).exists());
+    let after = h.agent(0)?;
+    assert_eq!(after["sharedUntil"], before["sharedUntil"]);
+    assert_eq!(after["entries"][0]["text"], "click");
+    assert!(after["entries"][0].get("playback").is_none());
+    assert_eq!(after["media"].as_array().unwrap().len(), 2);
+    h.handle(delete, &json!([id, other]))?;
+    let library = h.handle("history:library", &json!([]))?;
+    assert_eq!(library["visits"][0]["videos"], json!([]));
+    assert_eq!(library["visits"][0]["bytes"], 7);
     Ok(())
 }

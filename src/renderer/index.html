@@ -267,8 +267,12 @@
             <button class="link" id="g-screen-settings" type="button">Open Settings</button>
           </div>
           <label class="grant sub risk">
-            <span class="grant-text"><strong>Allow recording</strong><small>During this share · Silent videos of all displays</small></span>
+            <span class="grant-text"><strong>Allow recording</strong><small>During this share · Videos of all displays</small></span>
             <input type="checkbox" class="switch" id="g-video" />
+          </label>
+          <label class="grant sub" id="g-audio-row" hidden>
+            <span class="grant-text"><strong>Include computer sound</strong><small>Clips and recordings · All apps, no microphone</small></span>
+            <input type="checkbox" class="switch" id="g-audio" />
           </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="g-terminal-note">Runs as you</small></span>
@@ -328,8 +332,12 @@
             <input type="checkbox" class="switch" id="a-share" />
           </label>
           <label class="grant sub risk" id="video-permission">
-            <span class="grant-text"><strong id="video-label">Allow recording</strong><small id="video-note">This share · Silent videos of all displays in their History</small></span>
+            <span class="grant-text"><strong id="video-label">Allow recording</strong><small id="video-note">This share · Videos of all displays in their History</small></span>
             <input type="checkbox" class="switch" id="a-video" />
+          </label>
+          <label class="grant sub" id="a-audio-row" hidden>
+            <span class="grant-text"><strong>Include computer sound</strong><small>Clips and recordings · All apps, no microphone</small></span>
+            <input type="checkbox" class="switch" id="a-audio" />
           </label>
           <label class="grant risk">
             <span class="grant-text"><strong>Run commands</strong><small id="a-terminal-note">Runs as you</small></span>

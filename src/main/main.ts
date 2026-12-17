@@ -800,6 +800,7 @@ function runDesktopApp(): void {
   handle('history:read',(id:string,offset:number)=>getHistory().read(id,offset));
   handle('history:allow',(id:string,enabled:boolean)=>getHistory().allow(id,enabled));
   handle('history:open',(id:string,name:string)=>shell.openPath(getHistory().openFile(id,name)));
+  handle('history:deleteRecording',(id:string,name:string)=>getHistory().deleteRecording(id,name));
   handle('history:clear',(id:string)=>getHistory().clear(id));
   handle('history:play',(id:string,name:string)=>{
     if(typeof name!=='string'||!/\.(webm|mp4)$/.test(name))throw Error('Invalid video.');

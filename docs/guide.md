@@ -35,7 +35,7 @@ Drag the floating bar by its grip. Collapse it to a small live indicator that ke
 | --- | --- |
 | See your windows | Read desktop status, window titles and accessible contents across apps, including background windows. Close private apps first. |
 | Use your apps | Includes reading. Activate controls and change field values. This can send messages, place orders, delete data or operate a terminal app. There is no prompt for each UI action. |
-| Share screens | Request screenshots and short silent videos of every monitor. The helper retains these in History. Visible input also needs Use your apps. |
+| Share screens | Request screenshots and short videos of every monitor. The helper retains these in History. Visible input also needs Use your apps. |
 | Run commands | Run commands as the signed-in user. With **For this session** on, commands run immediately. With it off, review each request separately. **Don’t run** is the default in that dialog. |
 
 <details>
@@ -63,7 +63,7 @@ On the computer receiving help, use **Take control** on the floating bar or the 
 On the computer receiving help, turn on **Share screens** at approval or during the session. It starts off for every connection. This covers **every display**, including notifications. Close sensitive windows first. On a Mac, allow Screen Recording locally if asked. Changing the monitor layout stops sharing.
 
 - **Watch live** opens a resizable, view-only preview on the helper computer. Close it or press Escape to stop. Watching creates no files, and closing the viewer leaves recordings and agent work alone. Taking control, ending sharing or losing the connection closes it. Reopen after permission returns. Both peers must support live view.
-- **Photo** returns a screenshot. **Clip** records 1–15 seconds of silent video. The helper keeps both in History. Pairkite holds transfers in memory on the shared computer.
+- **Photo** returns a screenshot. **Clip** records 1–15 seconds of video. The helper keeps both in History. Pairkite holds transfers in memory on the shared computer.
 - **Use your apps** also permits visible clicks and typing. Bring the intended window to the front. The agent needs a fresh, single-use photo taken within 30 seconds. If the target changes, inspect again. Never use this to enter credentials or approve access.
 - Switch off **Share screens** to stop capture, or use the live indicator on the bar. **Take control** pauses all agent work and removes the screen tint. **Give back** lets the agent continue. Screen sharing returns if you left it on. Start a new shell if needed.
 
@@ -71,7 +71,7 @@ On the computer receiving help, turn on **Share screens** at approval or during 
 
 Use 0.6.1 or later on both computers. Version 0.6.0 supports short clips only.
 
-1. The owner closes sensitive windows and selects **Allow recording** on the first approval screen. This also turns on **Share screens**. During a session, use **Share screens** (or **Share** on the small bar) to open these switches. The new session switch covers all displays, including notifications, without audio. The helper can stop and start separate videos until you turn it off or sharing ends. Hosts on 0.6.2 and earlier require fresh permission after every stop.
+1. The owner closes sensitive windows and selects **Allow recording** on the first approval screen. This also turns on **Share screens**. During a session, use **Share screens** (or **Share** on the small bar) to open these switches. The new session switch covers all displays, including notifications. **Include computer sound** is off by default. It includes playback from all apps in clips and full recordings, never microphone input. Turn it off before private audio. Changing sound while capturing ends the share. The helper can stop and start separate videos until you turn it off or sharing ends. Hosts on 0.6.2 and earlier require fresh permission after every stop.
 2. The helper chooses **Record session** or runs `zoop record start`. Wait for the recording indicator. Use the desktop normally, including photos and visual input. The desktop app keeps recording after the command returns.
 3. Choose **Stop recording** or run `zoop record stop` before disconnecting. Wait for the saved path. After the session, open **History & recordings → Recordings → Play video**. Choose an activity timestamp to jump to that action. **Show file** reveals the original video. New builds prefer MP4 and use WebM when either side lacks support. Existing videos keep their format. Only share it after reviewing the contents and getting permission.
 
@@ -89,13 +89,15 @@ Recording uses up to 12 fps and stops at one hour or 512 MiB. Local sessions end
 
 Open **History & recordings** at the top of the helper’s home screen. **All visits** groups visits by device and date and shows the size of saved media. **Recordings** lists every saved clip and video from completed or interrupted visits. Play a video or choose **Show file** to reveal the original in Finder or File Explorer.
 
-**Open folder** opens the archive, or the selected visit’s folder when viewing a visit. If you also use standalone `zoop join`, **CLI folder** opens its separate archive. Use `zoop archive clear ID` for those visits.
+**Open folder** opens the archive, or the selected visit’s folder when viewing a visit. If you also use standalone `zoop join`, **CLI folder** opens its separate archive. For CLI visits, use `zoop archive delete-video ID FILENAME` for one video or `zoop archive clear ID` for the whole visit.
 
 The history stores action summaries and times. It omits typed values, command lines, command output and the text of accessibility snapshots. Images and videos can still contain sensitive content.
 
 **Share with agent** lets local Zoop clients retrieve this session for 30 minutes, including paths to its captures. A live connection is unnecessary. Ask the agent to use `local_history` or `zoop history`. For additional pages, pass `next` as the offset. Sharing a different session replaces access. **Stop sharing**, quitting, locking or suspending the helper ends access.
 
-Choose **Clear** beside a visit or **Clear history** inside it, then **Delete**. This removes only that visit’s recordings, screenshots and activity from Zoop and revokes its agent access. Forgetting a device leaves its history intact. History stays in the helper’s local app data until cleared. No extra copies go to Downloads. Deletion cannot remove files copied elsewhere or content already sent to an agent or a backup. The access switch controls the Zoop tools. Programs with direct access to your OS account can still read your files.
+Choose **Delete recording** beside a video and confirm to remove just that file. The visit, activity, screenshots, other recordings and any existing sharing timer stay intact. Links to the deleted video disappear.
+
+Choose **Clear** beside a visit in **All visits** or **Clear history** inside it, then **Delete**. This removes only that visit’s recordings, screenshots and activity from Zoop and revokes its agent access. Forgetting a device leaves its history intact. History stays in the helper’s local app data until cleared. No extra copies go to Downloads. Deletion cannot remove files copied elsewhere or content already sent to an agent or a backup. The access switch controls the Zoop tools. Programs with direct access to your OS account can still read your files.
 
 ## Saved devices on Mac
 
