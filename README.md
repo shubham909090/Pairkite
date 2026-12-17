@@ -6,13 +6,13 @@
 
 ![Zoop showing the two ways to connect and example saved devices](docs/zoop-home.png)
 
-**Building from source?** Zoop adds [fast sequences, local search and handback](docs/fast-workflows.md). The current public download and video are Pairkite 0.5.1. The app paths, repository, updates, agent registration and saved devices keep the Pairkite identifiers for compatibility.
+**Test your own apps** with the [local CLI](#test-this-computer), or use the same [fast sequences and window search](docs/fast-workflows.md) to help someone online. Installed apps, saved devices, the updater and MCP keep their Pairkite identifiers.
 
 [![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4)
 
 [**Download Pairkite**](#downloads) · [**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
 
-The walkthrough shows an earlier preview and combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Our [Mac-to-Windows internet test](RELEASE.md#pairkite-test-builds) passed with a [relay configured on the Mac](docs/relay.md). The default build only tries a direct connection.
+The walkthrough shows an earlier preview and combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Zoop tries a direct connection first. If the network gets in the way, two 0.6 clients can automatically use an [encrypted fallback](docs/guide.md#networking). No relay account or file is required for the default preview.
 
 ## Pair once
 
@@ -30,14 +30,14 @@ Drag or shrink the live bar. Press **Take control** to pause the agent while you
 
 ## Downloads
 
-**Pairkite 0.5.1** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.5.1/Pairkite-Setup-0.5.1-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.5.1/Pairkite-0.5.1-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.5.1)
+**Zoop 0.6.0 preview** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.6.0/Pairkite-Setup-0.6.0-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.6.0/Pairkite-0.6.0-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.0)
 
-Install the same version on both computers. Already on 0.4.0 or later? End the session, choose **Check for updates**, then **Restart to update**. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. Only a Mac receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
+Install the same version on both computers. Already on 0.4.0 or later? End the session, choose **Check for updates**, then **Restart to update**. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
 This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
 <details>
-<summary>See the Pairkite home screen and approval controls</summary>
+<summary>See the earlier Pairkite preview and approval controls</summary>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/home-dark.png">
@@ -62,13 +62,28 @@ An agent can open an installed app by name, restore or minimize a specific windo
 
 ### For developers
 
-Install the desktop app on both machines. On the helper computer, use Node 22 or later. The optional [Node client](cli/README.md) connects directly to the running helper app. It includes a command line, a JavaScript API and an MCP server. No global configuration is needed for CLI use.
+Use Node 22+ and open the desktop app on the computer running the [CLI](cli/README.md). For remote help install the same desktop version on both computers.
 
 ```sh
-npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.5.1/pairkite-cli-0.5.1.tgz
-pairkite open
-pairkite doctor
+npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.6.0/pairkite-cli-0.6.0.tgz
+zoop open
+zoop skill install codex  # optional, or choose claude or agents
 ```
+
+### Test this computer
+
+Choose **View only** or **Allow control** when asked. No invite needed.
+
+```sh
+zoop local start
+zoop local windows --group
+zoop local snapshot --app Chrome --interactive
+zoop local stop
+```
+
+Keep the `local` prefix for every command on this computer. Access is shared by programs under your OS account and expires after 30 minutes. The live bar lets you pause or end access. Screens and terminal start off. See [local testing and parallel work](docs/fast-workflows.md#local-testing).
+
+### Help another computer
 
 Once both people have connected, try these read-only commands. Replace Chrome with an app open on the other computer.
 

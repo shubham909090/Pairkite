@@ -2,7 +2,7 @@
 
 Use the [same Pairkite version](../README.md#downloads) on both computers. Leave the Mac on Wi-Fi and connect the Windows laptop to a phone hotspot. Create an invite on Windows, paste it on the Mac and press **Join**. Compare the six digits on a trusted call and start with **View** only. End the session when finished.
 
-WebRTC can use a direct path or a TURN relay. Pairkite includes no public relay account. On a network that needs a relay, the Mac helper alone can supply one if the Windows host can reach it. The relay operator sees connection metadata and traffic volume. The WebRTC data channel remains encrypted between the two computers. Pairing and access still need approval.
+Try the default [automatic fallback](guide.md#networking) on both devices first. The following procedures are for testing a specific TURN service or running your own infrastructure. Configuring a private network disables the public iroh fallback on that computer. The relay operator sees connection metadata and traffic volume. Pairing and access still need approval.
 
 ## One-hour Mac helper test
 

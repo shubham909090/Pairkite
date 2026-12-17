@@ -23,6 +23,10 @@ Pairkite (formerly WindowHarbor) is an early preview. Start with a spare account
 - **Share screens** is opt-in for each session. It includes all monitors and notifications. Combined with **Use your apps**, it permits visible mouse and keyboard input in the foreground. Independent accessibility and terminal permissions remain computer-wide.
 - [Session history](docs/guide.md#session-history) stores summaries and captures in the helper’s local profile until deleted. Share only the intended session with an agent. Local OS account access, backups, and copies already sent to an agent are outside that grant.
 - **Take control** stops further work and closes capture and the interactive shell. It cannot retract text, files or input already delivered. Do not put secrets in commands. The owner sees submitted lines in Activity, and masking is best effort.
-- A relay can see connection metadata. Load only trusted, short-lived relay files. Protect the file after import.
+- Default internet pairing can use [iroh community relays](docs/guide.md#networking) after direct WebRTC stalls. A private ICE or PeerServer override disables that fallback on the configured computer. A relay can see connection metadata. Load only trusted, short-lived relay files. Protect the file after import.
 
 If anything looks wrong, use **End** on the banner, close the app and check what changed. If credentials may have been shared, revoke them through the affected service. Report suspected bugs privately.
+
+## Local desktop testing
+
+`zoop local start` requires approval on this computer. It shares permissions with programs running under the same OS account. Use an isolated test account for untrusted software. Commands and capture start disabled. Local photos and clips go to Downloads/Zoop and remain there until removed. The live bar, revocation, lock and session expiry apply. Local mode uses manual takeover so typing at the CLI does not interrupt your work. No remote session may be active at the same time.

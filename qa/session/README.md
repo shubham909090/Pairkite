@@ -9,6 +9,8 @@ and `package.json`), not part of `npm test` or `npm run check`, and runs as a se
 
 ## What is real, and what is simulated
 
+Local desktop testing simulates the Cancel and View only responses on a disposable app instance. The standalone session and native status calls are real. On hosted Windows, three independent clients also exercise controls in three disposable apps with separate click receipts.
+
 The default Mac rehearsal simulates the helper’s Accessibility reading changing from off to on and back. The real window must update without a focus change or permission prompt. The test restores the original API before pairing and never changes System Settings.
 
 | Part | Real or simulated |
@@ -120,7 +122,7 @@ bash qa/session/cross-machine.sh
 
 The script sends a fresh **public** key to the workflow. Only the Mac holds the private key and the script deletes it on exit. The workflow uploads the encrypted invite and a keyed digest of the comparison code as short-lived artifacts. The test automates approval **only** on the disposable Windows runner, only for the expected test helper and only with view enabled. It compares both codes, requests native platform status, withdraws view, confirms the next request is refused and disconnects. It never requests a window list, UI input or a remote shell.
 
-If a direct connection cannot be established, the test fails. You can set `WH_QA_ICE_FILE` to the absolute path of a private [network configuration](../../docs/guide.md#networking) with an `iceServers` list for an authorized TURN relay. The Mac copies only that list into its temporary profile. The workflow receives no relay credentials. This test does not change either installed application or any personal agent settings.
+With public defaults the test checks the selected route. A stalled WebRTC dial may show `iroh-relay` or `iroh` instead. A relay result reports the selected path at handshake, which can later change. You can set `WH_QA_ICE_FILE` to the absolute path of a private [network configuration](../../docs/guide.md#networking) with an `iceServers` list for an authorized TURN relay. The Mac copies only that list into its temporary profile. The workflow receives no relay credentials. This test does not change either installed application or any personal agent settings.
 
 With an authorized relay configuration, set `WH_QA_FORCE_RELAY=1` alongside `WH_QA_ICE_FILE` to require an actual relayed connection. Omit the force flag to check automatic selection. Use a file with an `iceServers` array as described in the [network guide](../../docs/guide.md#networking). The helper reports only the selected candidate types and relay protocol.
 

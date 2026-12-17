@@ -1,4 +1,16 @@
-# Pairkite verification
+# Zoop verification
+
+## Zoop 0.6.0 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.0) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49941432283) · [Source](https://github.com/shubham909090/Pairkite/commit/55f0ac2e6989a3c83c1ee523e7ebfd5ebbcad597)
+
+The [internet check](https://github.com/shubham909090/Pairkite/actions/runs/49941435663) connected a Mac helper to a disposable hosted Windows computer. The helper observed an iroh relay during the encrypted handshake. Both comparison codes matched. View-only approval allowed native status, withdrawal blocked a second request and ending disconnected both sides. No custom TURN file was supplied. The check used the source build and test accounts. It did not exercise full desktop input over the public network.
+
+The [local CLI](docs/fast-workflows.md#local-testing) uses a separate, explicitly approved target in the running desktop app. Permissions start at view or app control. Screen sharing and commands require separate grants. The Node tarball installed offline in a temporary profile, both aliases ran, and the optional skill installed in each supported location. Existing skill changes are preserved.
+
+On the [Windows x64 runner](https://github.com/shubham909090/Pairkite/actions/runs/49941432283/job/153930372443), three disposable native windows were read together in 440 ms. Three separate CLI processes clicked their own controls and verified all changes in 1,529 ms total. Each app reported exactly one click. Local approval was simulated. The controls, IPC, input and receipts were real. A separate two-instance WebRTC check read Chrome, Explorer and Notepad in 1,725 ms with a loopback relay. These individual measurements exclude internet latency and model reasoning.
+
+Existing installations and updates keep the Pairkite name. The project signs the in-app update manifest. The OS publishers remain unverified and the Mac app is not notarized. Community relays have no uptime commitment. Physical input takeover on the owner's laptop remains an attended check.
 
 ## Pairkite 0.5.1 preview
 

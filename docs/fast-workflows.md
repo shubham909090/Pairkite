@@ -1,6 +1,23 @@
 # Fast workflows in Zoop
 
-Use a source build on both machines. The released Pairkite 0.5.1 client predates these commands. Build the optional Node client with `npm run build:cli` and install it with `npm install -g ./release/cli`. Existing Pairkite commands and registrations still work. A helper needs a live, approved session.
+Install [Zoop 0.6](../README.md#downloads) and the [Node client](../cli/README.md). The `zoop` and `pairkite` commands are aliases. Desktop commands without a prefix operate on an approved remote session.
+
+## Local testing
+
+Open the app and run `zoop local start`. The desktop asks once for permission to view or control your apps. Keep private windows closed. Run `zoop local session` and check `target`, `stage` and `grants` before acting. Use the same commands below with `local` after `zoop`. The local bridge passes requests straight to the native engine. It needs no invite, relay or second device. Local and remote sessions are mutually exclusive.
+
+```sh
+zoop local windows --group
+zoop local snapshot w-11 w-12 w-13 --interactive
+zoop local batch '[{"op":"window","action":"focus","windowId":"w-11"},{"op":"press","windowId":"w-11","key":"ctrl+2"},{"op":"snapshot","windowId":"w-11"}]' --wait-for "Shipping"
+zoop local stop
+```
+
+Substitute real window IDs. Use cmd+2 on Mac. Up to three distinct windows can be read in parallel. Clients share one input queue. A batch keeps its input steps together. A later snapshot of the same window invalidates earlier references, so give each window one agent and coordinate keyboard focus. If a request fails mid-action, inspect the result before continuing. The queue refuses excess work instead of launching unlimited processes.
+
+All programs in your user account share this access. Screen capture and terminal access start off. Turn them on separately in the app if needed. Local captures are explicit files in Downloads/Zoop outside remote History. Use **Take control** on the bar to pause. Typing a local CLI command does not automatically pause local mode. Use **Give back** to resume, then check `zoop local session` and refresh references. **End**, lock, sleep or the 30-minute limit terminates the session.
+
+Optional skill installation is offline. Run `zoop skill install codex` for Codex, `zoop skill install claude` for Claude Code or `zoop skill install` for ~/.agents. Restart the agent session. This writes only the pairkite SKILL.md and refuses to overwrite different content. Remove the installed guide to uninstall the skill.
 
 ## Find the right window
 
