@@ -76,7 +76,9 @@ mkdirSync(home);
 cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 // Child env: no inherited Node/Electron overrides, a throwaway HOME (the host runs the shell command there).
-const childEnv = { ...process.env, HOME: home, USERPROFILE: home };
+// A sequence of one-shot CLI and MCP processes represents the same worker.
+// Explicitly label it so each fresh bridge can use its own earlier refs.
+const childEnv = { ...process.env, HOME: home, USERPROFILE: home, ZOOP_AGENT: 'qa-primary' };
 for (const k of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'ELECTRON_ENABLE_LOGGING']) delete childEnv[k];
 childEnv.CODEX_HOME = path.join(home, '.codex');
 childEnv.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
@@ -405,12 +407,20 @@ async function pairedDesktop(host, helper) {
     const { controls } = snapshots[0];
     verifyFixtureTitle(target, title, controls);
     const field = controls.find(c => c.ref && c.name === 'QA Name' && /field|edit|text/i.test(c.role));
-    const confirm = snapshots[1].controls.find(c => c.ref && c.name === 'QA Confirm');
+    // The other worker cannot use a ref from the primary worker's snapshot.
+    // Release just its window and get a fresh ref under the new identity.
+    const companionCli = (...args) => cli(helper, '--agent', 'qa-companion', ...args);
+    const foreign = snapshots[1].controls.find(c => c.ref && c.name === 'QA Confirm');
+    assert.ok(foreign);
+    await cliFails(helper, /FOREIGN_REF/, '--agent', 'qa-companion', 'click', foreign.ref);
+    await cli(helper, 'team', 'release', companion.windowId);
+    const own = await companionCli('snapshot', companion.windowId);
+    const confirm = own.controls.find(c => c.ref && c.name === 'QA Confirm');
     assert.ok(field && confirm, 'both processes must supply real actionable refs');
     // Separate agent processes issue actions against two apps at the same time.
     const [edited, confirmed] = await Promise.all([
       call('remote_set_value', { ref: field.ref, text: nonce, verify: true }),
-      cli(helper, 'click', '--expect', 'Applied 1', confirm.ref),
+      companionCli('click', '--expect', 'Applied 1', confirm.ref),
     ]);
     assert.equal(edited.snapshot?.windowId, target.windowId);
     const button = edited.snapshot.controls.find(c => c.ref && c.name === 'QA Apply' && /button/i.test(c.role));
@@ -418,6 +428,7 @@ async function pairedDesktop(host, helper) {
     assert.equal(confirmed.snapshot?.windowId, companion.windowId);
     assert.equal(confirmed.verified, true);
     other.assertClickedOnce();
+    await companionCli('team', 'release');
     await call('remote_click', { ref: button.ref });
     await eventually('background action', async () => assert.equal((await checkState()).focused, 'decoy'));
     other.assertClickedOnce();
@@ -552,7 +563,12 @@ async function pairedDesktop(host, helper) {
     }
     await host.page.uncheck('#a-interact');
     await eventually('interact revoke', async () => assert.equal((await cli(helper, 'session')).grants.interact, false));
-    await call('remote_click', { ref: button.ref }, true);
+    // Revocation discards old references. Use a valid view-only reference to
+    // prove the host denies input, independently of local stale-ref checks.
+    const afterRevoke = await call('remote_snapshot', { windowId: target.windowId });
+    const blocked = afterRevoke.controls.find(c => c.ref && c.name === 'QA Apply');
+    assert.ok(blocked);
+    await call('remote_click', { ref: blocked.ref }, true);
     if (process.platform === 'win32') await call('remote_launch', { app: 'Notepad' }, true);
     if (process.platform === 'win32' && process.env.PAIRKITE_QA_START === '1') {
       await call('remote_surface', { surface: 'start-menu' }, true);
@@ -825,9 +841,13 @@ async function reconnect(host, helper, network) {
   const rows = helper.page.locator('#history-list button.history-row');
   await rows.nth(1).waitFor();
   const count = await rows.count();
-  // The first session contains real desktop captures on the hosted Windows VM.
+  // Visits are grouped by device. Select the recording by its contents, not row order.
   const withMedia = process.env.WH_QA_PAIRED_UI === '1' && process.env.PAIRKITE_QA_START === '1';
-  await rows.nth(withMedia ? count - 1 : 0).click();
+  if (withMedia) {
+    const recorded = rows.filter({hasText:/\b[1-9]\d* videos?\b/});
+    assert.equal(await recorded.count(), 1, 'expected one recorded visit');
+    await recorded.click();
+  } else await rows.first().click();
   await helper.page.getByRole('button',{ name:'Share with agent',exact:true }).click();
   const past = await eventually('history grant', () => cli(helper,'history'));
   assert.ok(past.session.ended);
