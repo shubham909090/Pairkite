@@ -31,10 +31,11 @@ if (mode === "huge") { process.stdout.write("x".repeat(9 * 1024 * 1024)); return
 switch (argv[0]) {
   case "batch": out({results:JSON.parse(argv[1]).map((cmd,index)=>({command:cmd.command,index,ok:true,execution:"completed",data:{}}))});break;
   case "status": out({ platform: "macos", version: "1.4.1", permissions: { accessibility: "granted" } }); break;
+  case "focus-window": fs.writeFileSync(home+"/focused","yes");out({disposition:{delivery:"delivered_verified"}});break;
   case "list-windows": out([
     ...(mode === "parallel" ? ["a","b","c","d"].map(id => ({id, pid: 4444, title: id, app_name: id})) : []),
     { id: "w-host", title: "WindowHarbor", app_name: "WindowHarbor", pid: Number(process.env.FAKE_HOST_PID) },
-    { id: "w-pos", title: "Register", app_name: mode==="toolbar"?"chrome.exe":"POS", pid: 4242, state: { is_focused: true, minimized: false, accessible: true } },
+    { id: "w-pos", title: "Register", app_name: mode==="toolbar"?"chrome.exe":"POS", pid: mode==="focus-swap"&&fs.existsSync(home+"/focused")?9000:4242, state: { is_focused: !mode.startsWith("focus-")|| (mode!=="focus-blocked" && fs.existsSync(home+"/focused")), minimized: false, accessible: true } },
   ]); break;
   case "snapshot": {
     if (argv.includes("--surface=notification-center")) {
@@ -331,6 +332,7 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     try {
       const work = ["a", "a", "b", "c", "d"].map(windowId => e.run({ op: "snapshot", windowId }));
       await waitFor(() => launched().length >= 3);
+      assert.equal(calls().filter(c=>c.argv[0]==="list-windows").length,1);
       assert.deepEqual(launched().map(c => c.argv[1]).sort(), ["--window-id=a", "--window-id=b", "--window-id=c"]);
       assert.equal(new Set(launched().map(c => c.home)).size, 3);
       writeFileSync(gate, "ok");
@@ -347,6 +349,22 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     } finally {
       e.close();
       rmSync(gate, { force: true });
+    }
+  });
+
+  test("a targeted key focuses once, verifies identity and stops on a blocked or replaced window",async()=>{
+    for (const mode of ["focus-ok","focus-blocked","focus-swap"]) {
+      rmSync(log,{force:true});
+      process.env.FAKE_AD_MODE=mode;
+      const e=engine();
+      delete process.env.FAKE_AD_MODE;
+      try {
+        const result=await e.run({op:"press",windowId:"w-pos",key:"ctrl+2"});
+        assert.equal((result as {ok:boolean}).ok,mode==="focus-ok");
+        const commands=calls().map(c=>c.argv[0]);
+        assert.equal(commands.filter(c=>c==="focus-window").length,1);
+        assert.equal(commands.filter(c=>c==="press").length,mode==="focus-ok"?1:0);
+      } finally {e.close();}
     }
   });
 

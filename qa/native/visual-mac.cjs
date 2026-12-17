@@ -22,8 +22,8 @@ async function field() {
 function send(win,text){
   const id=win.getMediaSourceId().split(':')[1];
   assert.match(id,/^\d+$/);
-  const {width,height}=win.getBounds();
-  const args=[id,process.pid,width,height,Math.floor(width/2),Math.floor(height/2),1].map(String);
+  const {x,y,width,height}=win.getBounds();
+  const args=[id,process.pid,x+Math.floor(width/2),y+Math.floor(height/2),1].map(String);
   return new Promise((ok,fail)=>{
     const child=spawn(binary,args,{timeout:4500});
     child.stdout.pipe(process.stdout);

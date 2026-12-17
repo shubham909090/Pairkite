@@ -16,7 +16,7 @@ export class Media {
     private emit: Emit,
     changed: () => void,
   ) {
-    this.stream = new VideoStream((action, id) => emit('visual:video', { action, id, format: this.format }), changed);
+    this.stream = new VideoStream((action, id) => emit('visual:video', { action: action==='start-mp4'?'start':action, id, format: this.format }), changed);
   }
   hold(held: boolean) {
     this.pending?.finish(null);

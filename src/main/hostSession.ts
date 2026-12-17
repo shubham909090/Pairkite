@@ -215,11 +215,17 @@ export class HostSession {
       const started = performance.now();
       for (let index=0;index<request.steps.length;index++) {
         const step=request.steps[index];
+        if (step.op==='snapshot' && request.steps[index-1]?.op==='setValue') {
+          // Let editable controls publish the change before the terminal read.
+          await Promise.race([new Promise(r=>setTimeout(r,65)),this.cancellation.promise]);
+          if(stale())return refuse('Session changed. Check the result before continuing.');
+        }
         if (request.waitFor && step.op==='snapshot') {
           // Stop at the observation. No action depends on untrusted screen text.
           // At most three reads, no extra network turns or repeated inputs.
           const deadline = performance.now()+1500;
           const cancelled = this.cancellation.promise;
+          let lastRead: unknown;
           for (const delay of [0,90,240]) {
             if (delay) {
               await Promise.race([new Promise(r=>setTimeout(r,delay)),cancelled]);
@@ -229,6 +235,7 @@ export class HostSession {
             const read=await this.process({...step,query:request.waitFor},generation,serial);
             if (stale()) return refuse('Session changed. Prior actions may have completed. Do not replay.');
             if (!read.ok) return {ok:false,error:'Final read failed after '+results.length+' actions. Never replay automatically. '+read.error};
+            lastRead=read.result;
             const observed=read.result as {controls?:unknown[]};
             const found=Array.isArray(observed?.controls) && observed.controls.length>0;
             if (found || delay===240 || performance.now()>=deadline) {
@@ -237,8 +244,11 @@ export class HostSession {
                 next:found?'Text observed. Use the new refs.':'Text not observed. Check the current window before another action.'}};
             }
           }
+          // A slow initial read can leave no budget for the follow-up. Keep its
+          // snapshot instead of dropping the result and forcing another trip.
+          results.push(lastRead);
           return {ok:true,result:{ok:true,results,observed:false,hostMs:Math.round(performance.now()-started),
-            next:'Read budget expired. Take a new snapshot. Do not replay.'}};
+            next:'Read budget expired. Inspect the final snapshot. Do not replay.'}};
         }
         const group:string[]=[];
         if (step.op==='press' && isTabNavigation(step.key)) {

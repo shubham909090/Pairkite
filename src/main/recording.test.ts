@@ -17,7 +17,7 @@ function setup(t:TestContext) {
   const receiver=new Recording(()=>{});
   let id='';
   const host=new VideoStream((action,key)=>{
-    if(action==='start'){id=key;host.push(id,'started');}
+    if(action==='start'||action==='start-mp4'){id=key;host.push(id,'started');}
     if(action==='stop'){host.push(id,Buffer.from('tail'));host.push(id,'done');}
   },()=>{});
   t.after(()=>{host.reset(); receiver.clear();rmSync(root,{recursive:true,force:true});});
@@ -193,4 +193,62 @@ test('unsolicited encoder completion does not grant another recording',async t=>
   await host.run({op:'visual',action:'endVideo',frame});
   await host.run({op:'visual',action:'readVideo',frame,index:0});
   assert.equal(host.allowed,false);
+});
+
+test('negotiated MP4 goes into History, transfer latency is excluded, old peers still select WebM',async t=>{
+  const {h,receiver}=setup(t);
+  h.begin('Synthetic');
+  const session=h.current!;
+  let release!:()=>void;
+  const drain=new Promise<void>(resolve=>{release=resolve;});
+  const bytes=Buffer.from('000000186674797069736f6d0000020069736f6d69736f32','hex');
+  await receiver.start(h,false,async req=>{
+    if(req.action==='beginVideo'){
+      assert.deepEqual(parseEngineRequest(req),{op:'visual',action:'beginVideo',format:'mp4'});
+      return {frame:'d'.repeat(32)};
+    }
+    if(req.action==='readVideo'){
+      await drain;
+      return {index:0,done:true,data:bytes.toString('base64')};
+    }
+    return {ok:true};
+  });
+  const result=receiver.stop();
+  const elapsed=receiver.status().elapsedMs;
+  await new Promise(resolve=>setTimeout(resolve,30));
+  release();
+  const saved=await result;
+  assert.equal(saved.elapsedMs,elapsed);
+  assert.equal(saved.interrupted,false);
+  assert.match(saved.path!,/\.mp4$/);
+  h.end();
+  assert.deepEqual(readFileSync(h.allow(session,true).media[0].path),bytes);
+  h.clear(session);
+  assert.ok(!existsSync(saved.path!));
+  assert.deepEqual(parseEngineRequest({op:'visual',action:'beginVideo'}),{op:'visual',action:'beginVideo'});
+});
+
+test('activity markers follow the right recording across pauses, stops and subsequent recordings',async t=>{
+  const {h,host,start,push,receiver}=setup(t);
+  h.begin('Timeline');
+  const session=h.current!;
+  const event=()=>h.record(session,{op:'windows'},true,{},5);
+  event();
+  host.allow(true);
+  await start();push();await turn();
+  event();
+  host.handoff(true);receiver.handoff(true);event();
+  host.handoff(false);receiver.handoff(false);event();
+  const one=await receiver.stop();
+  event();
+  await start();push();await turn();event();
+  const two=await receiver.stop();
+  h.end();
+  const entries=h.allow(session,true).entries.filter(e=>!e.video);
+  const links=entries.map(e=>e.playback?.file);
+  assert.deepEqual(links,[undefined,one.path!.split(/[\\/]/).pop(),undefined,links[1],undefined,two.path!.split(/[\\/]/).pop()]);
+  assert.ok(entries[1].playback!.offsetMs>=0);
+  assert.deepEqual(h.forAgent().entries.filter(e=>!e.video),entries);
+  h.clear(session);
+  assert.throws(()=>h.forAgent());
 });

@@ -8,7 +8,7 @@ Build	.npmrc	cffe8cdef132f31903a4971117f33f60cd9a56e6
 Reference	LICENSE	6be6932b109f404ab98e6de3d532b1e31ba5c763
 Reference	README.md	b265e1f04fbc2d82b08e197515b94b6b6841e4ed
 Reference	RELEASE.md	a19856c0b1294ba51b73065e412eacdd0b9d4a38
-Reference	SECURITY.md	5ad5cbee8f53087246fff47bcabe3780d61f7b81
+Reference	SECURITY.md	d494b4c3e8d7407f72b2b8d77ed981ec2b30e6f4
 Reference	THIRD_PARTY_NOTICES.md	b7a6c293204cd32a0626f01757b3af3bbd9144a2
 Packaging	build/InfoPlist.strings	be4f6bfbfb42192730c76b5acc333102a4368b06
 Packaging	build/entitlements.mac.plist	f0e4ee14c1748b1a66ea14ba854463b66883a144
@@ -19,8 +19,8 @@ Packaging	build/icon.svg	2c85667ee54edd3f91ce98e96ea51d0a07e2c77e
 Agents	cli/README.md	949e66ed2a80e717d291443eb1a2390684a2f8d3
 Reference	docs/approval.png	40861210ce4c9424f655fff20e4799371051fe56
 Reference	docs/demo.gif	e9f2e7375af2d133d7dac07106832795685764ae
-Reference	docs/fast-workflows.md	05896dbd3267bb4dc09ee30101ce727cdc434630
-Reference	docs/guide.md	8533201d8f1a54bff9e74dd704ed50d74681e8f7
+Reference	docs/fast-workflows.md	87ff65dce49f8b97d711b98e0304a1180951576f
+Reference	docs/guide.md	e463afee386bd972744bce710ff0bdc55a3e6e9c
 Reference	docs/home-dark.png	e3e90be659df6057556a13ca3a6458d6ae8f6938
 Reference	docs/home.png	055edee1c4d0630fd86897ee12332b50ebc73759
 Reference	docs/pairkite.mp4	a1d3668fd07fb191bf786f66af54f71f09164942
@@ -36,8 +36,8 @@ Build	electron-builder.yml	16d3cf76cb46820112add303016766d050d0f04c
 Reference	examples/README.md	8743eba2275c6dd37a82ee50b49e0f6e67664d15
 Native input	native/Point.cs	f21af898ec775823d3e18da0bdaec5dc6725a4ab
 Native input	native/Point.swift	930564e0f0beb5d40b60f9345a26a943f8553b3a
-Build	package-lock.json	cd7afee912380f046cff7352d64f56464cbac4c8
-Build	package.json	32e737540a9764dfe7d8433d01e4c4de4f4242c4
+Build	package-lock.json	09dfbee8652fcc073e13807a331ed2480c293503
+Build	package.json	54e9fdf9eba8b7bde0777a23b22d8b727e4f3596
 QA	qa/native/README.md	768bc4fbe50a23c7e0e1fdaf928fc421e057fb10
 QA	qa/native/companion.mjs	777c23bed7ab92767c6a4b489fc467e5585cae72
 QA	qa/native/compare-host.mjs	bae7440e36f4859dad9116c6ae9b1d3cdcdff2c7
@@ -58,7 +58,8 @@ QA	qa/packaged/verify-packaged.mjs	25980b3c6658491a2799c1e2f2299f4104b76473
 QA	qa/packaged/windows-install.ps1	13a2051927c84b4d325221e5a8dcb2c1c24900be
 QA	qa/packaged/windows-update.ps1	fd76f181aa9261b03ebe9f649af339d515b03a24
 QA	qa/session/.npmrc	cc081d0f2839b9f7e40f7b67adbe22778f9333b1
-QA	qa/session/README.md	070c7ff155bbc8230ace8bb85454d1cbbe2ae011
+QA	qa/session/README.md	f7a1356e3212122f32e3b7b7234b6c411f4f6c8b
+QA	qa/session/batch-cost.cjs	790864ddb9ce97496efb6ba817e1622c15ccc665
 QA	qa/session/coturn.mjs	b3efa1561b822b7e7e0b8811a153c6e1c95f7e61
 QA	qa/session/cross-machine.mjs	20337aea459d742293b5c194c1e5cf4ee5ca5501
 QA	qa/session/cross-machine.sh	dea400dad1ccab470b156fb24fc733d189636430
@@ -66,8 +67,9 @@ QA	qa/session/outage.mjs	43abbf6291d6e5eb455182e265c045210ff5c501
 QA	qa/session/package-lock.json	8c70253b651a4412e3edcf56c0fd3d78f7adb209
 QA	qa/session/package.json	6aecfdbfd0c4f34be0db236a02c68e6b4785bf1d
 QA	qa/session/parallel-read.mjs	b279fcff78a504a6b91fb812f6d07502df6e1dcf
-QA	qa/session/rehearsal.mjs	bd25c5016a3e9badc9537695f0129330c4d3006c
+QA	qa/session/rehearsal.mjs	28695ef2966a220ecebee20edd5d5bc1d7c68fad
 QA	qa/session/route.mjs	2d83de63780071d2cd5ce6839430f4057aeb7eca
+QA	qa/session/video-codec.cjs	683581867814031062a267dea634ad06f2a385fa
 QA	qa/session/windows-host/action.yml	35ef8cb05a258cb7b70a2575e75fa32fc34697f2
 QA	qa/session/windows-host/run.cjs	d5dee83fe81902d8fa33cdbf33c562dc10e7884d
 Release	scripts/after-pack.cjs	8376512d8cacd4d1cb4c10c7ed5a0c1a9ff439d4
@@ -83,24 +85,24 @@ Network	scripts/relay/trial.mjs	af157f7eabca7183b825bd380448462ede8d2356
 Network	scripts/relay/trial.test.mjs	45bab16a17f02294702dc3183b64dabf8de6137a
 Release	scripts/start.mjs	9a56a0656de690eea3257da0dad94b0f236eb1f0
 Release	scripts/updates/sign.mjs	1fa94cbe4ba0c0fe0c2601f0167839f75fbe9263
-Agents	skills/pairkite/SKILL.md	fee562870f0a0aabb45b4bc46f9c2e85ae989b19
-Agents	src/agent/cli.ts	b9336f020e51df734ea5ce9307dae86a70ae6ccd
+Agents	skills/pairkite/SKILL.md	a147a4383ec100ffbedf3640e4846d56b3ffc7c9
+Agents	src/agent/cli.ts	e8050616c15335c900af8f7452ed43b70bab1920
 Agents	src/agent/guide.ts	5c677cdbf34190db1d78f02bb9189d2794684aa6
 Agents	src/agent/mcpServer.test.ts	ba63968d4d816d87d6b33abd5c7ec8d7734aaf00
-Agents	src/agent/mcpServer.ts	e42c8ef9283226f9bfc71730629752f39a6cb883
-Agents	src/agent/nodeClient.ts	e15bcb644d0b829b8a3b14659741db9a888ed794
+Agents	src/agent/mcpServer.ts	080289d4206cd1d0e86795d1bd227eabe67385e8
+Agents	src/agent/nodeClient.ts	80c65992e64ba3fa9b7d9a9a950f1b13b3112840
 Agents	src/agent/skill.test.ts	9cffba19a0ffc14d0ed69c76f1a03302c0f3bcd6
 Agents	src/agent/skill.ts	9bf3cf1ff8be7782642e67745a3f8575a1a362c4
 Agents	src/agent/stdin.ts	219d18727811a244c278a6edef12b15a39dada39
-Agents	src/agent/tools.ts	c7d78dc7d43185bde6c81209386b26110e0a8039
-Agents	src/agent/workspace.test.ts	8e193e52670ff22c610eccf4f14af3def1c88736
-Agents	src/agent/workspace.ts	afe5212f01827962b877305990aece93d20a68c9
+Agents	src/agent/tools.ts	b3c7dbe2f3c999034a2cc96fdacbfbeaa3592d68
+Agents	src/agent/workspace.test.ts	c55e00727721a09efd7bed2ddc9429fc0185717b
+Agents	src/agent/workspace.ts	d0ea98b3e988ac7d7eb76cab83cd62ed0a2f8b0e
 Terminal	src/command/command.css	55d7adeb90db9964f84c092d9a4d4b82491dd77d
 Terminal	src/command/command.html	e416aececa08176d50a0e8a8f20701b8ae712d41
 Terminal	src/command/command.ts	9be9981e7afb4975cef12e548b14e947939f73d0
 Terminal	src/command/preload.ts	850ab9cfcb0c6736ab88c26c023072ba50c9342e
-Desktop	src/engine.test.ts	559bbc630a215210e7cbcfe6ba236ad27647b68d
-Desktop	src/engine.ts	8044e07b9fda99b67422d3e2ab9acd707c51cbd0
+Desktop	src/engine.test.ts	add66cc473fc04c27dd943cd8b909592d2f50645
+Desktop	src/engine.ts	0f940ca094f81cf5d97496f2b15d592dc97f35c7
 Electron core	src/main/accessibility.test.ts	146ebf470e2b23cce957be964e139d0ed8981b96
 Electron core	src/main/accessibility.ts	67a1d28565f4f216c5b6619730ec380d75138d29
 Electron core	src/main/agentIpc.test.ts	ce6f43707d9c2e645808f51cd5104d23bdc3f413
@@ -115,9 +117,9 @@ Electron core	src/main/controlOverlay.ts	d6615a9550620da36264657006abb0c56bd217b
 Electron core	src/main/deviceStore.test.ts	095baf6046b2122f60ef21b25ce3420f5b5f31a5
 Electron core	src/main/deviceStore.ts	7dcfdbf76a968d188e34d0172119a4751357d7b7
 Electron core	src/main/history.test.ts	b1cfd64a233532c7d3b38372e3bd7efc7ce76b21
-Electron core	src/main/history.ts	7f144bf96ac61da22f07dec222118da9439805c2
+Electron core	src/main/history.ts	637c87cef418a69622d43b14c9a147845656f0dc
 Electron core	src/main/hostSession.test.ts	2f27d03a12a6369d3895ff9ddf452fe0324d858d
-Electron core	src/main/hostSession.ts	81a92fc681fd724de902b83d6b0764368bdefbf0
+Electron core	src/main/hostSession.ts	ac6f5bae3134e166f44ee479bdc8ace148a52191
 Electron core	src/main/installUpdate.ts	5ea24157d9d00fc39650c54cc69ad123c6a59e33
 Electron core	src/main/interactive.ts	f0a07b5d304973036a41683711d3bbd378291655
 Electron core	src/main/internet.test.ts	276fb587aeeafbb95d18002049247102c6159151
@@ -126,8 +128,8 @@ Electron core	src/main/launch.ts	c8cc12342bff7e2791a86201eda994ce0b833e69
 Electron core	src/main/launchGuard.test.ts	e7163594146b0584e064524485107ade293ccba0
 Electron core	src/main/launchGuard.ts	6c0c02469673730d82542b66a1ea006c0c4232bd
 Electron core	src/main/localDesktop.test.ts	57e6df4fd6f600579c2b9f05d9cc77a2d820e06d
-Electron core	src/main/localDesktop.ts	01d2c5a2b6f23894209b17f777346fa3c15a9777
-Electron core	src/main/main.ts	f443cb80a5702063cf85b3dea4e25856587761ed
+Electron core	src/main/localDesktop.ts	e47797d11a09bcd38581c920fa2ec54bed76dde8
+Electron core	src/main/main.ts	0aed7747131dd0ff19eec5d85eb8bc40157c6e93
 Electron core	src/main/nativeBinary.test.ts	40f6e142cb390debfc83c13cd7b82c022b4af170
 Electron core	src/main/nativeBinary.ts	128f50449f65d9081429a50e657488b68203c4f9
 Electron core	src/main/networkConfig.test.ts	9b8c57c81b4308a3c7377d716896bdc21a0a209d
@@ -137,12 +139,12 @@ Electron core	src/main/preview.test.ts	4a21214abaf1dfdd33a996bea211d0a7b863a28c
 Electron core	src/main/preview.ts	84d1906e5543766f00c6716ee165db8c4219d9a0
 Electron core	src/main/profile.test.ts	6a886bc7f1c9d74c9e99b2905693915f38c22cc8
 Electron core	src/main/profile.ts	f7fba12cdec18d97733033858aa463b75995de52
-Electron core	src/main/receive.ts	9473f2472515191735b75e337d4d6abae1be7ed4
-Electron core	src/main/recording.test.ts	32f9fbe7a2f3dea82b674965f3102b57b5ca3ddd
-Electron core	src/main/recording.ts	801d68bdd83245b0d9f2d417746d15c62f5f099c
+Electron core	src/main/receive.ts	a6e9c3724249edf4fe8ee5d0d370e1928dd3c8a3
+Electron core	src/main/recording.test.ts	deb0509bad7ca62b5f48fed931533760e455e285
+Electron core	src/main/recording.ts	d3318f975e25a8abe6ab85ce478d7039c5c74339
 Electron core	src/main/revocation.test.ts	70823dc50d8391dbc18a777bcc6f3f43b2243aa3
 Electron core	src/main/setup.test.ts	8ef04217533af70fb1fdbb13683bf0ae53ed069a
-Electron core	src/main/setup.ts	53bd4aa8ce394ddf2654267d37ca4e898af27185
+Electron core	src/main/setup.ts	1933f87683700c3977e1a594db1fb53868d5283e
 Electron core	src/main/setupIpc.ts	71777e0991264d7d678afb20e1221a2cf7966df1
 Electron core	src/main/shortInvite.test.ts	c96caed0eb25079201afe263da5dbcbfe9bba5df
 Electron core	src/main/shortInvite.ts	16969b1da2250066718b9c9b86767fea5337589f
@@ -150,10 +152,11 @@ Electron core	src/main/updateElectron.ts	5a4e1f0555016856b319371b957cab0d2b6a8e9
 Electron core	src/main/updatePublicKey.json	3e095942039471a2f67df4ab7efb29151b3ca5d9
 Electron core	src/main/updates.test.ts	7e4138e7574462f900b44db45f16aa30c273f5af
 Electron core	src/main/updates.ts	e792a3e1e0138a8579e2db83bcc51d7fbf6aae12
-Electron core	src/main/videoStream.ts	56e9e1f1230b44b4ece7c6529f12b50b69ef90d8
-Electron core	src/main/visual.ts	3149db6b749314ed3fd969ce33dcda169cb194e9
+Electron core	src/main/videoFormat.ts	fad89339b83b6dcbce58256111ef541295742646
+Electron core	src/main/videoStream.ts	753e018c1c5986e66014ca159c0e92772de88317
+Electron core	src/main/visual.ts	ea7a2ef49ce75488dd5530a45eac617c98781b4e
 Electron core	src/main/workflow.test.ts	9664db675067ee617d427755b89f83b415099658
-Bridge	src/preload/preload.ts	03ebbf860c8668e6f5dad7a0b3240c687f69d30f
+Bridge	src/preload/preload.ts	c1c65506e7531c13053e439b2752d3d3ccb717b8
 UI	src/renderer/accessWatch.test.ts	b1725d6081610e34dcaa9ccf845d72dfc92d6883
 UI	src/renderer/accessWatch.ts	3969fd292c6c8c78c0b24c6938e1ec8563dc3bd5
 UI	src/renderer/banner.css	a1bef43649bff040a5290bcb76f976bfc4508db0
@@ -162,8 +165,8 @@ UI	src/renderer/banner.test.ts	41dff300d5645f0a71f90f36c7cc801c0e85a026
 UI	src/renderer/banner.ts	083b95cd506dedf1f3c285152b282816b01bafd9
 UI	src/renderer/dial.test.ts	ff0c91df0bbcc94285ffd6f9c34d0e642a55d587
 UI	src/renderer/dial.ts	9c423009978b144eb833a63a50f01ff61795de46
-UI	src/renderer/history.ts	e3ca867c5d5672d7de7d658361edd8a402453e2c
-UI	src/renderer/index.html	f639226d7792fc94451a82b759b725febbdfbedb
+UI	src/renderer/history.ts	f26e1a1b97f91bd13c80f577fcf1f911fc6c06cf
+UI	src/renderer/index.html	3857429064235e5feb14b95f5c0748cb60958d96
 UI	src/renderer/joinFlow.test.ts	430573ad01c50016ad0689525f85c0043fbbd8f6
 UI	src/renderer/joinFlow.ts	9ecf229001216e7aba31046105b2df57498abc33
 UI	src/renderer/link.test.ts	f7447772fc64586a907e01017ecd9cc0813b142d
@@ -174,14 +177,15 @@ UI	src/renderer/recovery.test.ts	ad30afbbf6fb2de2694427c65ac5a004d643580d
 UI	src/renderer/recovery.ts	0c5a066ff39c4bb8d6a87f4865cffbf30d14367d
 UI	src/renderer/relay.test.ts	28d7d72c7da3e1c8561064bff51b6ef826794ac6
 UI	src/renderer/relay.ts	0fe39f67047d8bd106e1d84e956de9c8918931f5
-UI	src/renderer/renderer.ts	436b5c1dacb4fcb58d9d9d9cdcc244455125a6f9
+UI	src/renderer/renderer.ts	d790ed9c8217f3aa7d4404b746737b9c247e1ee1
 UI	src/renderer/saved.test.ts	d5f888bba0777f74dce48a714c6d5979cf82e542
 UI	src/renderer/saved.ts	bebf0d24015a069ae85389518a06fa7c2ad293e8
-UI	src/renderer/styles.css	5851fc8666dc4c12915cfa3823c489af7ff32989
+UI	src/renderer/styles.css	f773c9ba6a9129b252dccf03ca4b2b2e187cc9c7
 UI	src/renderer/updateLine.test.ts	45a15db571f44c40305fd1277579799a0bc90bf3
 UI	src/renderer/updateLine.ts	5be24e6fc051eafe922b0b1c11836a12057799eb
-UI	src/renderer/visual.ts	17dded759f53c04eb01aecaaed420fe7a89d2481
-Protocol	src/shared/extra.ts	0c3329cada23c48792fee0f520db5986f787a214
+UI	src/renderer/videoEncoder.ts	d95307bb7e6f656a61393d738f8c4863889d4885
+UI	src/renderer/visual.ts	c2fed7831fd08bf0f4937b66e59c3755b27f70de
+Protocol	src/shared/extra.ts	c9ffda2e15157f06ced53d47d79e3ca2515c0a45
 Protocol	src/shared/helperStage.test.ts	4e546184ce9773f81dbd01f028892b6115d891de
 Protocol	src/shared/helperStage.ts	d5283f788c072e0f8946e0dcd5ba6f34882ff6c2
 Protocol	src/shared/navigation.ts	70308735341cf253657a8a732b4b28ce5d6a4d1e

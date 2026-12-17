@@ -32,6 +32,16 @@ Substitute IDs from your session. Reads can run across three windows at once. Th
 
 ## Run a short plan
 
+With the new CLI, put known steps in one command. This saves a round trip per extra step. Each example below is independent. Use actual window IDs and current refs.
+
+```sh
+zoop batch focus w-11 press w-11 ctrl+l find w-11 Address
+zoop batch click @abc:e4 wait-for w-11 "Shipping"
+zoop local batch focus w-12 press w-12 cmd+2 snapshot w-12
+```
+
+Use `focus`, `restore` or `minimize` with a window ID, `press ID KEY`, `click REF`, `right-click REF`, `set-value REF "text"` or `scroll REF down 3`. Finish with at most one read. Choose `windows`, `snapshot ID`, `find ID "text"` for one filtered read, or `wait-for ID "text"` for a bounded wait. Quote each text value as one argument. The JSON form below also works on 0.6.2.
+
 For a known window, focus Chrome, open its second tab and check for a heading. This example uses Windows shortcuts. Use cmd+2 on macOS.
 
 ```sh
@@ -50,6 +60,8 @@ On owner-control, use `zoop wait` or `remote_session({waitMs:25000})`. Check the
 
 ## Measure it
 
+Run `node --require tsx/cjs qa/session/batch-cost.cjs` from the checkout to compare three CLI invocations with one batch. This uses a temporary app profile, real CLI and IPC, an 80 ms simulated round trip and a fake desktop. It checks that both paths deliver the same steps in the same order. It measures process and transport overhead only.
+
 The disposable Windows job in [desktop checks](https://github.com/shubham909090/Pairkite/actions/workflows/verify-desktop.yml) runs two desktop instances against a loopback relay. Its Chrome comparison alternates separate and grouped calls on one connected MCP process. It also checks an in-page action, inspects local reports in Explorer and reads Chrome, Explorer and Notepad together. Browser content and files are disposable. Timings include local transport and native automation. They exclude model reasoning and internet latency.
 
 ### Windows runs on 6943489
@@ -62,3 +74,15 @@ Each sequence focused the test browser and selected tabs 1, 2 and 1. The runner 
 | [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49935873955) | 2,358 | 259 | 248 | 497 | 1,798 |
 
 The first sequence includes switching from a different foreground app. Compare the last three browser measurements for the already-focused case. These two samples do not establish market performance or predict latency between two homes.
+
+## Recover a missing control
+
+Use `zoop snapshot w-11 --query Shipping --visual-fallback` for a foreground window when all-display capture is appropriate. The equivalent MCP argument is `visualFallback:true`. Zoop checks accessible controls first. A missing match or incomplete browser view can return a photo if **Share screens** is on. CLI returns a file path. MCP returns the image inline. Remote photos stay in the helper’s History.
+
+An ambiguous input can return up to five matches from a fresh, deeper read with parent labels. Only the read repeats. Confirm which control is intended and check the outcome before using a new ref. A targeted shortcut tries to focus its window once and stops if focus or ownership cannot be confirmed.
+
+On updated hosts, `--verify` and `--expect` can send the action and its verification read in one trip. Older hosts retain separate calls. An expected string can already be present before an action.
+
+## Review a recording
+
+Open **History** and select a timestamp beside an action to play from just before it. The offset excludes time the owner held control. With **Share with agent** on for this session, `zoop history` and `local_history` expose `playback.file` and `playback.offsetMs`. Use **Show file** for the original MP4 or WebM.

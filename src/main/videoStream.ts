@@ -20,7 +20,7 @@ type Stream = {
 export class VideoStream {
   private armed = false;
   private stream?: Stream;
-  constructor(private signal: (action: 'start' | 'stop' | 'reset' | 'finished', id: string) => void,
+  constructor(private signal: (action: 'start' | 'start-mp4' | 'stop' | 'reset' | 'finished', id: string) => void,
               private changed: () => void) {}
   get allowed() { return this.armed; }
   // Keep the indicator until the final bytes have drained. This also avoids
@@ -104,7 +104,7 @@ export class VideoStream {
       this.watch(s);
       s.limit = setTimeout(() => this.finish(s), 3600_000);
       this.changed();
-      this.signal('start', s.id);
+      this.signal(req.format==='mp4'?'start-mp4':'start', s.id);
       if (!s.started) await this.wait(s);
       if (!s.started || s !== this.stream) { if (s === this.stream) this.reset(); throw Error('Could not start recording.'); }
       return {frame:s.id};
