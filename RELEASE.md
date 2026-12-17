@@ -1,5 +1,19 @@
 # Zoop verification
 
+## Zoop 0.6.2 preview
+
+[Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.2) · [Windows x64 verification](https://github.com/shubham909090/Pairkite/actions/runs/50015341687) · [Source](https://github.com/shubham909090/Pairkite/commit/8c8881de5cfc96e967741d87ed20ac88b0eb8b4d)
+
+History, Agent setup and Settings are in the top right. Use the gear for manual updates. The Windows installer is 108.8 MB, down from 119.5 MB in 0.6.0. Full-package compression reduces the download by 8.9%. The installation still includes the desktop runtime and works offline.
+
+Choose **Allow recording** during approval for one silent video of all displays. **Take control** pauses sharing and recording. **Give back** resumes them in the same session unless the owner turned them off. Running commands stop, the shell closes and the agent must inspect the new state before acting. [Recording and privacy](docs/guide.md#record-while-you-work)
+
+The disposable Windows runner installed the package, opened it, checked the CLI and MCP bridge and uninstalled it. A two-instance rehearsal on the runner checked screen capture, visible typing, pausing for the owner, recording after handback, playback and revocation. Separate sessions tested packet loss and disconnects. The Mac package was built and checked locally. The Mac and Windows packages contain matching renderer HTML, JavaScript and CSS.
+
+On this Windows runner, a batch of four Chrome actions took 220 and 232 ms in two trials. Separate calls took 2,095 and 456 ms. A combined read of Chrome, Explorer and Notepad took 1,778 ms. These are individual measurements on a loopback connection. Internet latency and model reasoning are outside the measurement.
+
+The project signs its update manifest. The Windows publisher remains unverified and macOS notarization is pending.
+
 ## Zoop 0.6.0 preview
 
 [Downloads and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.0) · [Desktop checks](https://github.com/shubham909090/Pairkite/actions/runs/49941432283) · [Source](https://github.com/shubham909090/Pairkite/commit/55f0ac2e6989a3c83c1ee523e7ebfd5ebbcad597)

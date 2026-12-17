@@ -4,13 +4,16 @@
 
 **Lend your agent to a friend.** Help them fix a Mac or Windows PC while they watch, choose permissions and take back control whenever they want.
 
-![Zoop showing the two ways to connect and example saved devices](docs/zoop-home.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/zoop-home.png">
+  <img src="docs/zoop-home-light.png" alt="Zoop home showing Create invite, Join, two example saved devices and the toolbar">
+</picture>
 
 **Test your own apps** with the [local CLI](#test-this-computer), or use the same [fast sequences and window search](docs/fast-workflows.md) to help someone online. New MCP registrations use `zoop`. Existing `pairkite` and `windowharbor` registrations still work when they point to the installed executable. The executable path and updater keep the Pairkite name.
 
 [![Pairkite walkthrough, from a private invite to reconnecting a saved computer](docs/demo.gif)](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4)
 
-[**Download Pairkite**](#downloads) · [**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
+[**Download Zoop**](#downloads) · [**Watch the walkthrough**](https://github.com/shubham909090/Pairkite/raw/refs/heads/main/docs/pairkite.mp4) · [Build from source](#build-and-verify) · [Verification](RELEASE.md)
 
 The walkthrough shows an earlier preview and combines app captures from two temporary profiles on one Mac with captions and an animated pointer. The names and commands are test data. Zoop tries a direct connection first. If the network gets in the way, two 0.6 clients can automatically use an [encrypted fallback](docs/guide.md#networking). No relay account or file is required for the default preview.
 
@@ -24,7 +27,7 @@ Leave **Remember this helper** on to pair. **Next time**, select each other unde
 
 Drag or shrink the live bar. Press **Take control** to pause the agent while you work. **Give back** resumes access, including screen sharing and any recording you left on. **End** disconnects.
 
-**[Background recording](docs/guide.md#record-while-you-work)** is available from source. With the owner’s one-time permission, record a silent video while working and review it alongside action timings in History.
+**[Background recording](docs/guide.md#record-while-you-work)** works while the agent acts. The owner chooses **Allow recording** at approval. The helper runs `zoop record start` and `zoop record stop` to save a silent video of all displays in **History**. Use **Take control** before entering passwords.
 
 **[Share screens](docs/guide.md#share-screens)** is off by default. Switch it on to allow screenshots and short silent clips of all displays. **Use your apps** also allows visible clicks and typing when screens are shared.
 
@@ -32,9 +35,9 @@ Drag or shrink the live bar. Press **Take control** to pause the agent while you
 
 ## Downloads
 
-**Zoop 0.6.0 preview** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.6.0/Pairkite-Setup-0.6.0-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.6.0/Pairkite-0.6.0-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.0)
+**Zoop 0.6.2 preview** · [Windows x64 installer](https://github.com/shubham909090/Pairkite/releases/download/v0.6.2/Pairkite-Setup-0.6.2-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Pairkite/releases/download/v0.6.2/Pairkite-0.6.2-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Pairkite/releases/tag/v0.6.2)
 
-Install the same version on both computers. Already on 0.4.0 or later? End the session, choose **Check for updates**, then **Restart to update**. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
+Install the same version on both computers. Existing users can end the session and select **Check for updates** beside the version, then **Restart to update**. In 0.6.2, use the **Settings** gear for manual checks. Once an update is ready, you can restart directly from the top bar. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
 This preview lacks trusted publisher signatures and Mac notarization. Use a spare account with test data and keep system protections on.
 
@@ -67,7 +70,7 @@ An agent can open an installed app by name, restore or minimize a specific windo
 Use Node 22+ and open the desktop app on the computer running the [CLI](cli/README.md). For remote help install the same desktop version on both computers.
 
 ```sh
-npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.6.0/pairkite-cli-0.6.0.tgz
+npm install -g https://github.com/shubham909090/Pairkite/releases/download/v0.6.2/pairkite-cli-0.6.2.tgz
 zoop open
 zoop skill install codex  # optional, or choose claude or agents
 ```
