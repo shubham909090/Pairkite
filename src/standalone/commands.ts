@@ -1,9 +1,13 @@
+import {spaceFolder,machine} from './spaces';
+import {WebLanes} from '../main/web';
+import {testSite} from '../shared/web';
 import { homedir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
+import {guestSlot,openGuest} from '../main/guest';
 import { AgentIpcServer, callAgentIpc, readEndpoint, type IpcHandler } from '../main/agentIpc';
 import { InviteKey } from '../main/auth';
 import { History } from '../main/history';
@@ -22,23 +26,25 @@ import { PeerSession } from './session';
 import { viewer } from './viewer';
 
 export const usage = `Standalone · no desktop install on this computer
+  zoop space NAME join | peer ... | watch | archive ...   independent computer or VM
+  zoop vm list | start UUID  open a local VirtualBox guest for a separate desktop
   zoop join                 enter a private invite in this terminal
   zoop peer session         check access from another terminal
   zoop peer windows --group list apps on the approved computer
   zoop peer mcp             agent bridge for that session only
   zoop watch                open a private link to view the shared screen
-  zoop here start           allow local UI testing in this terminal
+  zoop here start [SITE]    allow local testing and optional background browsers
   zoop here windows         inspect your own computer from another terminal
   zoop archive list | show ID [offset] | share ID | delete-video ID FILENAME | clear ID
 
 Desktop · use the running app for unprefixed commands`;
 
 type Target = 'peer' | 'here';
-function folder(target: Target) {
+function folder(target: Target,space?:string) {
   const base =
     process.platform === 'win32' ? process.env.APPDATA : join(homedir(), 'Library', 'Application Support');
   if (!base || !['darwin', 'win32'].includes(process.platform)) throw Error('Zoop requires macOS or Windows.');
-  return join(base, 'Zoop CLI', target);
+  return target==='peer'?spaceFolder(join(base,'Zoop CLI'),space):join(base,'Zoop CLI',target);
 }
 
 function terminal() {
@@ -122,9 +128,9 @@ async function foreground(
   }
 }
 
-async function joinPeer() {
+async function joinPeer(space?:string) {
   const key = InviteKey.fromInvite(await prompt('Paste invite privately, then press Enter (hidden): '));
-  const dir = folder('peer');
+  const dir = folder('peer',space);
   if (process.env.PAIRKITE_PROFILE)
     throw Error(
       'Unset PAIRKITE_PROFILE to use the independent CLI profile. Put any custom network.json in ' + dir,
@@ -147,7 +153,9 @@ async function joinPeer() {
   });
 }
 
-async function local() {
+async function local(raw?:string) {
+  const site=raw===undefined?'':testSite(raw);
+  const web=new WebLanes();
   const dir = folder('here');
   await exclusive(dir, async () => {
     let binDir: string;
@@ -163,15 +171,19 @@ async function local() {
         throw Error('Desktop engine checksum mismatch.');
     }
     const grant = await prompt(
-      'All processes in this account can see window text. Control also allows typing, including in terminals.\nType view or control to allow 30 minutes (hidden), or Enter to cancel: ',
+      (site?'Allow background Chrome on '+JSON.stringify(site)+' with control.\n':'')+
+      'All processes in this account can see window text. Control also allows opening Chrome guest windows and typing, including in terminals.\nType view or control to allow 30 minutes (hidden), or Enter to cancel: ',
     );
     if (grant !== 'view' && grant !== 'control') throw Error('Local access cancelled.');
     const host = new HostSession({
-      createEngine: () => createEngine({ binary: files.binary, confirmCommand: async () => false }),
+      extra:async req=>{if(req.op!=='web')throw Error('Unsupported local action.');return web.run(req)},
+      resetExtra:()=>web.stop(),
+      createEngine: allowForeground => createEngine({ allowForeground, binary: files.binary, launchInstalled:async name=>guestSlot(name)?openGuest(name):'Only Chrome guest 1 through 4 available here.', confirmCommand: async () => false }),
       onActivity: (a) => console.error(a.outcome, JSON.stringify(a.summary)),
     });
     const desktop = new LocalDesktop(host, dir);
     host.start('Local CLI', { view: true, interact: grant === 'control', terminal: false });
+    if(site&&grant==='control')web.enable(site);
     console.error('Local ' + grant + ' enabled. Try zoop here windows in another terminal. Ctrl+C ends access.');
     await foreground(
       dir,
@@ -186,9 +198,9 @@ async function local() {
   });
 }
 
-async function archive(args: string[]) {
+async function archive(args: string[],space?:string) {
   const [action, id, value] = args;
-  const dir = folder('peer');
+  const dir = folder('peer',space);
   terminal();
   await exclusive(dir, async () => {
     const history = new History(join(dir, 'history'));
@@ -228,9 +240,9 @@ async function archive(args: string[]) {
   });
 }
 
-function endpoint(target: Target) {
+function endpoint(target: Target,space?:string) {
   try {
-    return readEndpoint(folder(target));
+    return readEndpoint(folder(target,space));
   } catch {
     throw Error(
       target === 'here'
@@ -239,11 +251,11 @@ function endpoint(target: Target) {
     );
   }
 }
-export async function standaloneRun(target: 'peer' | 'here', args: string[]) {
+export async function standaloneRun(target: 'peer' | 'here', args: string[],space?:string) {
   const req = parseCliArgs(args);
   if (req.kind === 'guide') return guideMarkdown();
   if (req.kind === 'device') throw Error('Choose one target per command.');
-  const result = await callAgentIpc(endpoint(target), req);
+  const result = await callAgentIpc(endpoint(target,space), req);
   if (
     result &&
     typeof result === 'object' &&
@@ -254,14 +266,20 @@ export async function standaloneRun(target: 'peer' | 'here', args: string[]) {
   return result;
 }
 
-export async function standalone(args: string[], version: string) {
+export async function standalone(args: string[], version: string,space?:string) {
+  if(args[0]==='vm'&&!space)return machine(args.slice(1),prompt);
+  if(args[0]==='space'&&!space){
+    if(!args[1]||!['join','peer','watch','archive'].includes(args[2]))throw Error('Use space NAME join, peer, watch or archive.');
+    folder('peer',args[1]);
+    return standalone(args.slice(2),version,args[1]);
+  }
   const [target, action] = args;
-  if (target === 'join' && args.length === 1) return joinPeer();
-  if (target === 'here' && action === 'start' && args.length === 2) return local();
-  if (target === 'archive') return archive(args.slice(1));
+  if (target === 'join' && args.length === 1) return joinPeer(space);
+  if (target === 'here' && action === 'start' && args.length<=3) return local(args[2]);
+  if (target === 'archive') return archive(args.slice(1),space);
   if (target === 'watch' && args.length === 1) {
     terminal();
-    const ep = endpoint('peer');
+    const ep = endpoint('peer',space);
     const frame = (listen=false) => callAgentIpc(ep, { kind: 'watch',listen }, 6000);
     const state = (await callAgentIpc(ep, { kind: 'session' })) as {
       liveView?: boolean;
@@ -287,7 +305,7 @@ export async function standalone(args: string[], version: string) {
       let selected: string | undefined;
       return serveStdio(
         async (req) => {
-          const ep = endpoint(target);
+          const ep = endpoint(target,space);
           if (req.kind === 'session') selected = ep.token;
           if (req.kind === 'engine' && selected !== ep.token)
             throw Error('Check session before working on this target.');
@@ -299,7 +317,7 @@ export async function standalone(args: string[], version: string) {
         target,
       );
     }
-    const value = await standaloneRun(target, args.slice(1));
+    const value = await standaloneRun(target, args.slice(1),space);
     console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
     return;
   }

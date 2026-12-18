@@ -1,3 +1,5 @@
+import {COMMAND,validReason,validRequest,receipt,result as repairResult} from '../shared/repairs';
+import {randomUUID as repairTicket} from 'node:crypto';
 import { AgentWorkspace } from '../agent/workspace';
 import { worker } from '../agent/team';
 import type { LocalRequest } from '../agent/tools';
@@ -42,6 +44,11 @@ export class PeerSession {
   private grants: Grants = { ...NO_GRANTS };
   private screen?: ScreenState;
   private name = '';
+  private repairStatus?:{ticket:string;repair:string;command?:string;result:string;exitCode?:number;output?:string};
+  private canAdmin=false;
+  /** A late handoff acknowledgement can still reach the owner's panel, which stays open for 2 minutes. */
+  private repairLateUntil=0;
+  private canHandoff = false;
   private liveView = false;
   private liveAudio = false;
   private transcript = '';
@@ -120,6 +127,8 @@ export class PeerSession {
         this.name = cleanName(m.name, 'Remote computer');
         this.grants = parseGrants(m.grants);
         this.screen ??= parseScreenState(m.screen);
+        this.canHandoff=m.handoff===1;
+        this.canAdmin=m.admin===1;
         this.liveView = m.liveView === 1;
         this.liveAudio = this.liveView && m.liveAudio === 1;
         this.history.begin(this.name);
@@ -132,11 +141,22 @@ export class PeerSession {
         case 'bye':
           link.close();
           break;
+        case 'repair':{
+          const pending=this.repairStatus;
+          if(this.owner&&(pending?.result==='requested'||pending?.result==='unconfirmed'&&Date.now()<this.repairLateUntil)&&m.turn===this.turn&&pending.ticket===m.ticket&&pending.repair===m.repair&&repairResult(m.result)){
+            this.repairLateUntil=0;
+            Object.assign(pending,receipt(pending.repair,m.result,m.exitCode,m.output));
+            this.history.repair(pending.repair,pending.result,pending.output,pending.command,pending.exitCode);
+          }
+          break;
+        }
         case 'control': {
           if (typeof m.local !== 'boolean' || typeof m.turn !== 'string' || m.turn.length !== 36)
             return link.close();
           this.turn = m.turn;
           this.owner = m.local;
+          if(!this.owner&&this.repairStatus?.result==='requested')this.repairStatus.result='unconfirmed';
+          if(!this.owner)this.repairLateUntil=0;
           const screen = parseScreenState(m.screen);
           this.screen = this.owner ? 'off' : screen;
           const keep = screen === 'recording' && this.grants.view && this.recovery.state === 'live';
@@ -252,9 +272,17 @@ export class PeerSession {
   }
   async handle(req: LocalRequest | { kind: 'watch'; listen?:boolean }) {
     if (req.kind === 'session') {
-      const ms = req.waitMs ?? 0;
+      const yielding=req.handoff===true;
+      if((req.repair!==undefined||req.command!==undefined)&&(!yielding||!validRequest(req.repair,req.command)||!validReason(req.reason)||this.owner||this.waiters.size||!this.grants.terminal))throw Error('Choose one listed repair, or command with the exact command, plus a short reason and Run commands permission.')
+      if(req.repair===COMMAND&&!this.canAdmin)throw Error('The other computer needs Zoop 0.6.5 or Zoop Lab 0.7.0-dev.3 for admin commands. Nothing was sent.');
+      if(req.repair!==undefined&&(this.repairStatus?.result==='requested'||Date.now()<this.repairLateUntil))
+        throw Error('An earlier admin request is still with the owner. Check session repair. Nothing new was sent.');;
+      if(yielding && (!this.active || this.recovery.state!=='live' || req.waitMs!==undefined))
+        throw Error('Handoff needs an active remote session.');
+      if(yielding && !this.owner && !this.canHandoff)throw Error('Ask the owner to use Take control before private work.');
+      const ms = yielding ? 4000 : req.waitMs ?? 0;
       if (!Number.isInteger(ms) || ms < 0 || ms > 60000) throw Error('Invalid wait.');
-      if (ms && this.active && this.owner && this.recovery.state === 'live') {
+      if (ms && this.active && this.owner!==yielding && this.recovery.state === 'live') {
         if (this.waiters.size >= 16) throw Error('Too many waiting agents.');
         await new Promise<void>((resolve) => {
           const wake = () => {
@@ -264,14 +292,26 @@ export class PeerSession {
           };
           const timer = setTimeout(wake, ms);
           this.waiters.add(wake);
+          if(yielding){
+            if(req.repair)this.repairStatus={ticket:repairTicket(),repair:req.repair,...(req.command!==undefined?{command:req.command}:{}),result:'requested'};
+            this.link.send({t:'handoff',turn:this.turn,...(req.repair?{ticket:this.repairStatus!.ticket,repair:req.repair,...(req.command!==undefined?{command:req.command}:{}),reason:req.reason}:{})});
+          }
         });
+        if(yielding && (!this.active || !this.owner || this.recovery.state!=='live')){
+          if(req.repair!==undefined&&this.repairStatus?.result==='requested'&&!this.owner){
+            this.repairStatus.result='unconfirmed';
+            this.repairLateUntil=Date.now()+125000;
+            throw Error('Handoff not confirmed yet. The owner may still see the request for 2 minutes, so check session repair before asking again.');
+          }
+          throw Error('Handoff unconfirmed. Ask the owner to use Take control before private work.');
+        }
       }
       if (!this.active)
         return { connected: false, stage: this.closed ? 'lost' : this.transcript ? 'approval' : 'contacting' };
       if (this.recovery.state !== 'live') return { connected: false, stage: 'reconnecting' };
       return {
         connected: true,
-        helping: this.name,
+        helping: this.name,...(this.repairStatus?{repair:this.repairStatus}:{}),
         stage: this.owner ? 'owner-control' : 'ready',
         grants: this.owner ? NO_GRANTS : this.grants,
         screen: this.screen,
@@ -315,7 +355,7 @@ export class PeerSession {
     };
     const capture = async (raw: Record<string, unknown>) => {
       const step = parseEngineRequest({ ...raw, format: 'mp4' });
-      if (step.op !== 'visual' || !['photo', 'point', 'clip'].includes(step.action))
+      if (step.op !== 'visual' || !['photo', 'point', 'gesture', 'clip'].includes(step.action))
         throw Error('Invalid capture.');
       return receiveCapture(
         step,

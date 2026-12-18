@@ -26,17 +26,20 @@ export class OwnerPresence {
     const path = join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),
       process.platform==='win32'?'PairkitePoint.exe':'PairkitePoint');
     const child = this.child = spawn(path,['--presence'],{windowsHide:true,stdio:['pipe','pipe','ignore']});
+    let ready=false;
     const stopped = () => {
       if (this.child!==child) return;
       this.child=undefined;
       this.status(false);
+      // Never silently continue after a previously working monitor dies.
+      if(ready && this.enabled)this.yieldToOwner();
     };
     child.once('error', stopped);
     child.once('exit', stopped);
     child.stdin.on('error',()=>{});
     createInterface({input:child.stdout}).on('line',kind=>{
       if (this.child!==child) return;
-      if (kind==='ready') return this.status(true);
+      if (kind==='ready') {ready=true;return this.status(true);}
       if (kind!=='key' && kind!=='pointer') return;
       // Keep session controls and the owner's own command review usable.
       if (kind==='key' && BrowserWindow.getFocusedWindow()) return;

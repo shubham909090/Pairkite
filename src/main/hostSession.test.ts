@@ -244,8 +244,8 @@ test('waitFor retries the observation only and stops on first match',async()=>{
   assert.deepEqual(calls,[click,{...read,query:'Reviewed'},{...read,query:'Reviewed'}]);
 });
 
-test('an uncertain first delivery prevents any later step',async()=>{
-  const {session,calls}=setup(async()=>({ok:true,delivery:'unknown'}));
+for (const delivery of ['unknown','delivery_uncertain']) test(delivery+' prevents any later step',async()=>{
+  const {session,calls}=setup(async()=>({ok:true,delivery}));
   session.start('Pat',{interact:true});
   const click={op:'click',ref:'@abc:e1'};
   const reply=await session.handle({op:'batch',steps:[click,click]});

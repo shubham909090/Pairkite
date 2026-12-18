@@ -7,7 +7,7 @@ import type {VisualRequest} from '../shared/extra';
 import {screenLayout, desktopPoint, type ScreenLayout} from '../shared/screens';
 
 type WindowEntry={windowId:string;pid:number;app:string;title:string;focused?:boolean};
-type Frame={id:string;at:number;width:number;height:number;target?:WindowEntry};
+type Frame={id:string;at:number;width:number;height:number;visible:WindowEntry[];target?:WindowEntry};
 const key=()=>randomBytes(16).toString('hex');
 const PART=192*1024;
 export class Visual {
@@ -183,11 +183,12 @@ export class Visual {
     try{
       // A photo is bound to the foreground window, never a Pairkite window.
       // Recording has no input authority and doesn't need a window enumeration.
-      const win=r.action==='clip'?undefined:(await this.deps.windows()).find(w=>w.focused);
+      const visible=r.action==='clip'?[]:await this.deps.windows();
+      const win=visible.find(w=>w.focused);
       if(!valid())throw Error('Sharing stopped.');
       if(r.action==='photo' && r.windowId && win?.windowId!==r.windowId)
         throw Error('Focus the intended window first. No photo taken.');
-      if(r.action==='point'){
+      if((r.action==='point'||r.action==='gesture')){
         if(!this.deps.canPoint()||!prior||prior.id!==r.frame||Date.now()-prior.at>30000||r.x!>=prior.width||r.y!>=prior.height)
           throw Error('Enable Use your apps and take a fresh photo first.');
         if(!win || win.windowId!==prior.target?.windowId || win.pid!==prior.target.pid || win.app!==prior.target.app)
@@ -198,16 +199,33 @@ export class Visual {
         const timer=setTimeout(()=>done(null),20000);
         const done=(value:unknown)=>{clearTimeout(timer);this.pending=undefined;resolve(value);};
         this.pending={key:id,done};
-        this.deps.contents()?.send('visual:take',{id,action:r.action,format:r.format,seconds:r.seconds,x:r.x,y:r.y});
+        this.deps.contents()?.send('visual:take',{id,action:r.action,format:r.format,seconds:r.seconds,x:r.x,y:r.y,gesture:r.gesture,toX:r.toX,toY:r.toY});
       });
       if(!valid()||!data)throw Error('Screen sharing stopped or timed out.');
-      if(r.action==='point' && prior) {
+      if((r.action==='point'||r.action==='gesture') && prior) {
         if(data.match!==true)throw Error('The target changed. Take a new photo.');
         const path=join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),process.platform==='win32'?'PairkitePoint.exe':'PairkitePoint');
         if(!win)throw Error('No foreground window.');
         const position=desktopPoint(selected,r.x!,r.y!);
         const p=process.platform==='win32'?screen.dipToScreenPoint(position):position;
         const args=[win.windowId.slice(2),win.pid,p.x,p.y].map(String);
+        if(r.action==='gesture'){
+          args.push(r.gesture!);
+          if(r.gesture==='drag'||r.gesture==='drop'){
+            const tile=selected.tiles.find(t=>r.x!>=t.x && r.x!<t.x+t.width);
+            if(!tile||r.toX!<tile.x||r.toX!>=tile.x+tile.width)throw Error('Drag within one display.');
+            const end=desktopPoint(selected,r.toX!,r.toY!);
+            const drop=process.platform==='win32'?screen.dipToScreenPoint(end):end;
+            args.push(String(drop.x),String(drop.y));
+            if(r.gesture==='drop'){
+              const target=visible.find(w=>w.windowId===r.targetWindowId);
+              const before=prior.visible.find(w=>w.windowId===r.targetWindowId);
+              if(!target||target===win||!before||target.pid!==before.pid||target.app!==before.app)
+                throw Error('Destination changed. Show both windows and take a fresh photo.');
+              args.push(target.windowId.slice(2),String(target.pid));
+            }
+          }
+        }
         await new Promise<void>((resolve,reject)=>{
           this.job=execFile(path,r.text?[...args,'1']:args,{timeout:4000,windowsHide:true},err=>{
             if(!err)return resolve();
@@ -234,7 +252,7 @@ export class Visual {
         const {width,height}=data;
         if(bytes.length>600000||![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=1920))throw Error('Invalid photo size.');
         if(width!==selected.width || height!==selected.height)throw Error('Display size changed. Share screens again.');
-        this.frame={id,at:Date.now(),width,height,target:win};
+        this.frame={id,at:Date.now(),width,height,visible,target:win};
         return {ok:true,frame:id,width,height,clickable:this.deps.canPoint() && !!win,
           ...(win?{windowId:win.windowId}:{}),data:bytes.toString('base64')};
       }

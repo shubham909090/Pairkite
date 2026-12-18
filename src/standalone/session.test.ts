@@ -111,3 +111,100 @@ test('CLI watch requests audio only with negotiated support and a listener', asy
     assert.equal(history.read(history.current!).media.length,0);
   }
 });
+
+test('agent handoff requires a supported host and a confirmed private turn, never resumes remotely', async (t) => {
+  const legacy=fixture(t);
+  legacy.send(legacy.welcome);
+  const request={kind:'session',handoff:true} as const;
+  await assert.rejects(legacy.peer.handle(request),/Take control/);
+  assert.equal(legacy.sent.length,1);
+  const {peer,send,welcome,sent}=fixture(t);
+  send({...welcome,handoff:1});
+  const pending=peer.handle(request);
+  assert.equal(sent.at(-1)?.t,'handoff');
+  const turn=crypto.randomUUID();
+  send({t:'control',turn,local:true});
+  assert.equal(((await pending) as any).stage,'owner-control');
+  assert.equal(((await peer.handle(request)) as any).stage,'owner-control');
+  await assert.rejects(peer.handle({kind:'engine',request:{op:'windows'}}));
+  assert.equal(sent.length,2);
+  const returned=crypto.randomUUID();
+  send({t:'control',turn:returned,local:false});
+  const second=peer.handle(request);
+  assert.deepEqual(sent.at(-1),{t:'handoff',turn:returned});
+  peer.stop();
+  await assert.rejects(second,/unconfirmed/);
+});
+test('one repair request pauses work and accepts one matching result without storing the reason',async t=>{
+  const {peer,send,welcome,sent,history}=fixture(t);
+  send({...welcome,handoff:1,grants:{terminal:true}});
+  const request={kind:'session',handoff:true,repair:'flush-dns',reason:'Private reason'} as const;
+  await assert.rejects(peer.handle({...request,repair:'other'}));
+  const pending=peer.handle(request);
+  const turn=crypto.randomUUID(),ticket=sent.at(-1)?.ticket;
+  send({t:'control',turn,local:true});
+  assert.equal((await pending as any).repair.result,'requested');
+  send({t:'repair',turn,ticket:'bad',repair:'flush-dns',result:'done'});
+  assert.equal((await peer.handle({kind:'session'}) as any).repair.result,'requested');
+  send({t:'repair',turn,ticket,repair:'flush-dns',result:'declined'});
+  send({t:'repair',turn,ticket,repair:'flush-dns',result:'done'});
+  assert.equal((await peer.handle({kind:'session'}) as any).repair.result,'declined');
+  const log=JSON.stringify(history.read(history.current!));
+  assert.match(log,/flush-dns/);
+  assert.doesNotMatch(log,/Private reason/);
+});
+
+test('the repair receipt uses a known exit summary and never logs arbitrary peer text',async t=>{
+  const {peer,send,welcome,sent,history}=fixture(t);
+  send({...welcome,handoff:1,grants:{terminal:true}});
+  const pending=peer.handle({kind:'session',handoff:true,repair:'check-disk',reason:'Check volume'});
+  const turn=crypto.randomUUID(),ticket=sent.at(-1)?.ticket;
+  send({t:'control',turn,local:true});
+  await pending;
+  send({t:'repair',turn,ticket,repair:'check-disk',result:'done',output:'untrusted text'});
+  const status=(await peer.handle({kind:'session'}) as any).repair;
+  assert.equal(status.exitCode,0);
+  assert.match(status.output,/disk verification/);
+  const log=JSON.stringify(history.read(history.current!));
+  assert.match(log,/disk verification/);
+  assert.doesNotMatch(log,/untrusted text/);
+});
+
+test('an admin command reaches the owner verbatim and its real result comes back once',async t=>{
+  const {peer,send,welcome}=fixture(t);
+  const request={kind:'session',handoff:true,repair:'command',command:'Restart-Service -Name Spooler',reason:'Print queue stuck'} as const;
+  send({...welcome,handoff:1,grants:{terminal:true}});
+  await assert.rejects(peer.handle(request),/0\.6\.5/);
+  await assert.rejects(peer.handle({...request,command:undefined}));
+  await assert.rejects(peer.handle({...request,repair:'flush-dns'}));
+  peer.stop();
+  const next=fixture(t);
+  next.send({...next.welcome,handoff:1,admin:1,grants:{terminal:true}});
+  const pending=next.peer.handle(request);
+  const handoff=next.sent.at(-1)!,turn=crypto.randomUUID();
+  assert.equal(handoff.command,'Restart-Service -Name Spooler');
+  next.send({t:'control',turn,local:true});
+  await pending;
+  await assert.rejects(next.peer.handle(request));
+  next.send({t:'repair',turn,ticket:handoff.ticket,repair:'command',result:'done',exitCode:1,output:'Access denied\r\n'});
+  next.send({t:'repair',turn,ticket:handoff.ticket,repair:'command',result:'done',exitCode:0,output:'replayed'});
+  const status=(await next.peer.handle({kind:'session'}) as any).repair;
+  assert.deepEqual([status.result,status.exitCode,status.output,status.command],['done',1,'Access denied\n','Restart-Service -Name Spooler']);
+  const log=JSON.stringify(next.history.read(next.history.current!));
+  assert.match(log,/Admin command · owner approved · exit 1 · Restart-Service/);
+  assert.doesNotMatch(log,/replayed|Print queue stuck/);
+});
+
+test('a late handoff acknowledgement still records the owner decision once',async t=>{
+  const {peer,send,welcome,sent}=fixture(t);
+  send({...welcome,handoff:1,admin:1,grants:{terminal:true}});
+  const request={kind:'session',handoff:true,repair:'command',command:'whoami',reason:'Check account'} as const;
+  await assert.rejects(peer.handle(request),/not confirmed yet/);
+  const ticket=sent.at(-1)!.ticket,turn=crypto.randomUUID();
+  assert.equal((await peer.handle({kind:'session'}) as any).repair.result,'unconfirmed');
+  await assert.rejects(peer.handle(request),/still with the owner/);
+  send({t:'control',turn,local:true});
+  send({t:'repair',turn,ticket,repair:'command',result:'done',exitCode:0,output:'host\\owner'});
+  const status=(await peer.handle({kind:'session'}) as any).repair;
+  assert.deepEqual([status.result,status.output],['done','host\\owner']);
+});

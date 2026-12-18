@@ -4,6 +4,7 @@
 // operations per window. Ending a session or withdrawing a permission cancels
 // older work before it can reach a later session.
 
+import {runFlow} from './flow';
 import { ownerHint, privateSearch } from '../shared/privateInput';
 import { isTabNavigation } from '../shared/navigation';
 import {
@@ -33,8 +34,8 @@ export interface Activity {
 }
 
 export interface HostSessionDeps {
-  createEngine(): Engine;
-  extra?(request: Extract<EngineRequest,{op:'shell'|'visual'}>): Promise<unknown>;
+  createEngine(allowForeground:(id:string)=>boolean): Engine;
+  extra?(request: Extract<EngineRequest,{op:'shell'|'visual'|'web'}>): Promise<unknown>;
   resetExtra?(handoff?:'hold'|'return'|'held'):void;
   running?(activity:string):void;
   onActivity(activity: Activity): void;
@@ -196,7 +197,7 @@ export class HostSession {
     } catch (error) {
       return Promise.resolve({ ok: false, error: error instanceof ProtocolError ? error.message : 'Invalid request' });
     }
-    if (GRANT_FOR_OP[request.op] === 'interact' || (request.op==='visual' && (request.action==='point'||request.action==='photo'))) {
+    if ((request.op!=='web' && GRANT_FOR_OP[request.op] === 'interact') || (request.op==='visual' && ((request.action==='point'||request.action==='gesture')||request.action==='photo'))) {
       // Native pointer actions are outside the accessibility engine's input lock.
       const task = this.inputQueue.then(() => this.process(request, generation, serial));
       this.inputQueue = task.catch(() => undefined);
@@ -231,6 +232,20 @@ export class HostSession {
     if (generation !== this.generation) return refuse('The session changed before this could run. Nothing was done.');
     if (!this.grants[grant]) return refuse(`The person you are helping has not allowed "${grant}".`);
 
+    if(request.op==='flow'){
+      const result=await runFlow(request,async step=>{
+        const reply=await this.process(step,generation,serial);
+        if(step.op==='snapshot'&&(this.blockAllFallbacks||this.privateWindows.has(step.windowId)))
+          return {ok:false,error:ownerHint};
+        return reply;
+      },this.cancellation.promise,stale,()=>{
+        const active=this.engine;
+        this.engine=undefined;
+        active?.close();
+      });
+      if(stale())return refuse('Flow interrupted. Do not replay.');
+      return {ok:true,result};
+    }
     if (request.op === 'batch') {
       // An older helper might skip preflight. Reject known stale sequences
       // before sending even the first shortcut to the real desktop.
@@ -295,7 +310,7 @@ export class HostSession {
         if (!reply.ok) return {ok:false, error:'Step ' + (results.length+1) + ' failed after ' + results.length +
           ' completed. Later steps skipped. Check state before retrying. ' + reply.error};
         const state=reply.result as {identityChanged?:boolean; delivery?:string};
-        if ((state?.identityChanged || state?.delivery==='unknown') && results.length+1 < request.steps.length)
+        if ((state?.identityChanged || (state?.delivery==='unknown'||state?.delivery==='delivery_uncertain')) && results.length+1 < request.steps.length)
           return {ok:false,error:'Uncertain outcome at step '+(results.length+1)+'. Later actions skipped. List windows again.'};
         const grouped=(reply.result as {navigationResults?:unknown[]})?.navigationResults;
         if (group.length>1 && Array.isArray(grouped) && grouped.length===group.length) {
@@ -306,10 +321,12 @@ export class HostSession {
       return {ok:true,result:{ok:true, results, hostMs:Math.round(performance.now()-started)}};
     }
 
+    if(request.op==='visual' && request.gesture==='drop' && (this.blockAllFallbacks ||
+       !request.targetWindowId || this.privateWindows.has(request.targetWindowId)))return refuse(ownerHint);
     if (request.op==='visual' && request.action==='photo' && request.windowId &&
         (this.blockAllFallbacks || this.privateWindows.has(request.windowId))) return refuse(ownerHint);
     if (request.op==='shell' && !this.grants.terminalSession) return refuse('An interactive terminal needs Run commands for this session.');
-    if (request.op==='visual' && request.action==='point' && !this.grants.interact) return refuse('Visual clicks require Use your apps.');
+    if (request.op==='visual' && (request.action==='point'||request.action==='gesture') && !this.grants.interact) return refuse('Visual clicks require Use your apps.');
     const terminal=request.op==='terminal'||request.op==='shell';
     const token=Symbol();
     const cancelled = this.cancellation.promise;
@@ -319,10 +336,10 @@ export class HostSession {
         this.deps.running?.(summary);
       }
       let task:Promise<unknown>;
-      if (request.op==='shell'||request.op==='visual') {
+      if (request.op==='web'||request.op==='shell'||request.op==='visual') {
         if (!this.deps.extra) return refuse('Update the host to use this tool.');
         task=this.deps.extra(request);
-      } else task=(this.engine ??= this.deps.createEngine()).run(request,keys);
+      } else task=(this.engine ??= this.deps.createEngine(id => !this.blockAllFallbacks && !this.privateWindows.has(id))).run(request,keys);
       const outcome = await Promise.race([task, cancelled]);
       if (outcome === 'cancelled' || stale() || !this.grants[grant]) {
         return refuse(
@@ -336,10 +353,10 @@ export class HostSession {
       const failure = engineFailure(outcome);
       if (request.op === 'snapshot') {
         const read = outcome as { ownerInputRequired?: boolean; complete?: boolean; identityUnproven?: boolean; controls?: unknown[]; omittedControls?: number };
-        if (privateSearch(request.query) || read?.ownerInputRequired === true) {
+        if (privateSearch(request.query) || privateSearch(request.role) || read?.ownerInputRequired === true) {
           if (this.privateWindows.size < 128) this.privateWindows.add(request.windowId);
           else if (!this.privateWindows.has(request.windowId)) this.blockAllFallbacks = true;
-        } else if (!failure && read?.complete === true && !read.identityUnproven &&
+        } else if (!request.query && !request.role && !request.interactive && !failure && read?.complete === true && !read.identityUnproven &&
                    !read.omittedControls && read.controls?.length) {
           this.privateWindows.delete(request.windowId);
         }

@@ -430,7 +430,7 @@ export function initVisual(api:HarborApi) {
       if(switching)throw Error('Audio changing');
       if(resuming)await resuming;
       if(held||current!==epoch)return;
-      if(req.action==='photo' || req.action==='point')await refresh();
+      if(req.action==='photo' || (req.action==='point'||req.action==='gesture'))await refresh();
       if(current!==epoch)return;
       if(req.action==='photo'){
         const c=frame();
@@ -442,8 +442,10 @@ export function initVisual(api:HarborApi) {
         if(!blob)throw Error();
         result={bytes:new Uint8Array(await blob.arrayBuffer()),width:c.width,height:c.height};
         if(current===epoch)last=c;
-      }else if(req.action==='point'&&previous){
-        result={match:same(previous,frame(),req.x,req.y)};
+      }else if((req.action==='point'||req.action==='gesture')&&previous){
+        const currentFrame=frame();
+        result={match:same(previous,currentFrame,req.x,req.y) &&
+          ((req.gesture!=='drag'&&req.gesture!=='drop')||same(previous,currentFrame,req.toX,req.toY))};
       }else if(req.action==='clip'){
         result={bytes:await clip(req.seconds,req.format==='mp4')};
       }

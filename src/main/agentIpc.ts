@@ -14,6 +14,7 @@ export interface Endpoint {
   path: string;
   token: string;
   pid: number;
+  reuse?:1;
 }
 
 export type IpcHandler = (request: unknown) => Promise<unknown>;
@@ -152,6 +153,7 @@ function safeWrite(socket: net.Socket, payload: Record<string, unknown>, end = f
 }
 
 export class AgentIpcServer {
+  private sockets=new Set<net.Socket>();
   private server: net.Server | undefined;
   private endpoint: Endpoint | undefined;
 
@@ -165,7 +167,7 @@ export class AgentIpcServer {
     const endpoint: Endpoint = {
       path: newEndpointPath(this.userDataDir),
       token: randomBytes(32).toString('hex'),
-      pid: process.pid,
+      pid: process.pid, reuse:1,
     };
     const server = net.createServer((socket) => this.accept(socket, endpoint.token));
     await new Promise<void>((resolve, reject) => {
@@ -188,6 +190,7 @@ export class AgentIpcServer {
 
   stop(): void {
     this.server?.close();
+    for(const s of this.sockets)s.destroy();
     this.server = undefined;
     if (!this.endpoint) return;
     try {
@@ -201,6 +204,8 @@ export class AgentIpcServer {
   }
 
   private accept(socket: net.Socket, token: string): void {
+    this.sockets.add(socket);
+    socket.once('close',()=>this.sockets.delete(socket));
     socket.on('error', () => socket.destroy());
     lines(socket, (line) => {
       // Nothing a local client sends may crash this process.
@@ -247,7 +252,32 @@ export function readEndpoint(userDataDir: string): Endpoint {
   }
 }
 
-/** One request per connection keeps the client trivial and failure modes obvious. */
+// A checked-out channel has exactly one request in flight. Never retry an
+// uncertain write. Legacy endpoints still receive one connection per call.
+const idle=new Map<net.Socket,{path:string;until:number;detach:()=>void}>();
+let sequence=0;
+function checkout(path:string){
+  for(const [socket,item] of idle){
+    if(item.path!==path)continue;
+    item.detach();
+    if(socket.readable&&socket.writable&&!socket.destroyed&&item.until>performance.now())return socket.ref();
+    socket.destroy();
+  }
+}
+function park(socket:net.Socket,path:string){
+  if(idle.size>=4||socket.destroyed||!socket.readable||!socket.writable)return socket.destroy();
+  const drop=()=>{detach();socket.destroy()};
+  const timer=setTimeout(drop,2500).unref();
+  function detach(){
+    clearTimeout(timer);
+    idle.delete(socket);
+    for(const event of ['end','close','error','data'])socket.off(event,drop);
+  }
+  for(const event of ['end','close','error','data'])socket.once(event,drop);
+  idle.set(socket,{path,until:performance.now()+2500,detach});
+  socket.unref();
+}
+
 export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs?: number): Promise<unknown> {
   // Session is a local status lookup. Never wait through a blocked OS dialog
   // as if this were a terminal command awaiting a person's decision.
@@ -256,7 +286,11 @@ export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs?: n
   const extra = typeof wait==='number' && Number.isInteger(wait) && wait>0 && wait<=60000 ? wait : 0;
   const deadline = timeoutMs ?? (session ? 5000 + extra : 15 * 60 * 1000);
   return new Promise((resolve, reject) => {
-    const socket = net.connect(endpoint.path);
+    const id=endpoint.reuse===1?++sequence:1;
+    const line=JSON.stringify({id,token:endpoint.token,request})+'\n';
+    const cached=endpoint.reuse===1?checkout(endpoint.path):undefined;
+    const socket=cached??net.connect(endpoint.path);
+    let done=false;
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error(session
@@ -265,25 +299,31 @@ export function callAgentIpc(endpoint: Endpoint, request: unknown, timeoutMs?: n
           ', then check the session again. Connection status is unknown.'
         : 'Timed out waiting for Pairkite.'));
     }, deadline);
-    const finish = (fn: () => void) => {
+    const finish = (fn: () => void, reuse=false) => {
+      if(done)return;
+      done=true;
       clearTimeout(timer);
-      socket.destroy();
+      if(reuse&&endpoint.reuse===1){
+        for(const event of ['connect','data','error','close'])socket.removeAllListeners(event);
+        park(socket,endpoint.path);
+      }else socket.destroy();
       fn();
     };
     socket.on('error', (error: NodeJS.ErrnoException) =>
       finish(() => reject(['ENOENT', 'ECONNREFUSED'].includes(error.code ?? '') ? new IpcUnavailableError(NOT_RUNNING) : error)),
     );
-    socket.on('connect', () => socket.write(`${JSON.stringify({ id: 1, token: endpoint.token, request })}\n`));
+    if(!cached)socket.once('connect',()=>socket.write(line));
     lines(socket, (line) => {
       try {
-        const reply = JSON.parse(line) as { ok?: unknown; result?: unknown; error?: unknown } | null;
-        if (!reply || typeof reply !== 'object') throw new Error('Pairkite sent an unreadable reply.');
+        const reply = JSON.parse(line) as { id?:unknown; ok?: unknown; result?: unknown; error?: unknown } | null;
+        if (!reply || typeof reply !== 'object'||reply.id!==id) throw new Error('Pairkite sent an unreadable reply.');
         const error = typeof reply.error === 'string' && reply.error ? reply.error : 'Request failed';
-        finish(() => (reply.ok === true ? resolve(reply.result) : reject(new Error(error))));
+        finish(() => (reply.ok === true ? resolve(reply.result) : reject(new Error(error))),reply.ok===true);
       } catch (error) {
         finish(() => reject(error));
       }
-    }, 32*1024*1024); // Native multi-window results may exceed the request limit.
+    }, 32*1024*1024);
+    if(cached)socket.write(line); // Native multi-window results may exceed the request limit.
     socket.on('close', () => finish(() => reject(new Error('Pairkite closed the connection.'))));
   });
 }

@@ -1,3 +1,7 @@
+import {COMMAND,validReason,validRequest,receipt,result as repairResult,type Repair} from '../shared/repairs';
+import {runRepair,runCommand} from './repair';
+import {WebLanes} from './web';
+import {ParcelSink} from './parcel';
 import { LocalDesktop } from './localDesktop';
 import { Internet } from './internet';
 import { OwnerPresence } from './ownerPresence';
@@ -214,6 +218,7 @@ function runDesktopApp(): void {
   let projectFolder: string | undefined;
   let folderEpoch=0;
   let pickingFolder=false;
+  let repairing=false;
   function clearProject(){folderEpoch++;projectFolder=undefined;}
   let running='';
   let internet:Internet|undefined;
@@ -232,7 +237,13 @@ function runDesktopApp(): void {
   }
   handle('internet:write',(id:string,data:string)=>{if(internet&&id===internet.id)internet.write(data)});
   handle('internet:close',(id:string)=>{if(internet&&id===internet.id)internet.close()});
+  const web=new WebLanes();
+  const parcels=new ParcelSink();
+  app.on("will-quit",()=>{web.stop();parcels.cancel()});
   let hostTurn: string | undefined;
+  let repairStatus:{ticket:string;repair:string;command?:string;result:string;exitCode?:number;output?:string}|undefined;
+  // A handoff acknowledged after the 4 s wait can still reach the owner's panel, which stays open for 2 minutes.
+  let repairLateUntil=0;
   let helperTurn: string | undefined;
   let ownerHasControl = false;
   let lastScreen:ScreenState='off';
@@ -256,8 +267,10 @@ function runDesktopApp(): void {
     }
   });
   const hostSession:HostSession = new HostSession({
-    extra:async req=>req.op==='shell'?terminal.run(req,projectFolder):visual.run(req),
+    extra:async req=>req.op==='web'?web.run(req):req.op==='shell'?terminal.run(req,projectFolder):visual.run(req),
     resetExtra:handoff=>{
+      if(handoff!=='return'){web.stop();send('host:webOff');}
+    parcels.cancel();
       running='';
       terminal.close();
       send('host:running','');
@@ -265,7 +278,7 @@ function runDesktopApp(): void {
       else if(handoff!=='held')visual.handoff(handoff==='hold');
     },
     running:summary=>{running=summary;send('host:running',summary);updateBanner();},
-    createEngine: () => {
+    createEngine: (allowForeground) => {
       const native = locateNativeBinary({
         platform: process.platform,
         arch: process.arch,
@@ -274,7 +287,7 @@ function runDesktopApp(): void {
       Object.assign(process.env, native.env);
       // Pairkite's own windows (approval, permissions, banner) must never be driven remotely.
       const protectedPids = app.getAppMetrics().map((metric) => metric.pid);
-      return createEngine({ launchInstalled, project:()=>projectFolder,
+      return createEngine({ allowForeground, launchInstalled, project:()=>projectFolder,
         quitHelper:process.platform==='darwin'?path.join(__dirname.replace(/app\.asar([\\/])/,'app.asar.unpacked$1'),'PairkitePoint'):undefined, binary: native.binary, confirmCommand, protectedPids });
     },
     onActivity: (activity) => send('host:activity', activity),
@@ -405,6 +418,7 @@ function runDesktopApp(): void {
     const wasActive = hostSession.isActive;
     internet?.close();
     hostTurn = undefined;
+    parcels.cancel();
     hostSession.end();
     commandPrompt.cancel();
     hostInvite?.cancel();
@@ -451,6 +465,9 @@ function runDesktopApp(): void {
       archive(store=>store.end());
     }
     helperTurn = undefined;
+    repairStatus=undefined;
+    repairLateUntil=0;
+    parcels.cancel();
     ownerHasControl = false;
     helperKey = undefined;
     helperKeyDevice = undefined;
@@ -503,9 +520,16 @@ function runDesktopApp(): void {
     const guide = `${GUIDE_URI} (or --cli guide)`;
     if(local?.kind==='history')return getHistory().forAgent(local.offset);
     if (local?.kind === 'session') {
-      const ms = local.waitMs ?? 0;
+      const yielding=local.handoff===true;
+      if((local.repair!==undefined||local.command!==undefined) && (!yielding||!validRequest(local.repair,local.command)||!validReason(local.reason)||!helper.grants.terminal||
+         ownerHasControl||handbackWaiters.size))throw Error('Choose one listed repair, or command with the exact command, plus a short reason during a session with Run commands.');
+      if(local.repair!==undefined&&(repairStatus?.result==='requested'||Date.now()<repairLateUntil))
+        throw Error('An earlier admin request is still with the owner. Check remote_session().repair. Nothing new was sent.');
+      if(yielding && (!helper.connected || helper.reconnecting || local.waitMs!==undefined))
+        throw Error('Handoff needs an active remote session. Check remote_session.');
+      const ms = yielding ? 4000 : local.waitMs ?? 0;
       if (!Number.isInteger(ms) || ms < 0 || ms > 60000) throw Error('Wait must be 0–60000 ms.');
-      if (ms && helper.connected && !helper.reconnecting && ownerHasControl) {
+      if (ms && helper.connected && !helper.reconnecting && ownerHasControl!==yielding) {
         if (handbackWaiters.size >= 16) throw Error('Too many waiting agents.');
         await new Promise<void>(resolve => {
           function release() {
@@ -515,17 +539,32 @@ function runDesktopApp(): void {
           }
           const timer = setTimeout(release, ms);
           handbackWaiters.add(release);
+          if(yielding){
+            if(local.repair)repairStatus={ticket:randomUUID(),repair:local.repair,...(local.command!==undefined?{command:local.command}:{}),result:'requested'};
+            send('helper:handoff',{turn:helperTurn,repair:local.repair,command:local.command,reason:local.reason,ticket:local.repair?repairStatus?.ticket:undefined});
+          }
         });
+        if(yielding && (!ownerHasControl || !helper.connected || helper.reconnecting))
+        {
+          if(local.repair!==undefined&&repairStatus?.result==='requested'&&!ownerHasControl){
+            repairStatus.result='unconfirmed';
+            repairLateUntil=Date.now()+125000;
+          }
+          throw Error(local.repair!==undefined
+            ? 'Handoff not confirmed yet. The owner may still see the request for 2 minutes, so check remote_session().repair before asking again.'+
+              (local.repair===COMMAND?' An older Zoop on the other computer cannot show admin commands. It needs Zoop 0.6.5 or Zoop Lab 0.7.0-dev.3.':'')
+            : 'Handoff unconfirmed. Check the session and ask the owner to use Take control before private work.');
+        }
       }
       if (helper.connected && helper.reconnecting) {
         return { connected: false, stage: 'reconnecting', hint: helperStageHint('reconnecting'), guide };
       }
       if (helper.connected && ownerHasControl) return {
-        connected:true, stage:'owner-control', grants:{...NO_GRANTS}, helping:helper.hostName,
+        connected:true, repair:repairStatus, stage:'owner-control', grants:{...NO_GRANTS}, helping:helper.hostName,
         hint:'The owner has control. Wait until they give it back. Recheck permissions, then take fresh snapshots. Never replay actions.'
       };
       return helper.connected
-        ? { connected: true, helping: helper.hostName, grants: helper.grants, screen: helper.screen }
+        ? { connected: true, repair:repairStatus, helping: helper.hostName, grants: helper.grants, screen: helper.screen }
         : helperStage
           ? { connected: false, stage: helperStage, hint: helperStageHint(helperStage), guide }
           : { connected: false, hint: DISCONNECTED_HINT, guide };
@@ -556,14 +595,14 @@ function runDesktopApp(): void {
         pending.set(id, { resolve, timer });
         send('helper:request', { id, request: parsed, turn: helperTurn });
       });
-      if(parsed.op!=='visual'||parsed.action==='point'||!response.ok)
+      if(parsed.op!=='visual'||(parsed.action==='point'||parsed.action==='gesture')||!response.ok)
         archive(store=>store.record(sessionId,parsed,response.ok,response.ok?response.result:undefined,Math.round(performance.now()-start),agent));
       if (!response.ok) throw new Error(response.error);
       return response.result;
     }
     async function capture(raw:Record<string,unknown>){
       const request=parseEngineRequest({...raw,format:'mp4'});
-      if(request.op!=='visual'||!['photo','point','clip'].includes(request.action))throw Error('Invalid capture request');
+      if(request.op!=='visual'||!['photo','point','gesture','clip'].includes(request.action))throw Error('Invalid capture request');
       const response=await sendEngineRequest(request);
       if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
       const stored=await receiveCapture(request,response,()=>getHistory().mediaDir(sessionId),async step=>{
@@ -571,7 +610,7 @@ function runDesktopApp(): void {
         if(epoch!==helperEpoch)throw Error('Session changed. Capture discarded.');
         return result;
       },true);
-      if(request.action!=='point')archive(store=>store.record(sessionId,request,true,undefined,undefined,agent));
+      if(request.action!=='point'&&request.action!=='gesture')archive(store=>store.record(sessionId,request,true,undefined,undefined,agent));
       if(request.action==='photo'&&raw.savePhoto!==true&&stored&&typeof stored==='object')
         Reflect.deleteProperty(stored,'path');
       return stored;
@@ -779,6 +818,15 @@ function runDesktopApp(): void {
     if(!history)throw Error('History unavailable. Check storage permissions.');
     return history;
   }
+  handle('files:save',(data:unknown,turn:unknown)=>{
+    const allowed=(hostSession.isActive && hostSession.ownerControl && !hostSession.isPaused && turn===hostTurn) ||
+      (helper.connected && !helper.reconnecting && ownerHasControl && turn===helperTurn);
+    if(!allowed || typeof turn!=='string'||turn.length!==36){
+      parcels.cancel();
+      throw Error('Transfer unavailable');
+    }
+    return parcels.write(data,turn,app.getPath('downloads'));
+  });
   handle('history:list',()=>getHistory().list());
   // The standalone CLI owns its own archive and lock. Only offer a folder
   // shortcut when it exists, never claim or clean up that profile here.
@@ -826,8 +874,9 @@ function runDesktopApp(): void {
     : {ok:false, error:'Control changed. Nothing was sent. Update both apps and check the session.'});
   function changeControl(local:unknown) {
     if (!hostSession.isActive || typeof local!=='boolean' || hostSession.ownerControl===local) return;
-    if (!local && (hostSession.isPaused || pickingFolder)) return;
+    if (!local && (hostSession.isPaused || pickingFolder || repairing)) return;
     hostTurn = randomUUID();
+    parcels.cancel();
     hostSession.takeControl(local);
     if(device){
       if(visual.consent==='recording')recording.handoff(local);
@@ -838,10 +887,38 @@ function runDesktopApp(): void {
     updateBanner();
     send('host:controlChanged', {local,turn:hostTurn,screen:visual.consent});
   }
+  handle('helper:receipt',(ticket:string,repair:string,result:unknown,turn:string,exitCode?:unknown,output?:unknown)=>{
+    if(!helper.connected||!ownerHasControl||turn!==helperTurn||!repairStatus||repairStatus.ticket!==ticket||
+       repairStatus.repair!==repair||!repairResult(result)||
+       !(repairStatus.result==='requested'||repairStatus.result==='unconfirmed'&&Date.now()<repairLateUntil))return;
+    repairLateUntil=0;
+    Object.assign(repairStatus,receipt(repair,result,exitCode,output));
+    getHistory().repair(repair,repairStatus.result,repairStatus.output,repairStatus.command,repairStatus.exitCode);
+  });
+  handle('host:repair',async(id:unknown,token:string,command?:unknown)=>{
+    if(!validRequest(id,command)||token!==hostTurn||!hostSession.currentGrants.terminal)throw Error('Repair unavailable.');
+    if(!hostSession.ownerControl||hostSession.isPaused||repairing||!mainWindow?.isFocused())throw Error('Take control first.');
+    const turn=hostTurn;
+    repairing=true;
+    try{
+      if(id===COMMAND)return await runCommand(command as string);
+      await runRepair(id as Exclude<Repair,typeof COMMAND>);
+      if(turn!==hostTurn||!hostSession.ownerControl)throw Error('Control changed.');
+      return true;
+    }finally{repairing=false}
+  });
+  handle('host:web',(site:unknown)=>{
+    if(!mainWindow?.isFocused()||!hostSession.ownerControl||hostSession.isPaused||!hostSession.currentGrants.interact)throw Error('Take control and enable Use your apps first.');
+    web.enable(site);
+    return true;
+  });
   handle('host:control',changeControl,true);
   handle('helper:control', (local:unknown, turn:unknown, screen:unknown) => {
     if (!helper.connected || typeof local!=='boolean' || typeof turn!=='string' || turn.length!==36) return;
+    if(!local&&repairStatus?.result==='requested')repairStatus.result='unconfirmed';
+    if(!local)repairLateUntil=0;
     helperTurn = turn;
+    parcels.cancel();
     ownerHasControl = local;
     const state=parseScreenState(screen);
     helper.screen=local || helper.reconnecting ? 'off' : state;

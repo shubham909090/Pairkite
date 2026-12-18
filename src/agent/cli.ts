@@ -1,3 +1,5 @@
+import {COMMAND,isRepair,validCommand,validReason} from '../shared/repairs';
+import {webRequest} from '../shared/web';
 // `Pairkite --cli <command> [args]` for agents and people who prefer a shell
 // over MCP. Prints JSON on stdout (markdown for `guide`); exits non-zero on failure.
 
@@ -18,20 +20,26 @@ export const CLI_USAGE = `Zoop agent CLI
   --cli local <command>             only this computer, e.g. local windows --group
   --cli history [offset]            local session shared in History, even after disconnect
   --cli record start|status|stop     background video in History (also --cli local record)
+  --cli gesture hover|right|double <frame> <x> <y> | gesture drag <frame> <x> <y> <toX> <toY>\n  --cli gesture drop <frame> <x> <y> <toX> <toY> <destination-window-id>
   --cli photo [windowId] | clip [seconds] | point <frame> <x> <y> [text]   Share screens required
   --cli shell open | shell <line|read|interrupt|close> <id> [text]
   --cli launch <installed app name>  open an app, then list windows
   --cli window quit <windowId> "<exact app name>"  Mac only, check confirmed before reporting success
   --cli window <action> <windowId>  focus, minimize or restore one window
   --cli surface <name>              open start-menu, taskbar or notification-center
-  --cli batch focus w-1 press w-1 ctrl+l find w-1 Address   one trip, up to 12 steps
+  --cli web 1..4 open|read|close|click ELEMENT|fill ELEMENT TEXT   isolated Chrome\n  --cli desk <focus-id> [minimize-id...]   organize explicit windows, then list them
+  --cli tab <browser-id> <cmd|ctrl> <1-9> [expected text]   switch and inspect in one trip
+  --cli flow '<JSON array>'         resolve labels on the device, 1–12 scoped steps\n  --cli batch focus w-1 press w-1 ctrl+l find w-1 Address   one trip, up to 12 steps
   --cli batch click REF wait-for w-1 "Ready"   repeat reads only, never actions
   --cli batch '<JSON array>' [--wait-for TEXT]   same queue, optional final snapshot
   --cli press <windowId> <combo>    send a shortcut to one app instance
   --cli scroll <ref> <direction> [amount]   up/down/left/right, 1–30
-  --cli right-click <ref>           open a control's context menu
+  --cli control toggle|check|uncheck|expand|collapse|select REF [OPTION]   native control\n  --cli right-click <ref>           open a control's context menu
   --cli guide                       how to use Pairkite safely (markdown; offline)
   --cli wait                       wait up to 25 seconds for handback
+  --cli admin flush-dns|start-printing|stop-printing|restart-printing|check-disk REASON    ask the owner once
+  --cli admin command "EXACT COMMAND" REASON    owner approves this exact admin command once
+  --cli handoff                     pause all agents and return control to the owner
   --cli session                     connection, remote person and granted permissions
   --cli status                      remote desktop status              (view)
   --cli windows [--app A] [--title T] [--group]
@@ -117,6 +125,11 @@ function shortBatch(args: string[]): LocalRequest {
       case 'focus': case 'restore': case 'minimize':
         steps.push({op:'window', action:op, windowId:take()}); break;
       case 'press': steps.push({op, windowId:take(), key:take()}); break;
+      case 'control': {
+        const action=take(),ref=take();
+        steps.push({op,action,ref,...(action==='select'?{option:take()}:{})});
+        break;
+      }
       case 'click': case 'right-click':
         steps.push({op:op === 'click' ? op : 'rightClick', ref:take()}); break;
       case 'set-value': steps.push({op:'setValue', ref:take(), text:take()}); break;
@@ -152,6 +165,23 @@ function parseCommand(args:string[]):CliCommand {
     if (rest.length < count) throw new Error(`Missing arguments.\n\n${CLI_USAGE}`);
   };
   switch (command) {
+    case 'web': {
+      const [num,action,element,text]=rest;
+      if(!/^[1-4]$/.test(num)||rest.length!==(action==='fill'?4:action==='click'?3:2))throw Error('Use web 1..4 open|read|close|click ELEMENT|fill ELEMENT TEXT');
+      return {kind:'engine',request:webRequest({slot:Number(num),action,element,text})};
+    }
+    case 'desk': {
+      if(!rest.length||rest.length>11||new Set(rest).size!==rest.length||
+         rest.some(id=>!/^w-[0-9]{1,20}$/.test(id)))throw Error('Give a focus ID and up to ten other distinct window IDs to minimize.');
+      return shortBatch([...rest.slice(1).flatMap(id=>['minimize',id]),'focus',rest[0],'windows']);
+    }
+    case 'tab': {
+      const [id,mod,n,text]=rest;
+      if((rest.length!==3 && rest.length!==4)||!/^w-[0-9]{1,20}$/.test(id)||!['cmd','ctrl'].includes(mod)||!(/^[1-9]$/.test(n)))
+        throw Error('Use tab WINDOW cmd|ctrl 1-9 [expected text].');
+      // The host already checks focus, PID and ambiguity before sending a shortcut.
+      return shortBatch(['press',id,mod+'+'+n,...(text===undefined?['snapshot',id]:['wait-for',id,text])]);
+    }
     case 'team': {
       const [team='status',...params]=all;
       const resources:string[]=[];
@@ -173,7 +203,7 @@ function parseCommand(args:string[]):CliCommand {
         if(all.length!==1)throw Error('Use local start or local stop.');
         return {kind:'device',action:all[0]};
       }
-      if(!all.length||['guide','local','history'].includes(all[0]))throw Error('Use local start, local session or a desktop command.');
+      if(!all.length||['guide','local','history','handoff','admin'].includes(all[0]))throw Error('Use local start, local session or a desktop command.');
       const inner=parseCliArgs(all);
       if(inner.kind!=='session'&&inner.kind!=='engine')throw Error('Invalid local command.');
       return {kind:'device',action:'run',command:inner};
@@ -191,6 +221,13 @@ function parseCommand(args:string[]):CliCommand {
       return {kind:'engine',request:{op:'visual',action:'photo',savePhoto:true,...(rest.length?{windowId:rest[0]}:{})}};
     case 'clip':
       return {kind:'engine',request:{op:'visual',action:command,savePhoto:false,seconds:rest.length?Number(rest[0]):undefined}};
+    case 'gesture': {
+      const [gesture,frame,x,y,toX,toY,targetWindowId]=rest;
+      if(!['hover','double','right','drag','drop'].includes(gesture)||rest.length!==(gesture==='drop'?7:gesture==='drag'?6:4)||
+        (gesture==='drop'&&!/^w-[1-9]\d{0,19}$/.test(targetWindowId))||
+        rest.slice(2,6).some(n=>!/^\d{1,4}$/.test(n)||Number(n)>4095))throw Error('Use gesture hover|right|double|drag FRAME X Y [TO_X TO_Y]');
+      return {kind:'engine',request:{op:'visual',action:'gesture',gesture,frame,x:Number(x),y:Number(y),...(gesture==='drop'?{targetWindowId}:{}),...(gesture==='drag'||gesture==='drop'?{toX:Number(toX),toY:Number(toY)}:{})}};
+    }
     case 'point':
       need(3);
       return {kind:'engine',request:{op:'visual',action:command,frame:rest[0],x:Number(rest[1]),y:Number(rest[2]),text:rest.length>3?rest.slice(3).join(" "):undefined}};
@@ -208,6 +245,9 @@ function parseCommand(args:string[]):CliCommand {
     case 'surface':
       need(1);
       return {kind:'engine',request:{op:'surface',surface:rest[0]}};
+    case 'flow':
+      if(rest.length!==1)throw Error('Use flow with one JSON array.');
+      return {kind:'engine',request:parseEngineRequest({op:'flow',steps:JSON.parse(rest[0])})};
     case 'batch':
       need(1);
       if (!rest[0].trimStart().startsWith('[')) return shortBatch(rest);
@@ -219,6 +259,10 @@ function parseCommand(args:string[]):CliCommand {
       if(rest[1].toLowerCase().endsWith('+q') && rest[1].toLowerCase().split('+').includes('cmd'))
         throw Error('Use window quit with the exact app name. Never force.');
       return {kind:'engine',request:{op:'press',windowId:rest[0],key:rest[1]}};
+    case 'control': {
+      if(rest.length!==(rest[0]==='select'?3:2))throw Error('Use control ACTION REF [OPTION]');
+      return {kind:'engine',request:parseEngineRequest({op:'control',action:rest[0],ref:rest[1],option:rest[2]})};
+    }
     case 'right-click':
       need(1);
       return {kind:'engine',request:{op:'rightClick',ref:rest[0]}};
@@ -227,6 +271,20 @@ function parseCommand(args:string[]):CliCommand {
       return {kind:'engine',request:{op:'scroll',ref:rest[0],direction:rest[1],amount:Number(rest[2] ?? 3)}};
     case 'guide':
       return { kind: 'guide' };
+    case 'admin': {
+      // admin command "<exact command>" REASON…  or  admin REPAIR REASON…
+      if(rest[0]===COMMAND){
+        const [,command,...parts]=rest,reason=parts.join(' ');
+        if(!validCommand(command)||!validReason(reason))throw Error('Use admin command "EXACT COMMAND" REASON');
+        return {kind:'session',handoff:true,repair:COMMAND,command,reason};
+      }
+      const [repair,...parts]=rest,reason=parts.join(' ');
+      if(!isRepair(repair)||!validReason(reason))throw Error('Choose a listed repair and a short reason, or use admin command "EXACT COMMAND" REASON');
+      return {kind:'session',handoff:true,repair,reason};
+    }
+    case 'handoff':
+      if(rest.length)throw Error('Use handoff with no arguments.');
+      return {kind:'session',handoff:true};
     case 'wait': return {kind:'session', waitMs:25000};
     case 'session':
       return { kind: 'session' };

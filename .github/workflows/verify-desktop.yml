@@ -51,6 +51,10 @@ jobs:
       - name: Install (lockfile)
         run: npm ci
 
+      - name: Run owner-approved admin commands through the real elevation path
+        if: runner.os == 'Windows'
+        run: npx tsx qa/admin-command.mts
+
       - name: Check private relay configuration and temporary profiles
         run: node --test scripts/relay/config.test.mjs scripts/relay/trial.test.mjs
 

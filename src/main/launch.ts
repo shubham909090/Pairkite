@@ -1,3 +1,4 @@
+import {guestSlot,openGuest} from './guest';
 import { readdirSync, realpathSync, existsSync } from 'node:fs';
 import { join, sep, basename, extname } from 'node:path';
 import { homedir } from 'node:os';
@@ -5,6 +6,7 @@ import { shell } from 'electron';
 
 // Resolve locally on demand. Never accept a path, shortcut arguments or a protocol from the peer.
 export function launchInstalled(name: string): Promise<string> {
+  if(guestSlot(name))return openGuest(name);
   const win = process.platform === 'win32';
   const env = process.env;
   const aliases: Record<string,string> = win
@@ -44,6 +46,6 @@ export function launchInstalled(name: string): Promise<string> {
   }
   if (candidates.size !== 1) return Promise.resolve(candidates.size ? 'Several installations match. Ask the owner to open the intended copy.' : 'No installed app matched. Use its full application name.');
   const [file] = candidates;
-  if (/^(pairkite|windowharbor)(\.app|\.exe)$/i.test(basename(file))) return Promise.resolve('Pairkite cannot open itself.');
+  if (/^(zoop|zoop lab|pairkite|windowharbor)(\.app|\.exe)$/i.test(basename(file))) return Promise.resolve('Pairkite cannot open itself.');
   return shell.openPath(file);
 }

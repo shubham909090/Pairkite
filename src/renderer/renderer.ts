@@ -1,3 +1,5 @@
+import {COMMAND,recipe,isRepair,validReason,validRequest,cleanOutput,result as repairResult,type Repair,type RepairResult} from '../shared/repairs';
+import {exchangeUI} from './fileExchange';
 import {dial} from './dial';
 // Window UI and the WebRTC side of both roles. Invite proofs and grant enforcement live in the
 // main process; this page moves messages and shows people what is happening.
@@ -118,6 +120,7 @@ function show(name: string): void {
   // Every view starts at its top; focus below must not scroll it away again.
   document.querySelector('main')!.scrollTop = 0;
   syncAccessWatch();
+  if(name==='host-invite')void checkScreenPermission();
   if (name === 'home') {
     updateInviteHint();
     void refreshSaved();
@@ -204,7 +207,32 @@ function runRetry(): void {
   retry();
 }
 
+let repairRequest:{repair:Repair;command?:string;reason:string;ticket:string}|undefined;
+let reviewDeadline=0;
+let repairExpiry:ReturnType<typeof setTimeout>|undefined;
+function clearRepair() {
+  clearTimeout(repairExpiry);
+  repairRequest=undefined;
+  $('repair-panel').hidden=true;
+}
+let handoffAvailable=false;
+let adminAvailable=false;
+let controlTurn:string|undefined;
+let files: ReturnType<typeof exchangeUI> | undefined;
+function connectFiles(role:'host'|'helper',current:Link){
+  files=exchangeUI(role,m=>{if(link===current && recovery?.state==='live')current.send(m)},api.saveParcel);
+  files.enable(false);
+  $('files-hold').hidden=role!=='host';
+  $('files-hold').onclick=()=>api.host.control(true);
+}
 function stopNetwork(): void {
+  clearRepair();
+  handoffAvailable=false;
+  adminAvailable=false;
+  controlTurn=undefined;
+  files?.enable(false);
+  files=undefined;
+  $('files-hold').hidden=true;
   watcher?.disconnect();
   watchHost?.cancel();
   watchHost = undefined;
@@ -244,6 +272,12 @@ function renderConnection(role: 'host' | 'helper', state: LinkState, log = true)
   const section = document.querySelector<HTMLElement>(`[data-view="${role}-active"]`)!;
   if (section.dataset.conn === state && log) return;
   section.dataset.conn = state;
+  if(role==='helper')$('helper-handoff').hidden=state!=='live'||!handoffAvailable||!$('helper-note').hidden;
+  if(state!=='live'){
+    files?.enable(false);
+    clearRepair();
+  }
+  else if(files)files.enable(!$(role==='host'?'owner-note':'helper-note').hidden);
   const prefix = role === 'host' ? 'active' : 'helper';
   const copy = pausedCopy(role, state);
   $(`${prefix}-live-label`).textContent = copy.label;
@@ -332,6 +366,14 @@ function renderMacRows(){
 let screenRead=0;
 async function checkScreenPermission(){
   const token=++screenRead;
+  if(config?.platform==='darwin' && view==='host-invite'){
+    const access=await api.accessibility.screen().catch(()=>'unknown');
+    if(token===screenRead && view==='host-invite'){
+      $('prepare-screen').hidden=access==='granted';
+      refreshPreparation();
+    }
+    return;
+  }
   const hint=$('g-screen-permission');
   hint.hidden=true;
   if(config?.platform!=='darwin' || view!=='host-approve' || !$<HTMLInputElement>('g-share').checked)return;
@@ -632,8 +674,8 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
             if (recovery === r) r.linkState(state);
           });
           // The pairing secret travels only inside the verified, encrypted welcome. Never shown or logged.
-          const welcome: { t: 'welcome'; liveView?:1; liveAudio?:1; screen: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string } = {
-            t: 'welcome', screen:'off',
+          const welcome: { t: 'welcome'; handoff:1; admin:1; files?:2; liveView?:1; liveAudio?:1; screen: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string } = {
+            t: 'welcome', handoff:1, admin:1, screen:'off',
             name: hostName,
             grants: granted.grants,
             proof: granted.proof,
@@ -644,6 +686,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
             if(message.liveAudio===1)welcome.liveAudio=1;
             welcome.liveView=1;
           }
+          if(message.files===2){welcome.files=2;connectFiles('host',current);}
           current.send(welcome);
           // Stop listening for anyone else; the direct connection stays up.
           p.disconnect();
@@ -678,6 +721,16 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         return;
       }
       if (approved && recovery?.message(message)) return;
+      if(message.t==='handoff' && approved && link===current && recovery?.state==='live' &&
+         message.turn===controlTurn && $('owner-note').hidden){
+        if(isRepair(message.repair)&&validRequest(message.repair,message.command)&&validReason(message.reason)&&typeof message.ticket==='string'&&
+           /^[0-9a-f-]{36}$/.test(message.ticket)&&!repairRequest&&$<HTMLInputElement>('a-terminal').checked)
+          repairRequest={repair:message.repair,...(message.repair===COMMAND?{command:message.command as string}:{}),reason:message.reason,ticket:message.ticket};
+        // Never read the new owner from a packet. This message can only pause.
+        await api.host.control(true);
+        return;
+      }
+      if(message.t==='parcel' && approved && link===current && recovery?.state==='live')return files?.receive(message);
       if(message.t==='watch' && approved && link===current && watchHost && recovery?.state==='live'){
         const source=watchHost;
         const reply=await source.answer(message);
@@ -892,7 +945,7 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
       $('helper-code-panel').hidden = reconnect;
       if (reconnect) helperWaitText(`Waiting for ${savedName}`, 'They choose whether to let you in.');
       else helperWaitText('Waiting for approval', 'They choose whether to let you in.');
-      current.send({ t: 'hello', liveView:1, liveAudio:1, v: PROTOCOL_VERSION, name, proof, remember: !reconnect && remember });
+      current.send({ t: 'hello', files:2, liveView:1, liveAudio:1, v: PROTOCOL_VERSION, name, proof, remember: !reconnect && remember });
       reportStage('approval');
     }));
 
@@ -919,6 +972,12 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
     current.onMessage(async (message) => {
       if (!a.active) return;
       if (connected && recovery?.message(message)) return;
+      if(message.t==='repair'&&connected&&link===current&&message.turn===controlTurn&&typeof message.turn==='string'&&
+          typeof message.ticket==='string'&&isRepair(message.repair)&&repairResult(message.result)){
+        await api.helper.receipt(message.ticket,message.repair,message.result,message.turn,message.exitCode as number|undefined,message.output as string|undefined);
+        return;
+      }
+      if(message.t==='parcel' && connected && link===current && recovery?.state==='live')return files?.receive(message);
       switch (message.t) {
         case 'watched':
           if(connected && link===current)watcher.receive(message);
@@ -948,6 +1007,9 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
             return;
           }
           connected = true;
+          handoffAvailable=message.handoff===1;
+          adminAvailable=message.admin===1;
+          if(message.files===2)connectFiles('helper',current);
           if(message.liveView===1)watcher.connect(m=>current.send(m),message.liveAudio===1);
           showScreens(screens ?? parseScreenState(message.screen));
           sessionDevice = reconnect ? saved.id : ok.deviceId;
@@ -988,7 +1050,9 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
         case 'control':
           if (!connected || typeof message.local !== 'boolean' || typeof message.turn !== 'string' || message.turn.length!==36) return;
           cue(!message.local);
+          controlTurn=message.turn;
           heldByOwner=message.local;
+          files?.enable(message.local,message.turn);
           const restored=parseScreenState(message.screen);
           const update=api.helper.control(message.local,message.turn,restored);
           showScreens(message.local?'off':restored,false);
@@ -1019,6 +1083,10 @@ async function startHelping(saved?: { id: string; tag?: string }, retryOf?: stri
 
 function showOwner(local:boolean){
   $('owner-note').hidden=!local;
+  $('owner-tools').hidden=!local;
+  $('repair-note').textContent='';
+  if(!local)($('owner-tools') as HTMLDetailsElement).open=false;
+  if(local)$('yield-note').hidden=true;
   renderMacRows();
   $('active-control').textContent=local?'Give back':'Take control';
   // During a private turn the owner may still withdraw existing permission.
@@ -1031,6 +1099,9 @@ function showOwner(local:boolean){
 
 function showHelperHold(local:boolean){
   $('helper-note').hidden=!local;
+  $('helper-handoff').hidden=local || !handoffAvailable;
+  $<HTMLButtonElement>('helper-handoff').disabled=false;
+  $('helper-handoff').textContent='Give control';
   $('video-control').hidden=local;
   $('helper-grants').hidden=local;
   $('helper-grants').closest('section')!.classList.toggle('holding',local);
@@ -1485,9 +1556,10 @@ async function init(): Promise<void> {
       finally{button.disabled=false;}
     };
   }
+  $('prepare-ax').onclick=e=>void openAccessibilitySettings(e);
   $('ax-button').onclick = (event) => void openAccessibilitySettings(event);
   $('ax-relaunch').onclick = (event) => void relaunchForAccessibility(event);
-  for(const id of ['g-screen-settings','a-screen-settings'])$(id).onclick=event=>{
+  for(const id of ['g-screen-settings','a-screen-settings','prepare-screen'])$(id).onclick=event=>{
     if(event.isTrusted && config.platform==='darwin')void api.accessibility.screenSettings();
   };
   window.addEventListener('focus', () => {void accessWatch.check();void checkScreenPermission();});
@@ -1510,9 +1582,59 @@ async function init(): Promise<void> {
     api.host.cancel();
     show('home');
   };
+  api.host.webOff(()=>{
+    $('test-running').hidden=true;
+    $('test-note').textContent='';
+    $<HTMLInputElement>('test-site').value='';
+  });
+  function declinePendingRepair(message:string) {
+    const offer=repairRequest;
+    if(!offer)return;
+    clearRepair();
+    $('repair-note').textContent=message;
+    if(controlTurn && !$('owner-note').hidden && recovery?.state==='live'){
+      link?.send({t:'repair',turn:controlTurn,ticket:offer.ticket,repair:offer.repair,result:'declined'});
+      addActivity('host-activity',{at:Date.now(),summary:offer.repair+' · declined',outcome:'refused'});
+    }
+  }
+  async function decideRepair(event:MouseEvent,allow:boolean){
+    const offer=repairRequest,turn=controlTurn,active=link;
+    if(!event.isTrusted||!offer||!turn||!active||$('owner-note').hidden||$('repair-panel').hidden)return;
+    if(Date.now()>=reviewDeadline)return declinePendingRepair('Request expired. Nothing ran.');
+    clearRepair();
+    let result:RepairResult='declined',ran:{exitCode?:number;output?:string}={},note='Declined.';
+    if(allow){
+      $('repair-note').textContent='Waiting for system approval…';
+      try{
+        const done=await api.host.repair(offer.repair,turn,offer.command);
+        if(done===true){result='done';note='Completed.'}
+        else if(done.result==='done'){
+          result='done';
+          ran={exitCode:done.exitCode,output:cleanOutput(done.output)};
+          note='Ran once · exit '+done.exitCode+'.';
+        }else{result='unconfirmed';note=done.note}
+      }catch{result='unconfirmed';note='Cancelled or not confirmed.'}
+    }
+    if(link!==active||turn!==controlTurn||$('owner-note').hidden)return;
+    $('repair-note').textContent=note;
+    active.send({t:'repair',turn,ticket:offer.ticket,repair:offer.repair,result,...ran});
+    addActivity('host-activity',{at:Date.now(),summary:(offer.command!==undefined?'Admin command':offer.repair)+' · '+result+(ran.exitCode!==undefined?' · exit '+ran.exitCode:''),outcome:result==='done'?'done':'refused'});
+  }
+  $('repair-approve').onclick=e=>void decideRepair(e,true);
+  $('repair-deny').onclick=e=>void decideRepair(e,false);
+  $('test-enable').onclick=async event=>{
+    if(!event.isTrusted||$('owner-tools').hidden)return;
+    try{
+      await api.host.web($<HTMLInputElement>('test-site').value);
+      $('test-running').hidden=false;
+      $('test-note').textContent='Ready. Give back control to start.';
+    }catch(e){$('test-note').textContent=String(e).includes('Node.js')?'Install Node.js 22 or newer for test browsers.':'Enable Use your apps and enter an HTTPS site or localhost.'}
+  };
   $('active-control').onclick = () => api.host.control($('owner-note').hidden);
   api.host.onPresence(available => {
-    $('yield-note').hidden = !available;
+    const note=$('yield-note');
+    note.hidden=!$('owner-note').hidden;
+    note.textContent=available?'Click or type outside Zoop to pause your helper.':'Use Take control before private input.';
   });
   api.host.onDevice(grants=>{
     if(joinPending||link||peer){void api.host.end();return}
@@ -1547,7 +1669,32 @@ async function init(): Promise<void> {
     if(view!=='host-active')return;
     cue(!local);
     if(local)watchHost?.cancel();
+    controlTurn=turn;
     showOwner(local);
+    if(!local)clearRepair();
+    $('repair-panel').hidden=!repairRequest;
+    if(local&&repairRequest){
+      const pending=repairRequest;
+      reviewDeadline=Date.now()+120000;
+      clearTimeout(repairExpiry);
+      repairExpiry=setTimeout(()=>{
+        if(repairRequest===pending) declinePendingRepair('Request expired. Nothing ran.');
+      },120000);
+      void api.banner.focus().catch(()=>{});
+      const item=recipe(repairRequest.repair,config.platform,repairRequest.command);
+      const lines=repairRequest.command?.split('\n').length??1;
+      // The whole command stays in the page above Approve, never in a clipped box.
+      $('repair-title').textContent=item.title+(lines>1?' · '+lines+' lines':'');
+      $('repair-reason').textContent=repairRequest.reason;
+      $('repair-action').textContent=item.command;
+      $('repair-risk').textContent=repairRequest.repair===COMMAND
+        ? 'Runs exactly this, once, with full administrator rights. Approve only if you understand it. Its output goes to the helper.'
+        : 'Runs once as administrator. The result goes into the helper’s history.';
+      $<HTMLDetailsElement>('owner-tools').open=true;
+      $('repair-deny').focus();
+    }
+    $('files-hold').hidden=!files||local;
+    files?.enable(local,turn);
     link?.send({t:'control',local,turn,screen});
     addActivity('host-activity',{at:Date.now(),summary:local?'You took control':'Control returned to helper',outcome:'done'});
   });
@@ -1573,7 +1720,9 @@ async function init(): Promise<void> {
   };
   linkGrantBoxes('g');
   linkGrantBoxes('a', async () => {
-    const grants = (await api.host.setGrants(readGrants('a'))) as Grants;
+    const selected=readGrants('a');
+    if(!selected.terminal)declinePendingRepair('Command access turned off. Nothing ran.');
+    const grants = (await api.host.setGrants(selected)) as Grants;
     writeGrants('a', grants);
     link?.send({ t: 'grants', grants });
   });
@@ -1607,6 +1756,25 @@ async function init(): Promise<void> {
     api.helper.end();
     notice('Disconnected', 'You are no longer connected to the other computer.');
   };
+  const giveControl=$<HTMLButtonElement>('helper-handoff');
+  giveControl.onclick=()=>{
+    const active=link,turn=controlTurn;
+    if(!active || !handoffAvailable || recovery?.state!=='live' || !$('helper-note').hidden)return;
+    giveControl.disabled=true;
+    giveControl.textContent='Waiting for confirmation…';
+    active.send({t:'handoff',turn});
+    setTimeout(()=>{
+      if(active!==link || controlTurn!==turn || !giveControl.disabled)return;
+      giveControl.disabled=false;
+      giveControl.textContent='Unconfirmed · Try again';
+    },4000);
+  };
+  api.helper.onHandoff(({turn,repair,command,reason,ticket})=>{
+    // An older host cannot show a command. Send nothing, so the agent is told to update.
+    if(handoffAvailable && (repair!==COMMAND||adminAvailable) && view==='helper-active' && recovery?.state==='live' &&
+       (turn??undefined)===controlTurn && $('helper-note').hidden)
+      link?.send({t:'handoff',turn:controlTurn,repair,...(repair===COMMAND?{command}:{}),reason,ticket});
+  });
   api.helper.onRequest(({ id, request, turn }) => {
     if (!link || view !== 'helper-active' || recovery?.state === 'reconnecting') {
       api.helper.respond(id, { ok: false, error: 'Not connected.' });
@@ -1633,12 +1801,17 @@ let axRequested = false;
 
 /** Poll only while Settings is open on macOS; stop (and drop answers in flight) otherwise. */
 function syncAccessWatch(): void {
-  const hosting=view==='host-approve'||view==='host-active';
+  const hosting=view==='host-invite'||view==='host-approve'||view==='host-active';
   if (config?.platform === 'darwin' && (hosting || (view === 'home' && $('names').matches(':popover-open'))) && document.visibilityState === 'visible') accessWatch.start();
   else accessWatch.stop();
 }
 
+function refreshPreparation(){
+  $('prepare-ax').hidden=accessWatch.current!=='off';
+  $('mac-prepare').hidden=$('prepare-ax').hidden && $('prepare-screen').hidden;
+}
 function renderAccessibility(): void {
+  if(view==='host-invite')refreshPreparation();
   renderMacRows();
   const reading: AxReading = accessWatch.current;
   if (reading === 'on') axRequested = false;
@@ -1651,16 +1824,16 @@ function renderAccessibility(): void {
   $('ax-sep').hidden = !row.relaunch;
   $('ax-relaunch').hidden = !row.relaunch;
   $('ax-text').textContent = row.relaunch
-    ? 'Turn on Pairkite in Privacy & Security, Accessibility. If it is already on, relaunch. If it stays off, remove Pairkite (and any older WindowHarbor entry) from that list and open Settings again.'
+    ? 'Select the running copy of Zoop in Accessibility. Relaunch after the session if macOS asks.'
     : row.open
       ? 'Needed before a helper can see or use apps.'
       : '';
-  box.title = row.relaunch ? 'Already on in Settings? Relaunch Pairkite.' : '';
+  box.title = row.relaunch ? 'Already on in Settings? Relaunch Zoop.' : '';
 }
 
 /** Only a real click opens Settings; main opens one fixed pane and takes no arguments. */
 async function openAccessibilitySettings(event: MouseEvent): Promise<void> {
-  if (!event.isTrusted || !['home','host-approve','host-active'].includes(view)) return;
+  if (!event.isTrusted || !['home','host-invite','host-approve','host-active'].includes(view)) return;
   const button = event.currentTarget as HTMLButtonElement;
   button.disabled = true;
   try {

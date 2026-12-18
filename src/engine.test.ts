@@ -1,6 +1,6 @@
 // One focused proof per risk. A fake agent-desktop stands in for the real binary,
 // so these tests never read or change this machine's desktop or permissions.
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,6 +68,11 @@ switch (argv[0]) {
         ] } });
       break;
     }
+    if(mode==="late-button"){
+      const children=Array.from({length:650},(_,i)=>({role:"text",name:"Row "+i}));
+      children.push({role:"button",ref_id:"@"+id+":e651",name:"Next"},{role:"password",value:"hidden-value-651"});
+      out({snapshot_id:id,complete:true,window:{id:target},tree:{children}});break;
+    }
     if (mode === "long") {
       out({snapshot_id:id,complete:true,window:{id:target},tree:{children:Array.from({length:710},(_,i)=>({
         role:"button",ref_id:"@"+id+":e"+i,name:"Order "+i
@@ -100,7 +105,18 @@ switch (argv[0]) {
     out({ window: { id:"w-panel", app_name:"Panels", pid:mode === "private-panel" ? Number(process.env.FAKE_HOST_PID) : 4848 },
       disposition: { delivery: "delivered_verified" } });
     break;
-  case "press": case "right-click": case "scroll": case "click":
+  case "check": case "uncheck": case "select": case "toggle": case "expand": case "collapse":
+    out({steps:[{label:"Click",mechanism:"physical_synthetic",outcome:"skipped"},
+      {label:argv[0]==='select'?'SelectionItemPattern.Select':'AXValue',mechanism:"semantic_api",outcome:"succeeded"}],
+      disposition:{delivery:"delivered_verified"}});break;
+  case "right-click":
+    if(mode==="foreground" || mode==="uncertain"){
+      if(!argv.includes("--headed"))process.stdout.write(JSON.stringify({ok:false,error:{code:"POLICY_DENIED",message:"cursor",
+        details:{effect:"focus_steal"},disposition:{delivery:mode==="foreground"?"not_delivered":"unknown",retry:"safe"}}}));
+      else out({steps:[{label:"PhysicalClick",mechanism:"physical_synthetic",outcome:"succeeded"}],disposition:{delivery:"delivered_unverified"}});
+      break;
+    }
+  case "press": case "scroll": case "click":
   case "set-value": out({ action: argv[0], disposition: { delivery: "delivered_verified", retry: "unsafe" } }); break;
   default: process.stdout.write(JSON.stringify({ version: "2.7", ok: false, command: argv[0], error: { code: "INVALID_ARGS", message: "unexpected", disposition: { delivery: "not_delivered", retry: "safe" } } }));
 }
@@ -134,8 +150,10 @@ before(() => {
   process.env.FAKE_AD_LOG = log;
   process.env.FAKE_HOST_PID = String(process.pid);
 });
+afterEach(() => {
+  for (const e of engines.splice(0)) e.close();
+});
 after(() => {
-  for (const e of engines) e.close();
   delete process.env.FAKE_AD_MODE;
   rmSync(work, { recursive: true, force: true });
 });
@@ -217,6 +235,38 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     assert.ok(calls().every((c) => !c.argv.includes("--headed")));
   });
 
+  test("explicit native controls run without activation and only successful mechanisms count",async()=>{
+    rmSync(log,{force:true});
+    const e=engine();
+    await e.run({op:"snapshot",windowId:"w-pos"});
+    for(const action of ["check","uncheck","toggle","expand","collapse","select"]){
+      const res=await e.run({op:"control",action,ref:"@snap1:e1",...(action==="select"?{option:"Two words"}:{})}) as any;
+      assert.equal(res.inputPath,"accessibility",JSON.stringify(res));
+      assert.equal(res.method,action==="select"?"SelectionItemPattern.Select":"AXValue");
+    }
+    assert.ok(calls().every(c=>!c.argv.includes("--headed") && c.argv[0]!=="focus-window"));
+    const n=calls().length;
+    for(const action of ["--headed","press","select"])assert.equal((await e.run({op:"control",action,ref:"@snap1:e1",option:"--force"}) as any).ok,false);
+    assert.equal(calls().length,n);
+  });
+
+  test("only a confirmed unsent pointer operation can request the foreground",async()=>{
+    for(const mode of ["foreground","uncertain"]){
+      rmSync(log,{force:true});
+      process.env.FAKE_AD_MODE=mode;
+      const e=engine();
+      delete process.env.FAKE_AD_MODE;
+      await e.run({op:"snapshot",windowId:"w-pos"});
+      const res=await e.run({op:"rightClick",ref:"@snap1:e1"}) as any;
+      const sent=calls().filter(c=>c.argv.includes("--headed"));
+      assert.equal(sent.length,mode==="foreground"?1:0);
+      if(mode==="foreground"){
+        assert.equal(res.inputPath,"synthetic");
+        assert.equal(res.foregroundRequested,true);
+      }else assert.equal(res.ok,false);
+    }
+  });
+
   test("setValue text travels on stdin, never as an argument", async () => {
     rmSync(log, { force: true });
     const e = engine();
@@ -244,6 +294,18 @@ describe("desktop", { skip: !posix && "fake binary uses a shebang" }, () => {
     assert.deepEqual(JSON.parse(batch[1]),keys.map(combo=>({command:"press",args:{window_id:"w-pos",combo}})));
     await e.run(req,["ctrl+1","return"]);
     assert.equal(calls().at(-1)!.argv[0],"press");
+  });
+
+  test("host filters before the response cap and still suppresses private fallback",async()=>{
+    process.env.FAKE_AD_MODE="late-button";
+    const e=engine();
+    try{
+      const read=await e.run({op:"snapshot",windowId:"w-pos",interactive:true,role:"BUTTON"}) as any;
+      assert.equal(read.controls.length,1);
+      assert.equal(read.controls[0].name,"Next");
+      assert.equal(read.ownerInputRequired,true);
+      assert.ok(!JSON.stringify(read).includes("hidden-value-651"));
+    }finally{e.close();delete process.env.FAKE_AD_MODE;}
   });
 
   test("browser toolbar-only reads refresh once without reloading, and search precedes the cap", async () => {

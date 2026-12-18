@@ -22,7 +22,7 @@ const clients = [
   ...packages.map(file => ({ file: process.execPath, args: [file] })),
 ];
 
-async function invoke(client, command) {
+async function invoke(client, command, params) {
   const args = [...client.args];
   if (command) {
     if (client.embedded) args.push('--cli');
@@ -36,9 +36,14 @@ async function invoke(client, command) {
       else done(stdout);
     });
     child.stdin.on('error', fail);
-    child.stdin.end(command ? '' : '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+    const method = params ? 'tools/call' : 'tools/list';
+    child.stdin.end(command ? '' : JSON.stringify({jsonrpc:'2.0',id:1,method,params})+'\n');
   });
   const reply = JSON.parse(output);
+  if (params) {
+    assert(!reply.error && !reply.result.isError, JSON.stringify(reply));
+    return JSON.parse(reply.result.content[0].text);
+  }
   return command ? reply : reply.result.tools;
 }
 
@@ -46,10 +51,15 @@ const commands = [
   'session',
   'status',
   'wait',
+  'handoff',
   'windows --group --app Text',
   'snapshot w-1 w-2',
   'snapshot w-1 --query Name --visual-fallback',
   'click --verify @abc:e1',
+  'control check @abc:e1',
+  'control select @abc:e1 Paris',
+  'flow [{"op":"click","windowId":"w-1","name":"File"}]',
+  'batch control expand @abc:e1 snapshot w-1',
   'right-click @abc:e1',
   'scroll @abc:e1 down 2',
   'set-value --verify @abc:e1 --literal',
@@ -68,6 +78,12 @@ const commands = [
   'local windows',
   'local snapshot w-1',
   'history 100',
+  'admin start-printing Start printing',
+  'admin stop-printing Pause printing',
+  'admin flush-dns Check stale addresses',
+  'web 2 open',
+  'web 2 fill b1234567890abcdef12345678 draft',
+  'gesture drop 44444444444444444444444444444444 1 2 20 30 w-4',
   'shell open',
   'shell line abc echo fixture',
   'shell read abc',
@@ -79,6 +95,13 @@ const commands = [
   'photo',
   'clip 2',
   'point abc 3 4 hi',
+  'tab w-1 cmd 2 Report',
+  'desk w-1 w-2 w-3',
+  '--agent layout gesture drag aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 12 5 76 60',
+  'local gesture hover aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 12 5',
+  'gesture right aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 50 50',
+  'gesture double aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 50 50',
+  'launch Chrome guest 2',
   '--agent web team claim w-1 --task Check --wait 100',
   '--agent web team release',
   '--agent web snapshot w-1',
@@ -90,6 +113,18 @@ try {
   const schemas = await invoke(clients[0]);
   assert(schemas.length > 0);
   for (const client of clients.slice(1)) assert.deepEqual(await invoke(client), schemas);
+  // Exercise actual MCP dispatch too. Matching schemas alone miss template bugs.
+  for (const client of clients) {
+    const select={action:'select',ref:'@abc:e1',option:'Two words',agent:'qa'};
+    assert.deepEqual(await invoke(client,undefined,{name:'remote_control',arguments:select}),
+      {kind:'engine',request:{op:'control',...select}});
+    const plan={steps:[{op:'waitFor',windowId:'w-1',name:'File'}],agent:'qa'};
+    assert.deepEqual(await invoke(client,undefined,{name:'remote_flow',arguments:plan}),
+      {kind:'engine',request:{op:'flow',...plan}});
+    const maintenance={repair:'start-printing',reason:'Fixture only'};
+    assert.deepEqual(await invoke(client,undefined,{name:'remote_admin',arguments:maintenance}),
+      {kind:'session',handoff:true,...maintenance});
+  }
   for (const command of commands) {
     const request = await invoke(clients[0], command);
     assert.ok(request.kind, command);

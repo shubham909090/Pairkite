@@ -1,3 +1,5 @@
+import {parseFlow,type Flow} from './flow';
+import {webRequest,type WebRequest} from './web';
 import { extraRequest, type VisualRequest, type ShellRequest } from './extra';
 import { navigation, type Navigation } from './navigation';
 // Wire protocol shared by the host, the helper, the local agent IPC and the tests.
@@ -13,17 +15,17 @@ export type Grants = Record<Grant, boolean> & { terminalSession?: true };
 
 export const NO_GRANTS: Grants = { view: false, interact: false, terminal: false };
 
-type SingleRequest = Navigation | ShellRequest | VisualRequest
+type SingleRequest = WebRequest | Navigation | ShellRequest | VisualRequest
   | { op: 'status' }
   | { op: 'windows' }
-  | { op: 'snapshot'; windowId: string; query?:string; deep?:boolean }
+  | { op: 'snapshot'; windowId: string; query?:string; deep?:boolean; role?:string; interactive?:boolean }
   | { op: 'click'; ref: string }
   | { op: 'setValue'; ref: string; text: string }
   | { op: 'terminal'; command: string };
 
-const batchOps = ['window','press','click','rightClick','scroll','setValue','snapshot','windows'] as const;
+const batchOps = ['window','press','click','control','rightClick','scroll','setValue','snapshot','windows'] as const;
 type BatchStep = Extract<SingleRequest, {op: typeof batchOps[number]}>;
-export type EngineRequest = SingleRequest | {op:'batch'; steps:BatchStep[]; waitFor?:string};
+export type EngineRequest = Flow | SingleRequest | {op:'batch'; steps:BatchStep[]; waitFor?:string};
 
 export type Op = EngineRequest['op'];
 
@@ -31,10 +33,10 @@ export type AgentResponse = { ok: true; result: unknown } | { ok: false; error: 
 
 /** Which host grant each engine operation needs. */
 export const GRANT_FOR_OP: Record<Op, Grant> = {
-  batch: 'interact', visual: 'view', shell: 'terminal', status: 'view',
+  flow:'interact', web:'interact', batch: 'interact', visual: 'view', shell: 'terminal', status: 'view',
   windows: 'view',
   snapshot: 'view',
-  click: 'interact',
+  control: 'interact', click: 'interact',
   window: 'interact', launch: 'interact', surface: 'interact', rightClick: 'interact', scroll: 'interact', press: 'interact',
   setValue: 'interact',
   terminal: 'terminal',
@@ -63,6 +65,7 @@ export function parseEngineRequest(input: unknown): EngineRequest {
   }
   const r = input as Record<string, unknown>;
   switch (r.op) {
+    case 'flow': try{return parseFlow(r.steps)}catch(e){throw new ProtocolError((e as Error).message)}
     case 'batch': {
       const steps = r.steps;
       if (!Array.isArray(steps) || !steps.length || steps.length > 12) throw new ProtocolError('Use 1–12 steps.');
@@ -84,9 +87,11 @@ export function parseEngineRequest(input: unknown): EngineRequest {
       }
       return {op:'batch',steps:clean};
     }
+    case 'web':
+      try{return webRequest(r)}catch(e){throw new ProtocolError((e as Error).message)}
     case 'visual': case 'shell':
       try { return extraRequest(r); } catch (e) { throw new ProtocolError((e as Error).message); }
-    case 'window': case 'launch': case 'surface': case 'press': case 'rightClick': case 'scroll':
+    case 'window': case 'launch': case 'surface': case 'press': case 'control': case 'rightClick': case 'scroll':
       try { return navigation(r); } catch (err) { throw new ProtocolError((err as Error).message); }
     case 'status':
     case 'windows':
@@ -94,6 +99,8 @@ export function parseEngineRequest(input: unknown): EngineRequest {
     case 'snapshot':
       return { op: 'snapshot', windowId: str(r.windowId, 'windowId', LIMITS.id),
         ...(r.query !== undefined ? {query:str(r.query,'query',200)}:{}),
+        ...(r.role !== undefined ? {role:str(r.role,'role',200)}:{}),
+        ...(r.interactive===true ? {interactive:true}:{}),
         ...(r.deep===true ? {deep:true}:{}) };
     case 'click':
       return { op: 'click', ref: str(r.ref, 'ref', LIMITS.id) };
@@ -146,13 +153,16 @@ function commandSummary(kind:string,text:string):string{
 
 export function describeRequest(r: EngineRequest): string {
   switch (r.op) {
-    case 'visual': return ({photo:'Screenshot',clip:'Screen recording',point:r.text?'Visual click and type':'Visual click',part:'Video transfer',beginVideo:'Start recording',endVideo:'Stop recording',readVideo:'Recording transfer'})[r.action];
+    case 'visual': return ({photo:'Screenshot',clip:'Screen recording',gesture:'Screen gesture',point:r.text?'Visual click and type':'Visual click',part:'Video transfer',beginVideo:'Start recording',endVideo:'Stop recording',readVideo:'Recording transfer'})[r.action];
     case 'shell': return r.action==='line' ? commandSummary('Interactive',r.line??'') : 'Interactive terminal · ' + r.action;
     case 'launch': return 'Open ' + r.app;
+    case 'flow': return 'Flow · '+r.steps.map(s=>s.op).join(' → ');
     case 'batch': return 'Sequence · ' + r.steps.map(step => step.op).join(' → ');
     case 'window': return r.action==='quit'?'Request quit · '+r.expectedApp:'Window · ' + r.action + ' ' + r.windowId;
+    case 'web': return 'Test browser '+r.slot+' · '+r.action;
     case 'surface': return 'Open ' + r.surface;
     case 'press': return 'Sent a key to window ' + r.windowId;
+    case 'control': return 'Native control · '+r.action;
     case 'rightClick': return 'Opened context menu for ' + r.ref;
     case 'scroll': return 'Scrolled ' + r.direction + ' on ' + r.ref;
     case 'status':
@@ -181,15 +191,19 @@ export function parseScreenState(raw: unknown): ScreenState | undefined {
 }
 
 export type PeerMessage =
+  | import('../renderer/fileExchange').Parcel
   | import('./watch').WatchMessage
   | { t: 'screen'; state: ScreenState }
-  | { t: 'hello'; liveView?:1; liveAudio?:1; v: number; name: string; proof: string; remember?: boolean }
-  | { t: 'welcome'; liveView?:1; liveAudio?:1; screen?: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string }
+  | { t: 'hello'; files?:2; liveView?:1; liveAudio?:1; v: number; name: string; proof: string; remember?: boolean }
+  | { t: 'welcome'; handoff?:1; admin?:1; files?:2; liveView?:1; liveAudio?:1; screen?: ScreenState; name: string; grants: Grants; proof: string; pairSecret?: string }
   | { t: 'deny'; reason: string }
   // `sync` marks the host's answer to a helper's `sync`: the current grants after a recovery.
   | { t: 'grants'; grants: Grants; sync?: true }
+  | { t: 'handoff'; turn?:string;repair?:string;command?:string;reason?:string;ticket?:string }
+  | {t:'repair';turn:string;ticket:string;repair:string;result:string;exitCode?:number;output?:string}
   | { t: 'control'; local: boolean; turn: string; screen?: ScreenState }
   | { t: 'req'; id: number; request: EngineRequest; turn?: string }
+  | { t:'photoSlice'; id:number; offset:number; data:string }
   | { t: 'res'; id: number; response: AgentResponse }
   | { t: 'bye'; reason: string }
   // Recovery after a brief interruption of the same channel. The host asks with `resync`

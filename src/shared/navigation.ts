@@ -1,5 +1,9 @@
 // App names are labels, never a path, URL, command or argument list.
+export const controlActions = ['toggle','check','uncheck','expand','collapse','select'] as const;
+type ControlAction = typeof controlActions[number];
+
 export type Navigation =
+  | { op: 'control'; ref: string; action: ControlAction; option?: string }
   | { op: 'window'; windowId: string; action: 'focus' | 'restore' | 'minimize' }
   | { op: 'window'; windowId: string; action:'quit'; expectedApp:string }
   | { op: 'launch'; app: string }
@@ -42,6 +46,18 @@ export function navigation(r: Record<string, unknown>): Navigation {
       const surface = field('surface');
       if (!surfaces.includes(surface)) throw new Error('Unsupported system surface.');
       return { op: 'surface', surface };
+    }
+    case 'control': {
+      const action = field('action') as ControlAction;
+      if (!controlActions.includes(action)) throw Error('Unknown native control action.');
+      const ref = field('ref');
+      if (action === 'select') {
+        const option = field('option');
+        if (!option.trim() || option.startsWith('-')) throw Error('Choose a plain option label.');
+        return {op:'control', ref, action, option};
+      }
+      if (r.option !== undefined) throw Error('Only select takes an option.');
+      return {op:'control', ref, action};
     }
     case 'rightClick': return { op: 'rightClick', ref: field('ref') };
     case 'scroll': {

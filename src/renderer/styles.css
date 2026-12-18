@@ -1,4 +1,5 @@
 /* Watch live */
+.watch-actions { flex-wrap:wrap; row-gap:8px; }
 .watch-actions, #watch-viewer > div { display: flex; justify-content: center; align-items: center; gap: 20px; }
 #watch-viewer {
   width: 90vw; height: 82vh; min-width: min(320px, 90vw); min-height: min(220px, 80vh);
@@ -805,3 +806,22 @@ button:active:not(:disabled) { transform:scale(.985); }
 }
 .mac-access span { overflow-wrap: anywhere; }
 .mac-access button { flex: none; font-size: inherit; }
+
+.files { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:10px; margin:8px auto; font-size:13px; }
+.files span { user-select:text; -webkit-user-select:text; max-width:100%; overflow-wrap:anywhere; unicode-bidi:isolate; }
+.files span:empty {display:none}
+
+.prepare { margin:14px auto 0; display:flex; justify-content:center; flex-wrap:wrap; gap:5px 16px; max-width:380px; }
+.prepare small { flex-basis:100%; color:var(--muted); text-align:center; }
+
+.owner-tools {width:min(100%,510px);text-align:left;margin:8px auto}
+.owner-tools summary {cursor:pointer;font-weight:600;text-align:center}
+.owner-tools div {display:flex;align-items:center;gap:10px;margin:8px 0}
+.owner-tools label {display:block;margin-top:12px}
+.owner-tools input {flex:1;min-width:0}
+.owner-tools p,.owner-tools span,#test-running {font-size:13px;line-height:1.45}
+
+#repair-panel {padding-block:14px}
+#repair-panel code {display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+#repair-panel bdi {overflow-wrap:anywhere}
+#repair-panel button {flex:1;min-height:36px}

@@ -1,0 +1,47 @@
+{
+  "flush-dns": {
+    "title": "Clear cached website addresses",
+    "darwin": "/usr/bin/dscacheutil -flushcache && /usr/bin/killall -HUP mDNSResponder",
+    "win32": [
+      "ipconfig.exe",
+      "/flushdns"
+    ],
+    "output": "DNS cache flush returned success."
+  },
+  "restart-printing": {
+    "title": "Restart printing. Active jobs may be interrupted.",
+    "darwin": "/bin/launchctl kickstart -k system/org.cups.cupsd",
+    "win32": [
+      "WindowsPowerShell\\v1.0\\powershell.exe",
+      "-NoProfile -NonInteractive -Command Restart-Service -Name Spooler -ErrorAction Stop"
+    ],
+    "output": "Print service restart returned success."
+  },
+  "check-disk": {
+    "title": "Verify the system disk. This can take several minutes.",
+    "darwin": "/usr/sbin/diskutil verifyVolume /",
+    "win32": [
+      "chkdsk.exe",
+      "C:"
+    ],
+    "output": "System disk verification returned success."
+  },
+  "start-printing": {
+    "title": "Start the print service. Queued jobs may print.",
+    "darwin": "/bin/launchctl kickstart system/org.cups.cupsd",
+    "win32": [
+      "WindowsPowerShell\\v1.0\\powershell.exe",
+      "-NoProfile -NonInteractive -Command Start-Service -Name Spooler -ErrorAction Stop"
+    ],
+    "output": "Print service start request returned success."
+  },
+  "stop-printing": {
+    "title": "Stop the print service. Jobs may be interrupted. macOS may start it again.",
+    "darwin": "/bin/launchctl kill SIGTERM system/org.cups.cupsd",
+    "win32": [
+      "WindowsPowerShell\\v1.0\\powershell.exe",
+      "-NoProfile -NonInteractive -Command Stop-Service -Name Spooler -ErrorAction Stop"
+    ],
+    "output": "Print service stop request returned success."
+  }
+}

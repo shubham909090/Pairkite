@@ -1,7 +1,7 @@
 {
   "name": "windowharbor",
   "productName": "Pairkite",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Attended remote help for AI agents: a person approves, an agent helps through a real terminal and semantic GUI control.",
   "license": "MIT",
   "private": true,
@@ -24,6 +24,7 @@
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
+    "@noble/hashes": "1.8.0",
     "@number0/iroh": "1.2.0",
     "@types/node": "24.19.5",
     "electron": "45.7.0",
@@ -31,6 +32,7 @@
     "esbuild": "0.28.2",
     "node-pty": "1.1.0",
     "peerjs": "1.5.5",
+    "puppeteer-core": "24.37.5",
     "tsx": "4.23.16",
     "typescript": "5.9.3"
   },
