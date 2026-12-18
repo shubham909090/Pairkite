@@ -81,7 +81,7 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
     if let Some(cmd) = action.strip_prefix("record-") {
         return command(app, role, cmd).await;
     }
-    ensure!(matches!(action, "photo" | "point" | "clip"));
+    ensure!(matches!(action, "point" | "gesture" | "photo" | "clip"));
     let mut clean = r.clone();
     clean.as_object_mut().unwrap().remove("savePhoto");
     clean.as_object_mut().unwrap().remove("agent");
@@ -97,7 +97,7 @@ pub async fn receive(app: &App, role: Role, r: &V) -> Result<V> {
     }
     let first = send(app, epoch, clean).await?;
     let samples = action == "clip" && first["format"] == "avc1";
-    if action == "point" {
+    if matches!(action, "point" | "gesture") {
         let c = state.lock().unwrap();
         ensure!(
             c.epoch == epoch,

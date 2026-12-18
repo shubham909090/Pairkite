@@ -69,3 +69,5 @@ appendFileSync(
 .native-review::backdrop {background:rgba(0,0,0,.48)}
 `,
 );
+await build({entryPoints:['rust/webWorker.ts'],outfile:'rust/bin/web.mjs',platform:'node',bundle:true,
+  format:'esm',minify:true,define:{'process.env.WS_NO_BUFFER_UTIL':'true','process.env.WS_NO_UTF_8_VALIDATE':'true'},banner:{js:"import {createRequire as zoopRequire} from 'node:module';const require=zoopRequire(import.meta.url);"}});

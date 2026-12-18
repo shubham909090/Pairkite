@@ -18,6 +18,7 @@ pub struct Endpoint {
     file: PathBuf,
     path: String,
     _lock: fs::File,
+    _stop: tokio::sync::watch::Sender<()>,
 }
 impl Drop for Endpoint {
     fn drop(&mut self) {
@@ -83,25 +84,29 @@ where
         .first_pipe_instance(true)
         .reject_remote_clients(true)
         .create(&path)?;
+    let (_stop, mut stopped) = tokio::sync::watch::channel(());
     let endpoint = Endpoint {
+        _stop,
         file,
         path: path.clone(),
         _lock: lock,
     };
     save(
         &endpoint.file,
-        &json!({"token":token,"path":path,"pid":std::process::id()}),
+        &json!({"token":token,"path":path,"reuse":1,"pid":std::process::id()}),
     )?;
     tokio::spawn(async move {
         let limit = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
             #[cfg(unix)]
-            let Ok((mut stream, _)) = listener.accept().await else {
+            let Ok((mut stream, _)) =
+                (tokio::select! {_=stopped.changed()=>break,v=listener.accept()=>v})
+            else {
                 break;
             };
             #[cfg(windows)]
             let mut stream = {
-                if listener.connect().await.is_err() {
+                if (tokio::select! {_=stopped.changed()=>break,v=listener.connect()=>v}).is_err() {
                     break;
                 }
                 let Ok(next) = tokio::net::windows::named_pipe::ServerOptions::new()
@@ -117,23 +122,33 @@ where
             };
             let handler = handler.clone();
             let token = token.clone();
+            let mut stopped = stopped.clone();
             tokio::spawn(async move {
                 let _guard = permit;
-                let Ok(Ok(m)) = timeout(Duration::from_secs(5), frame(&mut stream, 1048576)).await
-                else {
-                    return;
-                };
-                let id = &m["id"];
-                let result = if bool::from(token.as_bytes().ct_eq(string(&m["token"]).as_bytes())) {
-                    handler(m["request"].clone()).await
-                } else {
-                    Err(anyhow!("Unauthorized"))
-                };
-                let v = match result {
-                    Ok(v) => json!({"id":id,"ok":true,"result":v}),
-                    Err(e) => json!({"id":id,"ok":false,"error":e.to_string()}),
-                };
-                let _ = timeout(Duration::from_secs(10), send(&mut stream, &v)).await;
+                loop {
+                    let Ok(Ok(m)) = (tokio::select! {biased;_=stopped.changed()=>return,v=timeout(Duration::from_secs(8), frame(&mut stream, 1048576))=>v})
+                    else {
+                        return;
+                    };
+                    let id = &m["id"];
+                    let auth = bool::from(token.as_bytes().ct_eq(string(&m["token"]).as_bytes()));
+                    let result = if auth {
+                        handler(m["request"].clone()).await
+                    } else {
+                        Err(anyhow!("Unauthorized"))
+                    };
+                    let v = match result {
+                        Ok(v) => json!({"id":id,"ok":true,"result":v}),
+                        Err(e) => json!({"id":id,"ok":false,"error":e.to_string()}),
+                    };
+                    if !matches!(
+                        timeout(Duration::from_secs(10), send(&mut stream, &v)).await,
+                        Ok(Ok(()))
+                    ) || !auth
+                    {
+                        return;
+                    }
+                }
             });
         }
     });
@@ -213,5 +228,34 @@ async fn client_contracts() -> Result<()> {
     ensure!(result["connected"] == true);
     drop(endpoint);
     ensure!(!dir.join(FILE).exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reuse_and_drop_persistent_client() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let endpoint = serve_with(root.path().to_owned(), |req| async move { Ok(req) }).await?;
+    let ep: V = serde_json::from_slice(&private(&endpoint.file)?)?;
+    ensure!(ep["reuse"] == 1);
+    let mut socket = tokio::net::UnixStream::connect(&endpoint.path).await?;
+    for id in 1..=4 {
+        send(
+            &mut socket,
+            &json!({"id":id,"token":ep["token"],"request":{"n":id}}),
+        )
+        .await?;
+        let reply = frame(&mut socket, 1024).await?;
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["result"]["n"], id);
+        let sdk = zoop_client::call(root.path(), json!({"n":id})).await?;
+        assert_eq!(sdk["n"], id);
+    }
+    drop(endpoint);
+    assert!(
+        timeout(Duration::from_secs(2), frame(&mut socket, 1024))
+            .await?
+            .is_err()
+    );
     Ok(())
 }

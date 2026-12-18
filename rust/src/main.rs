@@ -20,8 +20,10 @@ mod history;
 mod ipc;
 mod migration;
 mod movie;
+mod parcel;
 mod recording;
 mod relay;
+mod repair;
 mod setup;
 mod shell;
 mod system;
@@ -29,6 +31,7 @@ mod update;
 mod updater;
 mod upgrade;
 mod validation;
+mod web;
 #[cfg(windows)]
 mod windows;
 
@@ -107,6 +110,11 @@ enum Role {
 }
 #[derive(Default)]
 struct Session {
+    repair_status: V,
+    /// A handoff acknowledged after the 4 s wait can still reach the owner's panel, open for 2 minutes.
+    repair_late_until: Option<std::time::Instant>,
+    test_site: Option<String>,
+    parcel: Option<parcel::Part>,
     fallback: Arc<Mutex<engine::PhotoGuard>>,
     project: Option<PathBuf>,
     saved: V,
@@ -142,8 +150,8 @@ impl Session {
             "visual" | "status" | "windows" | "snapshot" => "view",
             "terminal" => "terminal",
             "shell" => "terminalSession",
-            "click" | "setValue" | "press" | "rightClick" | "scroll" | "window" | "launch"
-            | "surface" | "batch" => "interact",
+            "click" | "control" | "setValue" | "press" | "rightClick" | "scroll" | "window"
+            | "launch" | "surface" | "flow" | "batch" | "web" => "interact",
             _ => bail!("Unsupported or unapproved tool"),
         };
         ensure!(
@@ -165,6 +173,9 @@ impl Session {
         if local {
             v["target"] = json!("local")
         } else {
+            if !self.repair_status.is_null() {
+                v["repair"] = self.repair_status.clone();
+            }
             v["helping"] = json!(self.name)
         }
         v
@@ -186,12 +197,17 @@ struct Core {
     ready: bool,
     banner_ready: bool,
     picking_folder: bool,
+    repairing: bool,
     endpoint: Option<ipc::Endpoint>,
     update: V,
 }
 type State = Mutex<Core>;
 impl Core {
     fn reset(&mut self, app: &App) {
+        self.reset_to(app, None)
+    }
+    fn reset_to(&mut self, app: &App, site: Option<String>) {
+        self.s.parcel = None;
         self.s.running.clear();
         emit(app, "host:running", json!(""));
         self.epoch += 1;
@@ -199,6 +215,11 @@ impl Core {
         self.engine.revoke();
         let mut next = engine::Engine::new(self.binary.clone());
         next.project = self.s.project.clone();
+        self.s.test_site = None;
+        next.web.site = site;
+        if next.web.site.is_none() {
+            emit(app, "host:webOff", V::Null);
+        }
         next.fallback = self.s.fallback.clone();
         self.engine = Arc::new(next);
         emit(app, "reset", V::Null)
@@ -380,6 +401,97 @@ async fn agent(app: App, raw: &V) -> Result<V> {
     }
     ensure!(!local || raw["action"] == "run");
     if req["kind"] == "session" {
+        if req["handoff"] == true {
+            ensure!(
+                !local && req.get("waitMs").is_none(),
+                "Use handoff alone in a remote session"
+            );
+            let epoch = {
+                let mut c = state.lock().unwrap();
+                ensure!(
+                    c.s.role == Role::Helper && !c.s.paused && system::safe(),
+                    "Check the remote session first"
+                );
+                if c.s.owner {
+                    ensure!(
+                        req.get("repair").is_none(),
+                        "The owner has control. Nothing was sent. Wait for handback, then ask again."
+                    );
+                    return Ok(c.s.status(false));
+                }
+                let late =
+                    c.s.repair_late_until
+                        .is_some_and(|t| std::time::Instant::now() < t);
+                ensure!(
+                    req.get("repair").is_none()
+                        || (c.s.repair_status["result"] != "requested" && !late),
+                    "An earlier admin request is still with the owner. Check remote_session().repair. Nothing new was sent."
+                );
+                let mut message = json!({"turn":c.s.turn});
+                ensure!(
+                    req.get("command").is_none() || req.get("repair").is_some(),
+                    "Use repair command with the exact command"
+                );
+                if let Some(value) = req.get("repair") {
+                    let id = string(value);
+                    let reason = string(&req["reason"]);
+                    let command = req.get("command").map(|v| v.as_str().unwrap_or_default());
+                    ensure!(
+                        (if id == "command" {
+                            command.is_some_and(repair::valid_command)
+                        } else {
+                            repair::known(id) && command.is_none()
+                        }) && !reason.trim().is_empty()
+                            && reason.encode_utf16().count() <= 180
+                            && !regex::Regex::new(r"[\p{C}\p{Zl}\p{Zp}]")?.is_match(reason)
+                            && c.s.grants["terminal"] == true
+                            && c.s.repair_status["result"] != "requested",
+                        "Choose a listed repair, or command with the exact command, plus a short reason and Run commands."
+                    );
+                    let ticket = uuid::Uuid::new_v4().to_string();
+                    c.s.repair_status = json!({"ticket":ticket,"repair":id,"result":"requested"});
+                    message = json!({"turn":c.s.turn,"repair":id,"reason":reason,"ticket":ticket});
+                    if let Some(command) = command {
+                        c.s.repair_status["command"] = json!(command);
+                        message["command"] = json!(command);
+                    }
+                }
+                emit(&app, "helper:handoff", message);
+                c.epoch
+            };
+            let deadline = std::time::Instant::now() + Duration::from_secs(4);
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let mut c = state.lock().unwrap();
+                if c.epoch == epoch + 1 && c.s.role == Role::Helper && !c.s.paused && c.s.owner {
+                    return Ok(c.s.status(false));
+                }
+                if c.epoch != epoch || std::time::Instant::now() >= deadline {
+                    if c.epoch == epoch
+                        && req.get("repair").is_some()
+                        && c.s.repair_status["result"] == "requested"
+                        && !c.s.owner
+                    {
+                        c.s.repair_status["result"] = json!("unconfirmed");
+                        c.s.repair_late_until =
+                            Some(std::time::Instant::now() + Duration::from_secs(125));
+                    }
+                    if let Some(repair) = req.get("repair") {
+                        bail!(
+                            "Handoff not confirmed yet. The owner may still see the request for 2 minutes, so check remote_session().repair before asking again.{}",
+                            if repair == "command" {
+                                " An older Zoop on the other computer cannot show admin commands. It needs Zoop 0.6.5 or Zoop Lab 0.7.0-dev.3."
+                            } else {
+                                ""
+                            }
+                        );
+                    }
+                    bail!(
+                        "Handoff unconfirmed. Ask the owner to use Take control before private work."
+                    );
+                }
+            }
+        }
         let ms = req["waitMs"].as_u64().unwrap_or(0);
         ensure!(ms <= 60000);
         let end = std::time::Instant::now() + Duration::from_millis(ms);
@@ -407,7 +519,10 @@ async fn agent(app: App, raw: &V) -> Result<V> {
     }
     ensure!(req["kind"] == "engine");
     if req["request"]["op"] == "visual"
-        && !matches!(string(&req["request"]["action"]), "point" | "photo")
+        && !matches!(
+            string(&req["request"]["action"]),
+            "point" | "gesture" | "photo"
+        )
     {
         return recording::receive(
             &app,
@@ -445,6 +560,7 @@ async fn agent(app: App, raw: &V) -> Result<V> {
 // Labels come from a closed set. Never send argv, typed text or a window title to the bar.
 fn activity_label(r: &V) -> &'static str {
     match string(&r["op"]) {
+        "web" => "Using test browser",
         "terminal" => match string(&r["command"]).split_ascii_whitespace().next() {
             Some("git") => "Running git",
             Some("cargo") => "Running cargo",
@@ -455,9 +571,10 @@ fn activity_label(r: &V) -> &'static str {
             _ => "Running command",
         },
         "shell" => "Terminal session",
-        "batch" => "Running steps",
+        "flow" | "batch" => "Running steps",
         "snapshot" | "windows" => "Reading windows",
         "press" | "setValue" => "Entering input",
+        "control" => "Using native control",
         "click" | "rightClick" => "Clicking",
         "launch" => "Opening app",
         "scroll" => "Scrolling",
@@ -500,7 +617,10 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
                     .is_some_and(|(k, _)| *k == "workspace")
             );
             ensure!(matches!(c.s.role, Role::Local | Role::Helper));
-            ensure!(matches!(string(&r["action"]), "photo" | "point"));
+            ensure!(matches!(
+                string(&r["action"]),
+                "photo" | "point" | "gesture"
+            ));
             c.s.role
         };
         let mut request = r.clone();
@@ -562,6 +682,8 @@ async fn step(app: &App, ch: &str, a: &V) -> Result<V> {
     } else {
         if op == "visual" {
             capture::host(app, r, epoch, &engine).await
+        } else if op == "web" {
+            engine.browser(r).await
         } else {
             engine.run(r).await
         }
@@ -651,6 +773,34 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             _ => bail!("Unknown setup action"),
         };
     }
+    if ch == "host:repair" {
+        let state = app.state::<State>();
+        let epoch = {
+            let mut c = state.lock().unwrap();
+            ensure!(
+                matches!(c.s.role, Role::Host | Role::Local)
+                    && c.s.owner
+                    && !c.s.paused
+                    && a[1] == c.s.turn
+                    && c.s.grants["terminal"] == true
+                    && !c.repairing
+                    && system::safe()
+                    && window.is_focused()?
+            );
+            c.repairing = true;
+            c.epoch
+        };
+        let result = if a[0] == "command" {
+            repair::run_command(a.get(2).and_then(|v| v.as_str()).unwrap_or_default()).await
+        } else {
+            repair::run(string(&a[0])).await.map(|_| json!(true))
+        };
+        let mut c = state.lock().unwrap();
+        c.repairing = false;
+        // An approved command has run. Return its result even if unrelated permissions changed.
+        ensure!((a[0] == "command" || c.epoch == epoch) && c.s.owner);
+        return result;
+    }
     if ch == "video:command" {
         let role = app.state::<State>().lock().unwrap().s.role;
         return recording::command(app, role, string(&a[0])).await;
@@ -706,8 +856,13 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         }
         #[cfg(target_os = "macos")]
         {
-            unsafe extern "C" { fn zoop_request_microphone() -> i32; }
-            ensure!(tokio::task::spawn_blocking(|| unsafe { zoop_request_microphone() }).await? == 1, "Microphone permission required");
+            unsafe extern "C" {
+                fn zoop_request_microphone() -> i32;
+            }
+            ensure!(
+                tokio::task::spawn_blocking(|| unsafe { zoop_request_microphone() }).await? == 1,
+                "Microphone permission required"
+            );
         }
         return Ok(V::Null);
     }
@@ -729,6 +884,9 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         && matches!(ch, "host:invite" | "helper:join" | "app:relaunch")
     {
         bail!("Zoop is restarting to update.")
+    }
+    if c.repairing && ch == "host:control" && a[0] == false {
+        bail!("Finish repair first")
     }
     if c.picking_folder
         && (matches!(ch, "host:invite" | "host:approve" | "helper:join")
@@ -831,6 +989,15 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         "app:accessibility" => return Ok(json!(accessible())),
         "app:accessibility:open" => {
             #[cfg(target_os = "macos")]
+            if !accessible() {
+                unsafe extern "C" {
+                    fn zoop_request_access();
+                }
+                unsafe {
+                    zoop_request_access();
+                }
+            }
+            #[cfg(target_os = "macos")]
             std::process::Command::new("/usr/bin/open")
                 .arg(
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -843,6 +1010,115 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             c.endpoint.take();
             drop(c);
             app.restart()
+        }
+        "helper:receipt" => {
+            let status = c.s.repair_status.clone();
+            let outcome = string(&a[2]);
+            ensure!(
+                role == Role::Helper
+                    && c.s.owner
+                    && !c.s.paused
+                    && c.s.turn == a[3]
+                    && (status["result"] == "requested"
+                        || (status["result"] == "unconfirmed"
+                            && c.s
+                                .repair_late_until
+                                .is_some_and(|t| std::time::Instant::now() < t)))
+                    && status["ticket"] == a[0]
+                    && status["repair"] == a[1]
+                    && matches!(outcome, "done" | "declined" | "unconfirmed")
+            );
+            c.s.repair_late_until = None;
+            if status["repair"] == "command" {
+                // Like terminal output: real exit code and cleaned text, once.
+                let code = a
+                    .get(4)
+                    .and_then(|v| v.as_i64())
+                    .filter(|c| c.unsigned_abs() < 1 << 32);
+                let outcome = if outcome == "done" && code.is_none() {
+                    "unconfirmed"
+                } else {
+                    outcome
+                };
+                let command = string(&status["command"]).to_string();
+                c.s.repair_status["result"] = json!(outcome);
+                let mut entry = match (code, outcome) {
+                    (Some(code), "done") => {
+                        format!("Admin command · owner approved · exit {code} · {command}")
+                    }
+                    _ => format!("Admin command · {outcome} · {command}"),
+                };
+                if let (Some(code), "done") = (code, outcome) {
+                    let output =
+                        repair::clean_output(a.get(5).and_then(|v| v.as_str()).unwrap_or_default());
+                    if !output.is_empty() {
+                        let chars: Vec<char> = output.chars().collect();
+                        let kept: String = chars.iter().take(8000).collect();
+                        let more = if chars.len() > 8000 { "…" } else { "" };
+                        entry.push_str(&format!("\n{kept}{more}"));
+                    }
+                    c.s.repair_status["exitCode"] = json!(code);
+                    c.s.repair_status["output"] = json!(output);
+                }
+                c.history
+                    .log(&entry, outcome == "done", c.recorder.marker())?;
+                return Ok(json!(true));
+            }
+            c.s.repair_status["result"] = a[2].clone();
+            let mut entry = format!("Owner repair · {} · {outcome}", string(&a[1]));
+            if outcome == "done" {
+                let recipes: V =
+                    serde_json::from_str(include_str!("../../src/shared/repairs.json"))?;
+                let output = recipes[string(&a[1])]["output"]
+                    .as_str()
+                    .context("Unknown repair")?;
+                c.s.repair_status["exitCode"] = json!(0);
+                c.s.repair_status["output"] = json!(output);
+                entry.push_str(&format!(" · {output} (exit 0)"));
+            }
+            c.history
+                .log(&entry, outcome == "done", c.recorder.marker())?;
+            return Ok(json!(true));
+        }
+        "host:web" => {
+            ensure!(
+                matches!(role, Role::Host | Role::Local)
+                    && c.s.owner
+                    && !c.s.paused
+                    && system::safe()
+                    && c.s.grants["interact"] == true
+                    && text.len() <= 2048
+            );
+            let url = tauri::Url::parse(text)?;
+            ensure!(
+                url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+                    && url.query().is_none()
+                    && (url.scheme() == "https"
+                        || url.scheme() == "http"
+                            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+            );
+            web::node()?;
+            c.s.test_site = Some(url.to_string());
+            return Ok(json!(true));
+        }
+        "files:save" => {
+            if !(matches!(role, Role::Host | Role::Helper)
+                && c.s.owner
+                && !c.s.paused
+                && system::safe()
+                && a[1] == c.s.turn
+                && string(&a[1]).len() == 36)
+            {
+                c.s.parcel = None;
+                bail!("Transfer unavailable")
+            }
+            return Ok(json!(parcel::write(
+                &mut c.s.parcel,
+                &a[0],
+                &dirs::download_dir().context("No Downloads folder")?
+            )?));
         }
         "app:copy" => {
             arboard::Clipboard::new()?.set_text(text)?;
@@ -873,6 +1149,7 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         "banner:focus" => {
             let main = app.get_webview_window("main").context("Main unavailable")?;
             main.show()?;
+            main.unminimize()?;
             main.set_focus()?;
             if a[0] == true {
                 emit(app, "host:showSharing", V::Null)
@@ -1098,6 +1375,12 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                     c.recorder.finish(app, true)
                 }
                 c.capture.handoff(app, owner);
+                if !owner && c.s.repair_status["result"] == "requested" {
+                    c.s.repair_status["result"] = json!("unconfirmed");
+                }
+                if !owner {
+                    c.s.repair_late_until = None;
+                }
                 c.s.owner = owner;
                 if helper {
                     c.s.screen = if owner { json!("off") } else { a[2].clone() }
@@ -1121,7 +1404,12 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                 c.s.screen = json!("off");
                 emit(app, "host:screen", json!("off"))
             }
-            c.reset(app);
+            let site = if ch == "host:control" && !c.s.owner {
+                c.s.test_site.take()
+            } else {
+                None
+            };
+            c.reset_to(app, site);
             c.banner(app)?;
             return Ok(if helper {
                 json!(true)
@@ -1304,6 +1592,7 @@ fn start() -> Result<()> {
         ready: false,
         banner_ready: false,
         picking_folder: false,
+        repairing: false,
         endpoint: None,
         update: json!({"phase":"idle"}),
     };
@@ -1380,6 +1669,9 @@ fn start() -> Result<()> {
                     let mut c = state.lock().unwrap();
                     system::poll(&a, &mut c);
                     c.engine.tick();
+                    if c.s.parcel.as_ref().is_some_and(parcel::Part::expired) {
+                        c.s.parcel = None;
+                    }
                     if c.capture.expire_watch() && c.s.role == Role::Host {
                         let _ = c.banner(&a);
                     }

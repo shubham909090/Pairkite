@@ -5,11 +5,11 @@ import { isTabNavigation, navigation, type Navigation } from './shared/navigatio
 // Host-side engine for attended remote support.
 //
 // Two capabilities, both local and bounded:
-//   - semantic, headless UI control through the bundled agent-desktop executable
+//   - accessibility-first UI control through the bundled agent-desktop executable
 //     (window IDs and refs from this engine's own current snapshots only), and
 //   - one-shot shell commands, each approved locally (exact text) before it runs.
 //
-// Targeted window focus and allowlisted system panels can change the foreground.
+// A confirmed unsent pointer action, targeted focus or a system panel may take the foreground.
 // This file itself opens no network connection and never asks
 // the OS for permissions and never elevates. An approved shell command runs with
 // the signed-in user's rights and can do anything that user can, network included.
@@ -41,7 +41,7 @@ import { isAbsolute, join } from "node:path";
 export type EngineRequest = Navigation
   | { op: "status" }
   | { op: "windows" }
-  | { op: "snapshot"; windowId: string; query?:string; deep?:boolean }
+  | { op: "snapshot"; windowId: string; query?:string; deep?:boolean; role?:string; interactive?:boolean }
   | { op: "click"; ref: string }
   | { op: "setValue"; ref: string; text: string }
   | { op: "terminal"; command: string };
@@ -49,6 +49,7 @@ export type EngineRequest = Navigation
 export interface EngineOptions {
   /** Absolute path to the bundled agent-desktop executable. */
   binary: string;
+  allowForeground?:(windowId:string)=>boolean;
   project?:()=>string|undefined;
   quitHelper?:string;
   launchInstalled?: (name: string) => Promise<string>;
@@ -66,6 +67,7 @@ export interface EngineOptions {
 
 export interface Engine {
   run(request: unknown, navigationKeys?: readonly string[]): Promise<unknown>;
+  windowForRef(ref: string): string | undefined;
   close(): void;
 }
 
@@ -121,7 +123,7 @@ function parseRequest(raw: unknown): EngineRequest {
     if (keys !== expected) refuse("INVALID_REQUEST", `Op "${String(r.op)}" takes exactly: ${expected}.`);
   };
   switch (r.op) {
-    case "window": case "launch": case "surface": case "press": case "rightClick": case "scroll": {
+    case "window": case "launch": case "surface": case "press": case "control": case "rightClick": case "scroll": {
       let action: Navigation;
       try { action = navigation(r); } catch (err) { refuse("INVALID_REQUEST", (err as Error).message); }
       shape(Object.keys(action).sort().join(","));
@@ -132,9 +134,10 @@ function parseRequest(raw: unknown): EngineRequest {
       shape("op");
       return { op: r.op };
     case "snapshot":
-      shape((r.deep===true?"deep,":"")+"op,"+(r.query!==undefined?"query,":"")+"windowId");
+      shape((r.deep===true?"deep,":"")+(r.interactive===true?"interactive,":"")+"op,"+(r.query!==undefined?"query,":"")+(r.role!==undefined?"role,":"")+"windowId");
+      if (r.role!==undefined && (!str("role") || str("role").length>200)) refuse("INVALID_REQUEST","Invalid role.");
       if (r.query!==undefined && (!str("query") || str("query").length>200)) refuse("INVALID_REQUEST","Invalid search.");
-      return {op:"snapshot",windowId:str("windowId"),...(r.query!==undefined?{query:str("query")}:{}),...(r.deep===true?{deep:true}:{})};
+      return {op:"snapshot",windowId:str("windowId"),...(r.interactive===true?{interactive:true}:{}),...(r.role!==undefined?{role:str("role")}:{}),...(r.query!==undefined?{query:str("query")}:{}),...(r.deep===true?{deep:true}:{})};
     case "click":
       shape("op,ref");
       return { op: "click", ref: str("ref") };
@@ -359,6 +362,21 @@ function clip(value: unknown, max: number = LIMITS.stringChars): string | undefi
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
+function sensitiveWindow(w:Record<string,Json>) {
+  return /security ?agent|authorizationhost|credentials?uibroker|consent|logonui|windows security|system settings|keychain access|passwords|user account control|enter your password|authentication required|verify your identity|sign in to your account/i.test(w.app+' '+w.title);
+}
+
+function foregroundNeeded(error:unknown, action:string) {
+  const e=error as {code?:string; message?:string; disposition?:{delivery?:string;retry?:string};details?:{kind?:string;effect?:string;foreground_effect?:boolean;mechanisms?:unknown[]}};
+  if(e?.disposition?.delivery!=='not_delivered'||e.disposition.retry!=='safe'||e.message?.includes('--force'))return false;
+  const d=e.details;
+  if(action==='scroll')return e.code==='ACTION_NOT_SUPPORTED' && d?.kind==='scroll_advertised_but_inert';
+  if(e.code!=='POLICY_DENIED'||!d)return false;
+  if(action==='right-click' && (d.effect==='cursor_move'||d.effect==='focus_steal'))return true;
+  return d.foreground_effect===true && (['shows_menu','opens_dialog','popover_command'].includes(d.kind??'') ||
+    (Array.isArray(d.mechanisms)&&d.mechanisms.length>0));
+}
+
 function pickError(env: Record<string, unknown>): Result {
   const e = (env.error ?? {}) as Record<string, unknown>;
   const disposition = (e.disposition ?? {}) as Record<string, unknown>;
@@ -420,11 +438,12 @@ interface Control {
   depth: number;
 }
 
-function flattenTree(tree: unknown, refs: Set<string>, query?:string): { controls: Control[]; omitted: number; ownerInputRequired:boolean } {
+function flattenTree(tree: unknown, refs: Set<string>, query?:string, role?:string, interactive=false): { controls: Control[]; omitted: number; ownerInputRequired:boolean } {
   let ownerInputRequired=false;
   const controls: Control[] = [];
   const normalized = (v:string) => v.toLowerCase().replace(/\r\n?/g,"\n");
   const needle = query && normalized(query);
+  const wantedRole=role?.toLowerCase();
   let extraTextBudget = 32768;
   let omitted = 0;
   const walk = (node: unknown, depth: number) => {
@@ -434,10 +453,16 @@ function flattenTree(tree: unknown, refs: Set<string>, query?:string): { control
     // or a guessed ref. Unmarked fields and shared pixels still require care.
     if(privateControl(n)){
       ownerInputRequired=true;
-      if(!needle && controls.length<LIMITS.controls)controls.push({role:'protected',name:'Owner input required',depth});
+      if(!needle && !wantedRole && !interactive && controls.length<LIMITS.controls)controls.push({role:'protected',name:'Owner input required',depth});
       return;
     }
     const ref = typeof n.ref_id === "string" && REF_RE.test(n.ref_id) ? n.ref_id : undefined;
+    // Filter before the response cap, but still inspect descendants for
+    // protected fields. A toolbar match cannot hide a password lower down.
+    if((interactive && !ref) || (wantedRole && !(typeof n.role==='string' && n.role.toLowerCase().includes(wantedRole)))){
+      if(Array.isArray(n.children))for(const child of n.children)walk(child,depth+1);
+      return;
+    }
     const excerpt = (v:unknown, limit:number=LIMITS.stringChars) => {
       if (needle && typeof v==="string" && v.length>limit) {
         const index = normalized(v).indexOf(needle);
@@ -632,7 +657,7 @@ export function createEngine(options: EngineOptions): Engine {
   // Shell panels can be tool windows absent from list-windows. Remember at most
   // one native observation per allowlisted panel, never its contents.
   const panels = new Map<string, { surface: string; app: string; pid: number }>();
-  const snapshotRefs = new Map<string, { windowId: string; refs: Set<string>; deep:boolean }>();
+  const snapshotRefs = new Map<string, { windowId: string; refs: Set<string>; pid:Json; app:Json; canFocus:boolean; deep:boolean }>();
   let closed = false;
   // Each window has its own native refmap. Never use an untrusted window ID as a path.
   const homes = new Map<string, string>();
@@ -783,12 +808,38 @@ export function createEngine(options: EngineOptions): Engine {
     return snapshotRefs.get(REF_RE.exec(ref)?.[1] ?? '')?.deep ? "--timeout-ms=12000" : "--timeout-ms=5000";
   }
 
+  // Only a structured, pre-delivery refusal can request the foreground.
+  // Never infer safety from error text, and never replay text entry.
+  async function pointerAction(ref:string, args:string[], home:string):Promise<Result> {
+    const first=await desktop(args, DESKTOP_DEADLINE_MS.action, undefined, home);
+    if(first.ok===true || !foregroundNeeded(first.error,args[0]))return actionResult(first,{ref});
+    const scope=snapshotRefs.get(REF_RE.exec(ref)?.[1]??'');
+    if(!scope?.canFocus||options.allowForeground?.(scope.windowId)===false)return pickError(first);
+    const now=await listWindows(home);
+    if('ok' in now)return now;
+    const candidates=now.visible.filter(w=>w.windowId===scope.windowId);
+    const target=candidates[0];
+    if(candidates.length!==1||!target||target.pid!==scope.pid||target.app!==scope.app||
+       target.minimized===true||!target.app||sensitiveWindow(target)||now.visible.some(w=>w.focused && sensitiveWindow(w)))
+      return pickError(first);
+    refWindow(ref);
+    if(options.allowForeground?.(scope.windowId)===false)return pickError(first);
+    return actionResult(await desktop([...args,'--headed'], DESKTOP_DEADLINE_MS.action,undefined,home),{ref,foregroundRequested:true});
+  }
+
   function actionResult(env: Record<string, unknown>, extra: Record<string, Json>): Result {
     if (env.ok !== true) return pickError(env);
     const data = (env.data ?? {}) as Record<string, unknown>;
     const disposition = (data.disposition ?? {}) as Record<string, unknown>;
     const out: Result = { ok: true, ...extra, next: "Take a fresh snapshot to verify the result before the next step." };
     if (typeof disposition.delivery === "string") out.delivery = disposition.delivery;
+    const steps=Array.isArray(data.steps)?data.steps:[];
+    const methods=steps.filter(s=>s?.outcome==='succeeded');
+    out.inputPath=methods.some(s=>s.mechanism==='physical_synthetic')?'synthetic':
+      methods.some(s=>s.mechanism==='semantic_api')?'accessibility':
+      disposition.delivery==='not_delivered'?'unchanged':'unknown';
+    const method=methods.at(-1)?.label;
+    if(typeof method==='string' && /^[A-Za-z][A-Za-z0-9._ -]{0,63}$/.test(method))out.method=method;
     if (typeof data.effect === "string") out.effect = data.effect;
     return out;
   }
@@ -920,6 +971,12 @@ export function createEngine(options: EngineOptions): Engine {
             }
           }
           if (win.focused!==true) refuse("FOCUS_UNCONFIRMED", "Could not confirm keyboard focus. No key sent. Check the target window.");
+          // Even an already-focused shortcut can replace the document.
+          // Drop previous refs before dispatch, including uncertain delivery.
+          const beforeKey = currentSnapshot.get(req.windowId);
+          if (beforeKey) snapshotRefs.delete(beforeKey);
+          // Keep the bounded window slot warm for the next read. Its old
+          // id has no ref map, so it cannot authorize any more input.
           // One native process can execute consecutive tab keys. Only the internal
           // scheduler supplies keys. No helper JSON is passed through to native batch.
           if (keys && keys.length>1 && keys.length<=12 && keys[0]===req.key &&
@@ -936,7 +993,7 @@ export function createEngine(options: EngineOptions): Engine {
             for (const [index,raw] of entries.entries()) {
               const entry=raw as Record<string,unknown>;
               if (entry?.index!==index || entry.command!=="press" || entry.execution!=="completed" ||
-                  entry.ok!==true || (entry.data as {disposition?:{delivery?:string}})?.disposition?.delivery==="unknown")
+                  entry.ok!==true || ["unknown","delivery_uncertain"].includes((entry.data as {disposition?:{delivery?:string}})?.disposition?.delivery??""))
                 refuse("NAVIGATION_UNCONFIRMED","Navigation key "+(index+1)+" was not confirmed. Inspect the tab before continuing.");
               navigationResults.push({ok:true,windowId:req.windowId});
             }
@@ -945,12 +1002,19 @@ export function createEngine(options: EngineOptions): Engine {
           const env = await desktop(["press", req.key, "--window-id=" + req.windowId], DESKTOP_DEADLINE_MS.action, undefined, home);
           return actionResult(env, {windowId:req.windowId});
         });
+      case "control":
+        return schedule(refWindow(req.ref), true, async home => {
+          refWindow(req.ref);
+          const args = [req.action, req.ref, ...(req.option ? [req.option] : []), refTimeout(req.ref)];
+          const env = await desktop(args, DESKTOP_DEADLINE_MS.action, undefined, home);
+          return actionResult(env, {ref:req.ref, action:req.action});
+        });
       case "scroll": case "rightClick":
         return schedule(refWindow(req.ref), true, async home => {
           refWindow(req.ref);
           const args = req.op === "scroll" ? ["scroll", req.ref, "--direction", req.direction, "--amount", String(req.amount)] : ["right-click", req.ref];
           if (refTimeout(req.ref)==="--timeout-ms=12000") args.push(refTimeout(req.ref));
-          return actionResult(await desktop(args, DESKTOP_DEADLINE_MS.action, undefined, home), {ref:req.ref});
+          return pointerAction(req.ref,args,home);
         });
       case "status":
         return schedule("", false, async () => {
@@ -1032,7 +1096,7 @@ export function createEngine(options: EngineOptions): Engine {
           if (panel && (panels.get(windowId) !== panel || d.app !== panel.app || d.identity_unproven === true))
             refuse("WINDOW_NOT_AVAILABLE", "The system panel changed. Open it again before acting.");
           const refs = new Set<string>();
-          const { controls, omitted, ownerInputRequired } = flattenTree(d.tree, refs, req.query);
+          const { controls, omitted, ownerInputRequired } = flattenTree(d.tree, refs, req.query, req.role, req.interactive);
           for (const r of refs) if (!r.startsWith(`@${snapshotId}:`)) refs.delete(r);
           if (snapshotRefs.has(snapshotId)) refuse("DESKTOP_BAD_OUTPUT", "The native snapshot ID is already in use.");
           const previous = currentSnapshot.get(windowId);
@@ -1044,7 +1108,8 @@ export function createEngine(options: EngineOptions): Engine {
           // Chromium pages the extra budget on the first input, never retry it.
           const largeBrowser = d.complete !== true &&
             /^(google chrome|chrome|msedge|microsoft edge|brave|chromium)(\.exe)?$/i.test(String(win.app));
-          snapshotRefs.set(snapshotId, { windowId, refs, deep:!!req.deep || largeBrowser || d.identity_unproven===true });
+          snapshotRefs.set(snapshotId, { windowId, refs, pid:win.pid, app:win.app,
+            canFocus:!panel && !ownerInputRequired && d.identity_unproven!==true, deep:!!req.deep || largeBrowser || d.identity_unproven===true });
           while (currentSnapshot.size > LIMITS.trackedWindows) {
             // Never remove a refmap from underneath a running action.
             const [oldWindow, oldSnap] = [...currentSnapshot].find(([id]) => !active.has(id))!;
@@ -1087,8 +1152,7 @@ export function createEngine(options: EngineOptions): Engine {
         return schedule(refWindow(req.ref), true, async (home) => {
           const ref = req.ref;
           refWindow(ref); // A queued snapshot may have replaced it.
-          const env = await desktop(["click", ref, refTimeout(ref)], DESKTOP_DEADLINE_MS.action, undefined, home);
-          return actionResult(env, { ref });
+          return pointerAction(ref,["click",ref,refTimeout(ref)],home);
         });
       }
       case "setValue": {
@@ -1176,6 +1240,11 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   return {
+    windowForRef(ref) {
+      const id = REF_RE.exec(ref)?.[1];
+      const scope = id ? snapshotRefs.get(id) : undefined;
+      return scope?.refs.has(ref) ? scope.windowId : undefined;
+    },
     async run(request: unknown, keys?:readonly string[]): Promise<unknown> {
       if (closed) return { ok: false, error: { code: "ENGINE_CLOSED", message: "The support session ended." } };
       try {

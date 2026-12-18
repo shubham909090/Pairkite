@@ -4,7 +4,7 @@ const base = JSON.parse(readFileSync('package.json', 'utf8')).version;
 const version = process.argv.includes('--source')
   ? base + '-source.0'
   : process.env.ZOOP_CLI_OUT
-    ? '0.7.0-dev.2'
+    ? '0.7.0-dev.3'
     : base;
 const out = process.env.ZOOP_CLI_OUT || 'release/cli';
 mkdirSync(out, { recursive: true });
@@ -29,7 +29,7 @@ await build({
   bundle: true,
   outfile: out + '/pairkite.cjs',
   banner: { js: '#!/usr/bin/env node' },
-  define: { PAIRKITE_GUIDE: JSON.stringify(readFileSync('skills/pairkite/SKILL.md', 'utf8')) },
+  define: {'process.env.WS_NO_BUFFER_UTIL':'true','process.env.WS_NO_UTF_8_VALIDATE':'true', PAIRKITE_GUIDE: JSON.stringify(readFileSync('skills/pairkite/SKILL.md', 'utf8')) },
 });
 chmodSync(out + '/pairkite.cjs', 0o755);
 cpSync('LICENSE', out + '/LICENSE');

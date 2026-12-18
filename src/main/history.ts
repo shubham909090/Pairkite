@@ -16,10 +16,11 @@ export type HistoryPage={session:Summary; entries:Entry[]; media:Media[]; next:n
 function describe(request:EngineRequest, result:any):string {
   // Never persist form values, screen text, command lines, output or terminal input.
   switch(request.op){
-    case 'batch':return 'Sequence · '+request.steps.map(s=>s.op).join(' → ');
+    case 'web':return 'Test browser '+request.slot+' · '+request.action;
+    case 'flow':case 'batch':return 'Sequence · '+request.steps.map(s=>s.op).join(' → ');
     case 'terminal':return 'Command'+(Number.isInteger(result?.exitCode)?' · exit '+result.exitCode:'');
     case 'shell':return 'Terminal · '+request.action;
-    case 'visual':return request.action==='point'?'Clicked on screen':request.action==='photo'?'Screenshot':'Recorded '+request.seconds+'s';
+    case 'visual':return request.action==='gesture'?'Screen gesture':request.action==='point'?'Clicked on screen':request.action==='photo'?'Screenshot':'Recorded '+request.seconds+'s';
     case 'snapshot':return 'Read '+String(result?.app||request.windowId).slice(0,100)+(Array.isArray(result?.controls)?' · '+result.controls.length+' controls':'');
     case 'windows':return 'Listed windows';
     case 'window':return 'Window · '+request.action+' '+request.windowId;
@@ -27,6 +28,7 @@ function describe(request:EngineRequest, result:any):string {
     case 'surface':return 'Open '+request.surface;
     case 'setValue':return 'Filled a field';
     case 'click':return 'Clicked a control';
+    case 'control':return 'Native control · '+request.action;
     case 'rightClick':return 'Opened context menu';
     case 'scroll':return 'Scrolled';
     case 'press':return 'Keyboard shortcut';
@@ -102,8 +104,18 @@ export class History {
     const row:Entry={at:started,text:interrupted?'Recording interrupted':'Recording',elapsedMs,video};
     appendFileSync(join(this.mediaDir(id),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
   }
+  repair(repair:string,result:string,output?:string,command?:string,exitCode?:number){
+    if(!this.current)return;
+    const short=(s:string,n:number)=>s.length>n?s.slice(0,n)+'…':s;
+    const text=command!==undefined
+      ? 'Admin command · '+(result==='done'?'owner approved · exit '+exitCode:result)+' · '+command+(output?'\n'+short(output,8000):'')
+      : 'Owner repair · '+repair+' · '+result+(output?' · '+output+' (exit 0)':'');
+    const row={at:Date.now(),text,marker:this.marker?.()};
+    appendFileSync(join(this.dir(this.current),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
+  }
   record(id:string|undefined,request:EngineRequest,ok:boolean,result?:unknown,elapsedMs?:number,agent?:string){
-    if(!id||id!==this.current||(request.op==='visual'&&!['point','clip','photo'].includes(request.action)))return;
+    if(!id||id!==this.current||(request.op==='visual'&&!['point','gesture','clip','photo'].includes(request.action)))return;
+    if(request.op==='flow' && (result as {ok?:boolean})?.ok===false)ok=false;
     const row={at:Date.now(),elapsedMs,text:(agent?agent+' · ':'')+(ok?'':'Failed · ')+describe(request,result),marker:this.marker?.()};
     appendFileSync(join(this.dir(id),'activity.jsonl'),JSON.stringify(row)+'\n',{mode:0o600});
   }

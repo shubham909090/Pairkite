@@ -50,7 +50,7 @@ Drag the floating bar by its grip. Collapse it to a small live indicator that ke
 
 The [native test](../qa/native/README.md) passed on Windows x64 and Apple silicon. It keeps one window in front while the agent fills a field and presses a button in another. The [paired test](../qa/session/README.md) repeats that through MCP and checks that revoking access blocks another click.
 
-The engine targets a window and controls exposed by macOS Accessibility or Windows UI Automation. Ordinary control actions use background mode. Opening an app or system panel may take focus. System panels and optional visual input use the foreground. Some apps lack accessible controls, change focus, display dialogs, or reject background actions. The agent gets an error when an action is unsupported. Use the optional window capture below for custom controls.
+The engine targets a window and controls exposed by macOS Accessibility or Windows UI Automation. Use `zoop control check REF` or `remote_control` for a specific state. Native actions start with accessibility. If a pointer action is explicitly reported unsent and needs the foreground, Zoop can request it once. Inspect `inputPath` and verify the result. Opening an app or system panel may take focus. System panels and optional visual input use the foreground. Some apps lack accessible controls, change focus, display dialogs, or reject background actions. The agent gets an error when an action is unsupported. Use the optional window capture below for custom controls.
 
 Both people see changes to the **same window and data**. For independent work, use a separate test window or profile with a separate test database. A second window attached to live data can still change live records. A locked desktop, Windows UAC consent screen and elevated windows are outside the supported workflow. The person at the computer handles OS permissions locally.
 
@@ -242,3 +242,33 @@ If the Mac asks for **Pairkite Safe Storage** after an upgrade, check that you o
 The preview update key authenticates package bytes. The installers still lack Apple Developer ID, notarization and Microsoft publisher signatures. OS prompts can appear. Keep Pairkite in Applications on Mac. macOS may ask you to enable Accessibility for a new preview build.
 
 Development builds and CLI or MCP processes make no update checks. A custom or invalid network configuration disables checks. A pending invite or active session pauses new checks.
+
+## Desktop shortcuts in source
+
+Use the current client and host together. Replace the example IDs with IDs from `zoop windows`. These examples assume approved app control.
+
+```sh
+zoop --agent web launch "Chrome guest 1"
+zoop windows --group
+zoop --agent web team claim w-1 --task "Check checkout"
+zoop --agent web tab w-1 ctrl 2 Checkout
+zoop --agent web desk w-1 w-2 w-3
+```
+
+Use `cmd` on Mac. The tab command selects an existing tab, then checks the page in the same request. The last argument is optional. Only the observation can repeat. Desk minimizes the listed extra windows, focuses the first and lists the result. Use only your own windows. If a step fails, inspect the desktop before acting again.
+
+Four Chrome guest slots use separate browser folders under the local cache. Verify the intended new window and Guest mode before working. Slots can retain cache files. Close guest windows when finished. All workers share the OS account, screen and physical input.
+
+With Share screens and Use your apps enabled, take a new `zoop photo w-1` before each visual gesture. Use the returned frame and pixel coordinates. Choose `zoop gesture hover FRAME X Y`, replace hover with right or double, or use `zoop gesture drag FRAME X Y TO_X TO_Y` within one visible foreground window and display. Check the result. Never use gestures on security prompts.
+
+### Exchange a file in the desktop apps
+
+The owner chooses **Pause to share a file** or the helper chooses **Give control**. While the owner has control, either person can choose **Send a file** (up to 256 MiB). The recipient must choose **Save**. Zoop checks the transfer and writes a randomly named .bin file in Downloads. Confirm the source and file type before renaming it. Nothing opens automatically. Give back cancels unfinished transfers. Both desktops need this feature. Agents cannot select files through this picker.
+
+### Private steps
+
+For an OS approval or private sign-in, run `zoop handoff` (standalone `zoop peer handoff`) or call `remote_session({handoff:true})`. This pauses **all** agents. Confirm `stage: "owner-control"` before the owner starts. If unconfirmed, have them use **Take control** and recheck. The owner decides what to approve locally. Only they can choose **Give back**. Use `zoop wait` or `remote_session({waitMs:25000})`, then check grants and take fresh snapshots. Never replay interrupted actions.
+
+### Background browsers, independent desktops and repairs
+
+See the [CLI walkthrough](../cli/README.md#work-in-parallel) for separate guest sessions, the owner-approved Chrome test site and one-time system repairs. These require updated clients. For cross-window drops use `zoop gesture drop FRAME X Y TO_X TO_Y TARGET_WINDOW_ID` after a fresh photo. Both windows must be visible on one display. Verify the result before another action.

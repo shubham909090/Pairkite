@@ -97,3 +97,15 @@ test('a large desktop read can span several IPC packets', async () => {
     assert.equal((await callAgentIpc(ep,{kind:'session'}) as string).length,data.length);
   }finally{ipc.stop()}
 });
+
+test('reused sockets authenticate each call, keep parallel results isolated and close on stop',async()=>{
+  const server=new AgentIpcServer(dir,async request=>request);
+  const ep=await server.start();
+  try{
+    for(let i=0;i<8;i++)assert.equal(await callAgentIpc(ep,i),i);
+    const values=[1,2,3,4,5,6];
+    assert.deepEqual(await Promise.all(values.map(i=>callAgentIpc(ep,i))),values);
+    await assert.rejects(callAgentIpc({...ep,token:'0'.repeat(64)},3),/Unauthorized/);
+  }finally{server.stop()}
+  await assert.rejects(callAgentIpc(ep,42,1000));
+});

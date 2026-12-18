@@ -359,7 +359,10 @@ test('multi-window reads overlap up to three at a time, preserving input order',
   })});
   const pending = new AgentWorkspace().run(engine({op:'snapshot',windowIds:ids}),send);
   assert.deepEqual([...complete.keys()],ids.slice(0,3));
-  for(const id of ['w3','w1','w2']) complete.get(id)!();
+  complete.get('w3')!();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual([...complete.keys()],['w1','w2','w4']);
+  for(const id of ['w1','w2']) complete.get(id)!();
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual([...complete.keys()],ids.slice(3));
   for(const id of ['w5','w4']) complete.get(id)!();

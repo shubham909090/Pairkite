@@ -13,6 +13,7 @@ const on = (channel: string, callback: (payload: any) => void) => {
 
 type VideoStatus={recording:boolean;paused?:boolean;elapsedMs:number;bytes:number;path?:string;interrupted?:boolean};
 const api = {
+  saveParcel:(data:unknown,turn:string)=>invoke('files:save',data,turn) as Promise<string>,
   internet:{
     start:(role:string,id:string)=>invoke('internet:start',role,id),
     write:(id:string,data:string)=>invoke('internet:write',id,data),
@@ -36,6 +37,9 @@ const api = {
     register: (client: 'claude' | 'codex') => invoke('app:setup', 'register', client),
   },
   host: {
+    repair:(id:string,turn:string,command?:string)=>invoke('host:repair',id,turn,command) as Promise<true|{result:'done';exitCode:number;output:string}|{result:'unconfirmed';note:string}>,
+    web:(site:string)=>invoke('host:web',site),
+    webOff:(cb:()=>void)=>on('host:webOff',cb),
     /** With a remembered device id: a reconnect invite (`invite` is empty; nothing to copy). */
     createInvite: (deviceId?: string) => invoke('host:invite', deviceId),
     cancel: () => invoke('host:cancel'),
@@ -79,6 +83,8 @@ const api = {
     /** Advisory join progress for the local agent: an allowlisted code, or null to clear. */
     stage: (stage: HelperStage | null) => invoke('helper:stage', parseHelperStage(stage) ?? null),
     control: (local:boolean,turn:string,screen?:ScreenState) => invoke('helper:control', local, turn,screen),
+    receipt:(ticket:string,repair:string,result:string,turn:string,exitCode?:number,output?:string)=>invoke('helper:receipt',ticket,repair,result,turn,exitCode,output),
+    onHandoff:(cb:(s:{turn?:string|null;repair?:string;command?:string;reason?:string;ticket?:string})=>void)=>on('helper:handoff',cb),
     onRequest: (cb: (r: { id: number; request: unknown; turn?:string }) => void) => on('helper:request', cb),
     onActivity: (cb: (a: any) => void) => on('helper:activity', cb),
   },

@@ -1,5 +1,5 @@
 //! Async SDK for the authenticated Zoop / Pairkite local bridge.
-//! Pass an absolute profile explicitly. Each call opens a new connection.
+//! Pass an absolute profile explicitly. Reuse idle sockets only when advertised.
 //! An ambiguous delivery never triggers a retry.
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value as V, json};
@@ -56,6 +56,20 @@ pub async fn send(mut stream: impl AsyncWrite + Unpin, v: &V) -> Result<()> {
     stream.write_all(&bytes).await?;
     Ok(())
 }
+#[cfg(unix)]
+type Socket = tokio::net::UnixStream;
+#[cfg(windows)]
+type Socket = tokio::net::windows::named_pipe::NamedPipeClient;
+struct Idle {
+    path: String,
+    runtime: tokio::runtime::Id,
+    until: std::time::Instant,
+    socket: Socket,
+    id: u64,
+}
+static POOL: std::sync::Mutex<Vec<Idle>> = std::sync::Mutex::new(Vec::new());
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// Send one SDK request, for example `{"kind":"session"}`.
 pub async fn call(profile: &Path, req: V) -> Result<V> {
     ensure!(profile.is_absolute());
@@ -74,20 +88,58 @@ pub async fn call(profile: &Path, req: V) -> Result<V> {
         900
     };
     timeout(Duration::from_secs(deadline), async {
-        #[cfg(unix)]
-        let mut socket = tokio::net::UnixStream::connect(path).await?;
-        #[cfg(windows)]
-        let mut socket = {
-            ensure!(path.starts_with(r"\\.\pipe\windowharbor-"));
-            tokio::net::windows::named_pipe::ClientOptions::new().open(path)?
+        let runtime = tokio::runtime::Handle::current().id();
+        let reuse = ep["reuse"] == 1;
+        let id = if reuse {
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        } else {
+            1
+        };
+        let cached = if reuse {
+            let mut pool = POOL.lock().unwrap();
+            pool.retain(|item| item.until > std::time::Instant::now());
+            pool.iter()
+                .position(|i| i.path == path && i.runtime == runtime)
+                .map(|i| pool.swap_remove(i).socket)
+        } else {
+            None
+        };
+        let mut socket = if let Some(socket) = cached {
+            socket
+        } else {
+            #[cfg(unix)]
+            let socket = tokio::net::UnixStream::connect(path).await?;
+            #[cfg(windows)]
+            let socket = {
+                ensure!(path.starts_with(r"\\.\pipe\windowharbor-"));
+                tokio::net::windows::named_pipe::ClientOptions::new().open(path)?
+            };
+            socket
         };
         send(
             &mut socket,
-            &json!({"id":1,"request":req,"token":ep["token"]}),
+            &json!({"id":id,"request":req,"token":ep["token"]}),
         )
         .await?;
-        let v = frame(socket, 32 * 1024 * 1024).await?;
-        ensure!(v["id"] == 1 && v["ok"] == true, "{}", string(&v["error"]));
+        let v = frame(&mut socket, 32 * 1024 * 1024).await?;
+        ensure!(v["id"] == id && v["ok"] == true, "{}", string(&v["error"]));
+        if reuse {
+            let mut pool = POOL.lock().unwrap();
+            if pool.len() < 4 {
+                let duration = Duration::from_millis(2500);
+                pool.push(Idle {
+                    path: path.into(),
+                    until: std::time::Instant::now() + duration,
+                    runtime,
+                    socket,
+                    id,
+                });
+                tokio::spawn(async move {
+                    tokio::time::sleep(duration).await;
+                    POOL.lock().unwrap().retain(|i| i.id != id);
+                });
+            }
+        }
         Ok(v["result"].clone())
     })
     .await?

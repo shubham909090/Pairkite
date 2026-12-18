@@ -24,7 +24,7 @@
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
-    "@noble/hashes": "1.8.2",
+    "@noble/hashes": "1.8.0",
     "@number0/iroh": "1.2.0",
     "@types/node": "24.19.5",
     "electron": "45.7.0",
@@ -33,6 +33,7 @@
     "mp4-muxer": "5.2.2",
     "node-pty": "1.1.0",
     "peerjs": "1.5.5",
+    "puppeteer-core": "24.37.5",
     "tsx": "4.23.16",
     "typescript": "5.9.3"
   },

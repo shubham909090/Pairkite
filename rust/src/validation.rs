@@ -1,5 +1,12 @@
 use crate::*;
 use regex::Regex;
+// Same rule as src/shared/repairs.ts: no control, format or separator characters except \n and \t.
+pub static HIDDEN: std::sync::LazyLock<Regex> =
+    std::sync::LazyLock::new(|| Regex::new(r"[^\P{C}\n\t]|[\p{Zl}\p{Zp}]").unwrap());
+/// An agent-written admin command the owner will read verbatim before approving.
+pub fn valid_admin_command(s: &str) -> bool {
+    !s.trim().is_empty() && s.encode_utf16().count() <= 4000 && !HIDDEN.is_match(s)
+}
 pub fn quit_shortcut(key: &str) -> bool {
     key.ends_with("+q") && key.split('+').any(|part| part == "cmd")
 }
@@ -8,6 +15,18 @@ pub fn valid_key(key: &str) -> bool {
         Regex::new(r"^(?:(?:ctrl|cmd|alt|shift|option)\+){0,3}(?:[a-z0-9]|f(?:[1-9]|1[0-2])|return|escape|tab|space|backspace|delete|up|down|left|right|home|end|pageup|pagedown)$").unwrap()
     });
     !quit_shortcut(key) && KEY.is_match(key)
+}
+pub fn valid_control(v: &V) -> bool {
+    match string(&v["action"]) {
+        "select" => v["option"].as_str().is_some_and(|s| {
+            !s.trim().is_empty()
+                && !s.starts_with('-')
+                && s.encode_utf16().count() <= 256
+                && !regex::Regex::new(r"[\p{Cc}\p{Cf}]").unwrap().is_match(s)
+        }),
+        "toggle" | "check" | "uncheck" | "expand" | "collapse" => v.get("option").is_none(),
+        _ => false,
+    }
 }
 pub fn validate_batch(r: &V) -> Result<&Vec<V>> {
     let a = r["steps"].as_array().context("Missing steps")?;
@@ -30,6 +49,7 @@ pub fn validate_batch(r: &V) -> Result<&Vec<V>> {
         let final_read = i + 1 == a.len();
         ensure!(
             match string(&s["op"]) {
+                "control" => valid_ref && valid_control(s),
                 "click" | "rightClick" => valid_ref,
                 "setValue" =>
                     valid_ref
@@ -71,4 +91,51 @@ pub fn valid_id(s: &str) -> bool {
         && s.as_bytes()[0].is_ascii_alphanumeric()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+}
+
+pub fn flow_steps(r: &V) -> Result<&Vec<V>> {
+    let a = r["steps"].as_array().context("Missing steps")?;
+    ensure!((1..=12).contains(&a.len()) && r["steps"].to_string().encode_utf16().count() <= 32768);
+    let label = |v: &V| {
+        v.as_str()
+            .is_some_and(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 256)
+    };
+    for s in a {
+        let op = string(&s["op"]);
+        ensure!(
+            matches!(op, "click" | "setValue" | "press" | "waitFor")
+                && (label(&s["windowId"]) || label(&s["app"])),
+            "Invalid flow scope"
+        );
+        let locator = label(&s["name"]) || label(&s["text"]);
+        ensure!(!(label(&s["name"]) && label(&s["text"])));
+        ensure!(match op {
+            "press" => valid_key(string(&s["key"])),
+            "waitFor" => locator || s.get("role").is_none(),
+            "setValue" => locator && s["value"].is_string(),
+            _ => locator,
+        });
+        for (key, v) in s.as_object().context("Missing step")? {
+            ensure!(
+                match key.as_str() {
+                    "op" | "windowId" | "title" | "app" => label(v),
+                    "role" | "name" | "text" => op != "press" && label(v),
+                    "key" => op == "press",
+                    "value" => op == "setValue" && string(v).encode_utf16().count() <= 4096,
+                    "timeoutMs" => v.as_u64().is_some_and(|n| n <= 3000),
+                    "gone" => op == "waitFor" && v.is_boolean(),
+                    "expect" =>
+                        v.as_object()
+                            .is_some_and(|o| o.iter().all(|(k, x)| match k.as_str() {
+                                "value" => locator && x.is_string() && (x == "" || label(x)),
+                                "app" | "title" => label(x),
+                                _ => false,
+                            })),
+                    _ => false,
+                },
+                "Invalid flow field"
+            );
+        }
+    }
+    Ok(a)
 }

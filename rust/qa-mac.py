@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix="zoop-test-") as d:
     )
     subprocess.run(["ditto","-x","-k",out / "zoop-cli-darwin-arm64.zip",root / "native"],check=True)
     subprocess.run(["npm","install","--offline","--ignore-scripts","--no-audit","--no-fund",
-        "--prefix",root/"current","--cache",root/".npm",out/"pairkite-cli-0.7.0-dev.2.tgz"],
+        "--prefix",root/"current","--cache",root/".npm",out/"pairkite-cli-0.7.0-dev.3.tgz"],
         env=env,cwd=root,check=True,timeout=30,capture_output=True)
     bins=[]
     report={}

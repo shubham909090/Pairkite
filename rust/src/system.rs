@@ -67,8 +67,10 @@ pub fn presence(app: &App, active: bool) {
                 return;
             };
             let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            let mut ready = false;
             while let Ok(Some(line)) = lines.next_line().await {
                 if line == "ready" {
+                    ready = true;
                     emit(&a, "host:presence", json!(true));
                     continue;
                 }
@@ -100,6 +102,9 @@ pub fn presence(app: &App, active: bool) {
                     EVENTS.fetch_or(2, Ordering::Release);
                     break;
                 }
+            }
+            if ready {
+                EVENTS.fetch_or(2, Ordering::Release);
             }
             emit(&a, "host:presence", json!(false));
         }));

@@ -11,6 +11,15 @@ void zoop_observe(void (*event)(int)) {
     }
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *n) {(void)n;event(2);}];
 }
+void zoop_request_access(void) {
+    static dispatch_once_t prompt;
+    dispatch_once(&prompt, ^{
+        if (!AXIsProcessTrusted()) {
+            NSDictionary *options = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+        }
+    });
+}
 void *zoop_presence(void (*event)(int)) {
     if (!AXIsProcessTrusted()) return NULL;
     id monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:

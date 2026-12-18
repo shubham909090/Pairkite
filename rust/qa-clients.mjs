@@ -12,7 +12,7 @@ const mode=m=>writeFileSync(join(home,'mode'),m);
 const profile=dir=>({...process.env,PAIRKITE_PROFILE:dir});
 const released=join(process.env.ZOOP_BASELINE,'pairkite-cli-0.6.3.tgz');
 const clients=[native];
-for (const [name,pkg] of [['legacy',released],['current',process.env.ZOOP_CURRENT_CLI||resolve('../release/zoop-lab/pairkite-cli-0.7.0-dev.2.tgz')]]){
+for (const [name,pkg] of [['legacy',released],['current',process.env.ZOOP_CURRENT_CLI||resolve('../release/zoop-lab/pairkite-cli-0.7.0-dev.3.tgz')]]){
   const dest=join(home,name);
   mkdirSync(dest);
   execFileSync('npm',['install','--offline','--ignore-scripts','--no-fund','--no-audit','--cache',join(home,'cache'),pkg],{cwd:dest});
@@ -56,7 +56,16 @@ for(const before of schema){
  const props=next.inputSchema.properties;
  if(before.name!=='local_history')assert.equal(props.agent.type,'string');
  for(const [key,value] of Object.entries(before.inputSchema.properties)){
-   if(before.name==='remote_snapshot' && key==='visualFallback'){
+   if(before.name==='remote_batch' && key==='steps'){
+     const expected=structuredClone(value);
+     const p=expected.items.properties;
+     p.action.enum.push('check','uncheck','toggle','expand','collapse','select');
+     p.op.enum.splice(p.op.enum.indexOf('click')+1,0,'control');
+     p.option={type:'string'};
+     assert.deepEqual(props[key],expected);
+   }else if(before.name==='remote_visual' && key==='action'){
+     assert.deepEqual(props[key],{...value,enum:[...value.enum.slice(0,3),'gesture',...value.enum.slice(3)]});
+   }else if(before.name==='remote_snapshot' && key==='visualFallback'){
      assert.deepEqual(props[key],{...value,description:value.description+' Disabled for detected private fields and credential searches.'});
    }else if(before.name!=='remote_window'||key!=='action')assert.deepEqual(props[key],value);
  }

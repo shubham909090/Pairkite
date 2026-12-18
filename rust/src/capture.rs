@@ -12,7 +12,7 @@ pub struct Capture {
     pub clip: bool,
     pub allowed: bool,
     stopping: bool,
-    pub frame: Option<(String, u64, V)>,
+    pub frame: Option<(String, u64, V, Vec<V>)>,
     pub generation: u64,
     watch_at: Option<std::time::Instant>,
     watch_busy: Option<(u64, u64)>,
@@ -90,7 +90,36 @@ impl Capture {
             "clip" => {
                 ensure!(!self.recording && (1..=15).contains(&r["seconds"].as_u64().unwrap_or(5)))
             }
-            "point" => ensure!(interact, "App control required"),
+            "point" | "gesture" => {
+                ensure!(interact, "App control required");
+                ensure!(r["gesture"] == "drop" || r.get("targetWindowId").is_none());
+                if r["action"] == "gesture" {
+                    ensure!(
+                        matches!(
+                            string(&r["gesture"]),
+                            "hover" | "right" | "double" | "drag" | "drop"
+                        ) && r.get("text").is_none(),
+                        "Invalid gesture"
+                    );
+                    for k in ["x", "y"] {
+                        ensure!(r[k].as_u64().is_some_and(|n| n < 4096));
+                    }
+                    if r["gesture"] == "drag" || r["gesture"] == "drop" {
+                        for k in ["toX", "toY"] {
+                            ensure!(r[k].as_u64().is_some_and(|n| n < 4096));
+                        }
+                        ensure!(r["x"] != r["toX"] || r["y"] != r["toY"]);
+                    } else {
+                        ensure!(r.get("toX").is_none() && r.get("toY").is_none());
+                    }
+                } else {
+                    ensure!(
+                        r.get("gesture").is_none()
+                            && r.get("toX").is_none()
+                            && r.get("toY").is_none()
+                    );
+                }
+            }
             "photo" | "part" => {}
             _ => bail!("Invalid capture"),
         }
@@ -306,7 +335,7 @@ fn foreground(windows: &[V], target: Option<&V>) -> Result<V> {
 pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Result<V> {
     let state = app.state::<State>();
     let action = string(&r["action"]);
-    let _input = if matches!(action, "point" | "photo") {
+    let _input = if matches!(action, "point" | "gesture" | "photo") {
         Some(engine.exclusive().await)
     } else {
         None
@@ -316,12 +345,18 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
         ensure!(c.epoch == epoch && c.capture.ready, "Share screens first");
     }
     engine.check_photo(r)?;
-    let win = if matches!(action, "point" | "photo") {
-        foreground(&engine.live_windows().await?, r.get("windowId"))?
+    let windows = if matches!(action, "point" | "gesture" | "photo") {
+        engine.live_windows().await?
+    } else {
+        vec![]
+    };
+    let mut destination = None;
+    let win = if matches!(action, "point" | "gesture" | "photo") {
+        foreground(&windows, r.get("windowId"))?
     } else {
         V::Null
     };
-    if action == "point" {
+    if matches!(action, "point" | "gesture") {
         ensure!(!win.is_null(), "Foreground changed");
     }
     let (pending, generation, layout, interact) = {
@@ -329,8 +364,29 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
         ensure!(c.epoch == epoch);
         let interact = c.s.grants["interact"] == true;
         c.capture.authorize(r, interact)?;
-        if action == "point" {
-            let (id, at, old) = c.capture.frame.take().context("Fresh photo required")?;
+        if matches!(action, "point" | "gesture") {
+            let (id, at, old, original) = c.capture.frame.take().context("Fresh photo required")?;
+            if r["gesture"] == "drop" {
+                let target = &r["targetWindowId"];
+                ensure!(
+                    target != &win["windowId"]
+                        && regex::Regex::new("^w-[1-9][0-9]{0,19}$")?.is_match(string(target))
+                );
+                let w = windows
+                    .iter()
+                    .find(|w| &w["windowId"] == target)
+                    .context("Destination missing")?;
+                ensure!(
+                    original.iter().any(|a| &a["windowId"] == target
+                        && a["pid"] == w["pid"]
+                        && a["app"] == w["app"]),
+                    "Destination changed"
+                );
+                destination = Some((
+                    string(target)[2..].parse::<u64>()?,
+                    w["pid"].as_u64().context("Destination owner")?,
+                ));
+            }
             ensure!(
                 !win.is_null()
                     && win == old
@@ -389,9 +445,9 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
         ensure!(v["width"] == layout["width"] && v["height"] == layout["height"]);
         v["clickable"] = json!(interact && !win.is_null());
         v["windowId"] = win["windowId"].clone();
-        c.capture.frame = Some((string(&v["frame"]).into(), now(), win.clone()))
+        c.capture.frame = Some((string(&v["frame"]).into(), now(), win.clone(), windows))
     }
-    if action == "point" {
+    if matches!(action, "point" | "gesture") {
         ensure!(v["match"] == true, "Point not verified");
         let x = r["x"].as_i64().context("x")?;
         let y = r["y"].as_i64().context("y")?;
@@ -431,7 +487,23 @@ pub async fn host(app: &App, r: &V, epoch: u64, engine: &engine::Engine) -> Resu
             pos("x", "width", x - t["x"].as_i64().unwrap()).to_string(),
             pos("y", "height", y).to_string(),
         ]);
-        if !text.is_empty() {
+        if action == "gesture" {
+            cmd.arg(string(&r["gesture"]));
+            if r["gesture"] == "drag" || r["gesture"] == "drop" {
+                let dx = r["toX"].as_i64().context("Drop x")? - t["x"].as_i64().unwrap();
+                let dy = r["toY"].as_i64().context("Drop y")?;
+                ensure!(
+                    (0..t["width"].as_i64().unwrap()).contains(&dx)
+                        && (0..t["height"].as_i64().unwrap()).contains(&dy),
+                    "Drag within one display"
+                );
+                cmd.arg(pos("x", "width", dx).to_string())
+                    .arg(pos("y", "height", dy).to_string());
+                if let Some((dest, pid)) = destination {
+                    cmd.arg(dest.to_string()).arg(pid.to_string());
+                }
+            }
+        } else if !text.is_empty() {
             cmd.arg("1");
         }
         let result = engine.process(cmd, text, true).await?;
@@ -501,6 +573,19 @@ fn permissions() {
     assert!(c.authorize(&json!({"action":"photo"}), true).is_err());
     c.ready = true;
     assert!(c.authorize(&json!({"action":"point"}), false).is_err());
+    let drag = json!({"action":"gesture","gesture":"drag","x":3,"y":6,"toX":10,"toY":3});
+    assert!(c.authorize(&drag, false).is_err());
+    assert!(c.authorize(&drag, true).is_ok());
+    for (key, value) in [
+        ("gesture", json!("double")),
+        ("text", json!("test")),
+        ("toY", json!(-1)),
+        ("action", json!("point")),
+    ] {
+        let mut invalid = drag.clone();
+        invalid[key] = value;
+        assert!(c.authorize(&invalid, true).is_err());
+    }
     let start = json!({"action":"beginVideo"});
     assert!(c.authorize(&start, true).is_err());
     c.allowed = true;

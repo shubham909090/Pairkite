@@ -59,12 +59,14 @@ if (process.platform==='darwin') {
   execFileSync('xcrun',['swiftc','-O','native/Point.swift','-o','dist/PairkitePoint'],{stdio:'inherit'});
 } else if(process.platform==='win32') {
   execFileSync(join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','csc.exe'),
-    ['/nologo','/target:winexe','/platform:x64','/reference:System.Windows.Forms.dll','/out:'+join('dist','PairkitePoint.exe'),join('native','Point.cs')],{stdio:'inherit'});
+    ['/nologo','/target:winexe','/platform:x64','/reference:System.Windows.Forms.dll',
+     ...['UIAutomationClient','UIAutomationTypes','WindowsBase'].map(name=>'/reference:'+join(process.env.SystemRoot,'Microsoft.NET','Framework64','v4.0.30319','WPF',name+'.dll')),
+     '/out:'+join('dist','PairkitePoint.exe'),join('native','Point.cs')],{stdio:'inherit'});
 }
 
-const common = { bundle: true, sourcemap: !production, minify: production, logLevel: 'info', target: 'es2023' };
+const common = { metafile:true, bundle: true, sourcemap: !production, minify: production, logLevel: 'info', target: 'es2023' };
 
-await Promise.all([
+const bundles=await Promise.all([
   build({
     ...common,
     entryPoints: ['src/main/main.ts'],
@@ -72,7 +74,7 @@ await Promise.all([
     platform: 'node',
     format: 'cjs',
     external: ['electron'],
-    define: { WINDOWS_JOB_HASH: JSON.stringify(jobHash), PAIRKITE_GUIDE: JSON.stringify(guide) },
+    define: {'process.env.WS_NO_BUFFER_UTIL':'true','process.env.WS_NO_UTF_8_VALIDATE':'true', WINDOWS_JOB_HASH: JSON.stringify(jobHash), PAIRKITE_GUIDE: JSON.stringify(guide) },
   }),
   build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/command/preload.ts'], outfile: 'dist/commandPreload.js', platform: 'node', format: 'cjs', external: ['electron'] }),
@@ -88,11 +90,12 @@ await Promise.all([
 
 // No node_modules ship in app.asar, so the Node-side bundles may load only Electron and Node
 // built-ins at run time. Fails the build if, say, electron-updater was left unbundled.
-for (const file of ['dist/main.js', 'dist/preload.js', 'dist/commandPreload.js']) {
-  const loose = [...readFileSync(file, 'utf8').matchAll(/\brequire\(\s*["'`]([^"'`]+)["'`]\s*\)|\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)]
-    .map((m) => m[1] ?? m[2])
-    .filter((name) => name !== 'electron' && !isBuiltin(name));
-  if (loose.length) throw new Error(`${file} loads modules that are not bundled: ${[...new Set(loose)].join(', ')}`);
+// Use the bundler's parsed dependency graph. Generated JS strings can
+// themselves contain text resembling a dynamic import.
+for(const {metafile} of bundles)for(const [file,output] of Object.entries(metafile.outputs)){
+  const loose=output.imports.filter(i=>i.external).map(i=>i.path)
+    .filter(name=>name!=='electron'&&!isBuiltin(name));
+  if(loose.length)throw Error(file+' loads modules that are not bundled: '+loose.join(', '));
 }
 
 for (const file of ['index.html', 'styles.css', 'banner.html', 'banner.css']) {

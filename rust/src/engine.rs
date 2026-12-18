@@ -1,3 +1,5 @@
+#[path = "flow.rs"]
+mod flow;
 use crate::*;
 use regex::Regex;
 use std::collections::{HashSet, VecDeque};
@@ -9,6 +11,76 @@ use tokio::{
     process::Command,
     sync::{Mutex as AsyncMutex, Semaphore, watch},
 };
+
+#[derive(Debug)]
+struct InputRefusal(V);
+impl std::fmt::Display for InputRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} ({})",
+            string(&self.0["message"]),
+            string(&self.0["code"])
+        )
+    }
+}
+impl std::error::Error for InputRefusal {}
+
+fn foreground_needed(e: &V, action: &str) -> bool {
+    let d = &e["details"];
+    if e["disposition"]["delivery"] != "not_delivered"
+        || e["disposition"]["retry"] != "safe"
+        || string(&e["message"]).contains("--force")
+    {
+        return false;
+    }
+    if action == "scroll" {
+        return e["code"] == "ACTION_NOT_SUPPORTED" && d["kind"] == "scroll_advertised_but_inert";
+    }
+    e["code"] == "POLICY_DENIED"
+        && ((action == "right-click"
+            && matches!(string(&d["effect"]), "cursor_move" | "focus_steal"))
+            || (d["foreground_effect"] == true
+                && (matches!(
+                    string(&d["kind"]),
+                    "shows_menu" | "opens_dialog" | "popover_command"
+                ) || d["mechanisms"].as_array().is_some_and(|a| !a.is_empty()))))
+}
+
+fn input_result(d: &V, id: &str, reference: &str) -> V {
+    let methods: Vec<_> = d["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["outcome"] == "succeeded")
+        .collect();
+    let path = if methods
+        .iter()
+        .any(|s| s["mechanism"] == "physical_synthetic")
+    {
+        "synthetic"
+    } else if methods.iter().any(|s| s["mechanism"] == "semantic_api") {
+        "accessibility"
+    } else if d["disposition"]["delivery"] == "not_delivered" {
+        "unchanged"
+    } else {
+        "unknown"
+    };
+    let mut result = json!({"ok":true,"ref":reference,"windowId":id,"delivery":d["disposition"]["delivery"],"effect":d["effect"],"inputPath":path});
+    if d["foregroundRequested"] == true {
+        result["foregroundRequested"] = json!(true);
+    }
+    if let Some(label) = methods.last().and_then(|s| s["label"].as_str())
+        && label.len() <= 64
+        && label.starts_with(|c: char| c.is_ascii_alphabetic())
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._ -".contains(&b))
+    {
+        result["method"] = json!(label);
+    }
+    result
+}
 
 // Keep only timings on a failed sequence. Never retain the controls or text in an error.
 #[derive(Debug)]
@@ -49,6 +121,7 @@ fn private_search(value: &str) -> bool {
     SECRET.is_match(value.trim())
 }
 pub struct Engine {
+    pub web: crate::web::Pool,
     pub fallback: Arc<Mutex<PhotoGuard>>,
     pub project: Option<PathBuf>,
     binary: PathBuf,
@@ -68,6 +141,7 @@ pub struct Engine {
 }
 #[derive(Default)]
 struct Window {
+    deep: bool,
     home: Option<TempDir>,
     refs: HashSet<String>,
     owner: Option<(u64, String)>,
@@ -75,6 +149,7 @@ struct Window {
 impl Engine {
     pub fn new(binary: PathBuf) -> Self {
         Self {
+            web: Default::default(),
             project: None,
             fallback: Default::default(),
             binary,
@@ -94,9 +169,12 @@ impl Engine {
         }
     }
     pub fn check_photo(&self, request: &V) -> Result<()> {
-        if request["action"] == "photo"
-            && let Some(target) = request.get("windowId")
-        {
+        let target = match string(&request["action"]) {
+            "photo" => request.get("windowId"),
+            "gesture" if request["gesture"] == "drop" => request.get("targetWindowId"),
+            _ => None,
+        };
+        if let Some(target) = target {
             let guard = self.fallback.lock().unwrap();
             ensure!(
                 !guard.full && !guard.blocked.contains(string(target)),
@@ -111,7 +189,12 @@ impl Engine {
         };
         s.retain(|_, session| !session.expired());
     }
+    pub async fn browser(&self, r: &V) -> Result<V> {
+        self.check()?;
+        self.web.run(r, self.cancel.subscribe()).await
+    }
     pub fn revoke(&self) {
+        self.web.stop();
         self.cancel.send_replace(true);
         if let Ok(mut s) = self.shell.try_lock() {
             s.clear();
@@ -241,12 +324,9 @@ impl Engine {
                 )
             }
         }
-        ensure!(
-            reply["ok"] == true,
-            "{} ({})",
-            string(&reply["error"]["message"]),
-            string(&reply["error"]["code"])
-        );
+        if reply["ok"] != true {
+            return Err(InputRefusal(reply["error"].clone()).into());
+        }
         Ok(reply["data"].clone())
     }
     async fn desktop(&self, home: &Path, args: &[&str], input: &str) -> Result<V> {
@@ -354,6 +434,61 @@ impl Engine {
                 Regex::new(r"^[\pL\pN][\pL\pN ._+&()'-]{0,95}$")?.is_match(app)
                     && !app.contains("..")
             );
+            if let Some(slot) = app
+                .to_ascii_lowercase()
+                .strip_prefix("chrome guest ")
+                .filter(|s| matches!(*s, "1" | "2" | "3" | "4"))
+            {
+                #[cfg(windows)]
+                let candidates = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+                    .into_iter()
+                    .filter_map(std::env::var_os)
+                    .map(|p| PathBuf::from(p).join("Google/Chrome/Application/chrome.exe"))
+                    .collect::<Vec<_>>();
+                #[cfg(unix)]
+                let candidates = [
+                    PathBuf::from("/Applications"),
+                    dirs::home_dir()
+                        .context("Missing home")?
+                        .join("Applications"),
+                ]
+                .map(|p| p.join("Google Chrome.app/Contents/MacOS/Google Chrome"));
+                let exe = candidates
+                    .into_iter()
+                    .find(|p| p.symlink_metadata().is_ok_and(|m| m.is_file()))
+                    .context("Install Google Chrome to use a guest workspace")?;
+                let folder = dirs::cache_dir()
+                    .context("Missing cache")?
+                    .join(format!("Zoop-Guest-{slot}"));
+                let mut builder = fs::DirBuilder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    builder.mode(0o700);
+                }
+                builder.recursive(true).create(&folder)?;
+                ensure!(
+                    folder.symlink_metadata()?.is_dir(),
+                    "Invalid workspace folder"
+                );
+                self.check()?;
+                let mut child = std::process::Command::new(exe)
+                    .arg(format!("--user-data-dir={}", folder.display()))
+                    .args(["--guest", "--no-first-run", "--new-window", "about:blank"])
+                    .env_clear()
+                    .envs(environment())
+                    .current_dir(dirs::home_dir().context("Missing home")?)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()?;
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(
+                    json!({"ok":true,"app":app,"next":"Check and claim the new window before interacting."}),
+                );
+            }
             let name = match app.to_lowercase().as_str() {
                 "chrome" => "Google Chrome",
                 "zoop lab" | "zoop" | "pairkite" | "windowharbor" => bail!("Protected app"),
@@ -446,7 +581,10 @@ impl Engine {
             );
         }
         let reference = string(&r["ref"]);
-        let by_ref = matches!(op, "click" | "rightClick" | "scroll" | "setValue");
+        let by_ref = matches!(
+            op,
+            "control" | "click" | "rightClick" | "scroll" | "setValue"
+        );
         let (id, slot) = {
             let mut slots = self.windows.lock().unwrap();
             if by_ref {
@@ -488,7 +626,8 @@ impl Engine {
             }
         };
         let mut w = slot.lock().await;
-        let sensitive_search = op == "snapshot" && private_search(string(&r["query"]));
+        let sensitive_search = op == "snapshot"
+            && (private_search(string(&r["query"])) || private_search(string(&r["role"])));
         if sensitive_search {
             self.fallback.lock().unwrap().observe(&id, true, false);
         }
@@ -623,7 +762,7 @@ impl Engine {
                     scopes.insert(sid.into(), id.clone());
                 }
                 let mut controls = vec![];
-                let owner_input = flatten(
+                let owner_input = flatten_filtered(
                     &d["tree"],
                     0,
                     &mut controls,
@@ -633,10 +772,19 @@ impl Engine {
                     } else {
                         sid
                     },
-                    &string(&r["query"]).to_lowercase(),
+                    &ReadFilter {
+                        query: &string(&r["query"]).to_lowercase(),
+                        role: &string(&r["role"]).to_lowercase(),
+                        interactive: r["interactive"] == true,
+                    },
                 );
+                w.deep =
+                    r["deep"] == true || (d["complete"] != true && browser(string(&win["app"])));
                 let owner_input = owner_input || sensitive_search;
                 let complete = !owner_input
+                    && r.get("query").is_none()
+                    && r.get("role").is_none()
+                    && r["interactive"] != true
                     && d["complete"] == true
                     && d["identity_unproven"] != true
                     && !controls.is_empty()
@@ -700,6 +848,48 @@ impl Engine {
                 );
             }
         }
+        // Retain the input and window locks across the foreground check. A
+        // missing mechanism is not authority to repeat a possibly delivered action.
+        let pointer = async |mut args: Vec<&str>| -> Result<V> {
+            let error = match self.desktop(&home, &args, "").await {
+                Ok(data) => return Ok(data),
+                Err(error) => error,
+            };
+            if panel.is_some()
+                || !error
+                    .downcast_ref::<InputRefusal>()
+                    .is_some_and(|e| foreground_needed(&e.0, args[0]))
+            {
+                return Err(error);
+            }
+            {
+                let guard = self.fallback.lock().unwrap();
+                if guard.full || guard.blocked.contains(&id) {
+                    return Err(error);
+                }
+            }
+            let now = self.list(&home).await?;
+            let target = unique(&now, &id)?;
+            if target["pid"] != win["pid"]
+                || target["app"] != win["app"]
+                || string(&target["app"]).is_empty()
+                || target["minimized"] == true
+                || protected(target)
+                || now.iter().any(|v| v["focused"] == true && protected(v))
+            {
+                return Err(error);
+            }
+            self.check()?;
+            args.push("--headed");
+            let mut d = self.desktop(&home, &args, "").await?;
+            d["foregroundRequested"] = json!(true);
+            Ok(d)
+        };
+        let ref_timeout = if w.deep {
+            "--timeout-ms=12000"
+        } else {
+            "--timeout-ms=5000"
+        };
         let d = match op {
             "window" => {
                 w.refs.clear();
@@ -822,20 +1012,28 @@ impl Engine {
                 w.refs.clear();
                 self.desktop(&home, &["press", key, &selector], "").await?
             }
+            "control" => {
+                ensure!(
+                    crate::validation::valid_control(r),
+                    "Invalid native control action"
+                );
+                let mut args = vec![string(&r["action"]), reference];
+                if let Some(option) = r["option"].as_str() {
+                    args.push(option);
+                }
+                args.push(ref_timeout);
+                self.desktop(&home, &args, "").await?
+            }
             "click" | "rightClick" => {
-                self.desktop(
-                    &home,
-                    &[
-                        if op == "click" {
-                            "click"
-                        } else {
-                            "right-click"
-                        },
-                        reference,
-                        "--timeout-ms=5000",
-                    ],
-                    "",
-                )
+                pointer(vec![
+                    if op == "click" {
+                        "click"
+                    } else {
+                        "right-click"
+                    },
+                    reference,
+                    ref_timeout,
+                ])
                 .await?
             }
             "setValue" => {
@@ -843,7 +1041,7 @@ impl Engine {
                 ensure!(text.len() <= 131072 && !text.contains('\0'));
                 self.desktop(
                     &home,
-                    &["set-value", reference, "--stdin", "--timeout-ms=5000"],
+                    &["set-value", reference, "--stdin", ref_timeout],
                     text,
                 )
                 .await?
@@ -852,25 +1050,24 @@ impl Engine {
                 let dir = string(&r["direction"]);
                 let n = r["amount"].as_u64().unwrap_or(3);
                 ensure!(matches!(dir, "up" | "down" | "left" | "right") && (1..=30).contains(&n));
-                self.desktop(
-                    &home,
-                    &[
-                        "scroll",
-                        reference,
-                        "--direction",
-                        dir,
-                        "--amount",
-                        &n.to_string(),
-                    ],
-                    "",
-                )
+                pointer(vec![
+                    "scroll",
+                    reference,
+                    "--direction",
+                    dir,
+                    "--amount",
+                    &n.to_string(),
+                    ref_timeout,
+                ])
                 .await?
             }
             _ => bail!("Unsupported action"),
         };
-        Ok(
-            json!({"ok":true,"ref":reference,"windowId":id,"delivery":d["disposition"]["delivery"],"effect":d["effect"]}),
-        )
+        let mut out = input_result(&d, &id, reference);
+        if op == "control" {
+            out["action"] = r["action"].clone();
+        }
+        Ok(out)
     }
     pub async fn run(&self, r: &V) -> Result<V> {
         self.check()?;
@@ -905,6 +1102,9 @@ impl Engine {
         // A batch is one input turn. Its observations cannot share an inventory
         // with concurrent requests on either side of an action.
         let _guard = self.exclusive().await;
+        if op == "flow" {
+            return self.flow(r).await;
+        }
         if op != "batch" {
             return self.one(r).await;
         }
@@ -959,7 +1159,11 @@ impl Engine {
                 })
             };
             let mut result = self.one(&s).await.map_err(|e| failure(e, false))?;
-            if result["delivery"] == "unknown" && i + 1 < steps.len() {
+            if matches!(
+                string(&result["delivery"]),
+                "unknown" | "delivery_uncertain"
+            ) && i + 1 < steps.len()
+            {
                 return Err(failure(anyhow!("Uncertain delivery. Check state."), true));
             }
             if s["op"] == "snapshot" && !wait.is_empty() {
@@ -1201,6 +1405,12 @@ fn duplicated_targets() {
     let data = json!({"children":[{"ref_id":"@abc:e1"},{"ref_id":"@abc:e2","children":[{"ref_id":"@abc:e1"}]}]});
     assert_eq!(duplicate_refs(&data), HashSet::from(["@abc:e1"]));
 }
+struct ReadFilter<'a> {
+    query: &'a str,
+    role: &'a str,
+    interactive: bool,
+}
+#[cfg(test)]
 fn flatten(
     n: &V,
     depth: u32,
@@ -1209,8 +1419,31 @@ fn flatten(
     sid: &str,
     query: &str,
 ) -> bool {
-    if depth > 32 || out.len() >= 600 {
-        return false;
+    flatten_filtered(
+        n,
+        depth,
+        out,
+        refs,
+        sid,
+        &ReadFilter {
+            query,
+            role: "",
+            interactive: false,
+        },
+    )
+}
+fn flatten_filtered(
+    n: &V,
+    depth: u32,
+    out: &mut Vec<V>,
+    refs: &mut HashSet<String>,
+    sid: &str,
+    filter: &ReadFilter<'_>,
+) -> bool {
+    let query = filter.query;
+    // A truncated subtree cannot prove absence of private controls.
+    if depth > 32 {
+        return true;
     }
     let role = clip(&n["role"]);
     let input = role.to_ascii_lowercase().replace([' ', '_', '-'], "");
@@ -1234,44 +1467,50 @@ fn flatten(
         })
         || private_label
     {
-        if query.is_empty() {
+        if query.is_empty() && filter.role.is_empty() && !filter.interactive && out.len() < 600 {
             out.push(json!({"depth":depth,"role":"protected","name":"Owner input required"}));
         }
         return true;
     }
-    let mut c = json!({"depth":depth,"role":role});
-    for k in ["name", "value", "description"] {
-        if !string(&n[k]).is_empty() {
-            c[k] = json!(excerpt(string(&n[k]), query))
-        }
-    }
-    let rf = string(&n["ref_id"]);
-    if !sid.is_empty()
-        && rf
-            .strip_prefix(&format!("@{sid}:e"))
-            .is_some_and(|s| (1..=7).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+    if out.len() < 600
+        && (filter.role.is_empty() || role.to_lowercase().contains(filter.role))
+        && (!filter.interactive || n["ref_id"].is_string())
     {
-        c["ref"] = json!(rf)
-    }
-    if ["ref", "name", "value"].iter().any(|k| c.get(k).is_some())
-        && ["name", "value", "description"]
-            .iter()
-            .any(|k| string(&c[k]).to_lowercase().contains(query))
-    {
-        if c.get("ref").is_some() {
-            refs.insert(rf.into());
-        }
-        for (key, to) in [("states", "states"), ("available_actions", "actions")] {
-            if let Some(a) = n[key].as_array() {
-                c[to] = json!(a.iter().take(12).map(clip).collect::<Vec<_>>())
+        let mut c = json!({"depth":depth,"role":role});
+        for k in ["name", "value", "description"] {
+            if !string(&n[k]).is_empty() {
+                c[k] = json!(excerpt(string(&n[k]), query))
             }
         }
-        out.push(c)
+        let rf = string(&n["ref_id"]);
+        if !sid.is_empty()
+            && rf.strip_prefix(&format!("@{sid}:e")).is_some_and(|s| {
+                (1..=7).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+            })
+        {
+            c["ref"] = json!(rf)
+        }
+        if (!filter.interactive || c.get("ref").is_some())
+            && ["ref", "name", "value"].iter().any(|k| c.get(k).is_some())
+            && ["name", "value", "description"]
+                .iter()
+                .any(|k| string(&c[k]).to_lowercase().contains(query))
+        {
+            if c.get("ref").is_some() {
+                refs.insert(rf.into());
+            }
+            for (key, to) in [("states", "states"), ("available_actions", "actions")] {
+                if let Some(a) = n[key].as_array() {
+                    c[to] = json!(a.iter().take(12).map(clip).collect::<Vec<_>>())
+                }
+            }
+            out.push(c)
+        }
     }
     let mut owner_input = false;
     if let Some(children) = n["children"].as_array() {
         for child in children {
-            owner_input |= flatten(child, depth + 1, out, refs, sid, query);
+            owner_input |= flatten_filtered(child, depth + 1, out, refs, sid, filter);
         }
     }
     owner_input
@@ -1279,6 +1518,32 @@ fn flatten(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filter_before_cap_and_keep_sensitive_marker() {
+        let mut nodes = vec![json!({"role":"text","name":"filler"}); 650];
+        nodes.push(json!({"role":"button","name":"Continue","ref_id":"@abc:e7"}));
+        nodes.push(json!({"role":"password","value":"private"}));
+        let tree = json!({"children":nodes});
+        let mut out = vec![];
+        let mut refs = HashSet::new();
+        assert!(flatten_filtered(
+            &tree,
+            0,
+            &mut out,
+            &mut refs,
+            "abc",
+            &ReadFilter {
+                role: "button",
+                query: "",
+                interactive: true
+            }
+        ));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["name"], "Continue");
+        out.clear();
+        assert!(flatten(&tree, 0, &mut out, &mut refs, "abc", ""));
+        assert_eq!(out.len(), 600);
+    }
     #[test]
     fn boundaries() {
         for op in ["shell", "batch", "terminal", "visual", "launch", "windows"] {
@@ -1513,8 +1778,16 @@ snapshot)
   case "$2" in --window-id=w-1) n=1 ;; --window-id=w-2) n=2 ;; *) exit 1 ;; esac
   if test -e seen; then gen=B; else gen=A; fi
   touch seen
-  printf '{"ok":true,"data":{"snapshot_id":"snap%s%s","window":{"id":"w-%s"},"tree":{"name":"Label","ref_id":"@snap%s%s:e1"}}}' "$n" "$gen" "$n" "$n" "$gen"
+  printf '{"ok":true,"data":{"snapshot_id":"snap%s%s","complete":true,"window":{"id":"w-%s"},"tree":{"name":"Label","ref_id":"@snap%s%s:e1"}}}' "$n" "$gen" "$n" "$n" "$gen"
   ;;
+check|uncheck|toggle|expand|collapse|select)
+  case "$*" in *--headed*) exit 1 ;; esac
+  echo '{"ok":true,"data":{"steps":[{"mechanism":"physical_synthetic","outcome":"skipped"},{"mechanism":"semantic_api","outcome":"succeeded","label":"AXValue"}],"disposition":{"delivery":"delivered_verified"}}}' ;;
+right-click)
+  case "$*" in
+    *--headed*) echo '{"ok":true,"data":{"steps":[{"mechanism":"physical_synthetic","outcome":"succeeded","label":"PhysicalClick"}],"disposition":{"delivery":"delivered_unverified"}}}' ;;
+    *) echo '{"ok":false,"error":{"code":"POLICY_DENIED","message":"cursor","details":{"effect":"focus_steal"},"disposition":{"delivery":"not_delivered","retry":"safe"}}}' ;;
+  esac ;;
 click)
   if test -e clicked; then exit 1; fi
   touch clicked
@@ -1536,6 +1809,23 @@ esac
             .await
             .is_err()
     );
+    for action in ["check", "uncheck", "toggle", "expand", "collapse", "select"] {
+        let mut req = json!({"op":"control","action":action,"ref":"@snap1B:e1"});
+        if action == "select" {
+            req["option"] = json!("Two words");
+        }
+        let res = e.run(&req).await?;
+        assert_eq!(res["inputPath"], "accessibility");
+        assert_eq!(res["method"], "AXValue");
+    }
+    let input = e
+        .run(&json!({"op":"rightClick","ref":"@snap1B:e1"}))
+        .await?;
+    assert_eq!(input["foregroundRequested"], true);
+    assert_eq!(input["inputPath"], "synthetic");
+    let fixture = Engine::new(e.binary.clone());
+    let r=fixture.run(&json!({"op":"flow","steps":[{"op":"waitFor","windowId":"w-1","name":"Label"},{"op":"waitFor","app":"Other","name":"Label"}]})).await?;
+    assert_eq!(r["completed"], 2, "{r}");
     let batch = json!({"op":"batch","steps":[{"op":"click","ref":"@snap1B:e1"},{"op":"click","ref":"@snap2A:e1"}]});
     let err = e.run(&batch).await.unwrap_err();
     assert!(err.to_string().contains("Uncertain"));
@@ -1587,4 +1877,19 @@ async fn independent_shells_share_revocation() -> Result<()> {
     assert!(work.is_err());
     assert!(e.shell.lock().unwrap().is_empty());
     Ok(())
+}
+
+#[test]
+fn uncertain_input_cannot_retry() {
+    let mut e = json!({"code":"POLICY_DENIED","details":{"effect":"focus_steal"},"disposition":{"delivery":"unknown","retry":"safe"}});
+    assert!(!foreground_needed(&e, "right-click"));
+    e["disposition"]["delivery"] = json!("not_delivered");
+    e["disposition"]["retry"] = json!("unsafe");
+    assert!(!foreground_needed(&e, "right-click"));
+    e["disposition"]["retry"] = json!("safe");
+    e["code"] = json!("PERM_DENIED");
+    assert!(!foreground_needed(&e, "right-click"));
+    assert!(!crate::validation::valid_control(
+        &json!({"action":"select","option":"--headed"})
+    ));
 }

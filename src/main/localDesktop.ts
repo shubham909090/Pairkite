@@ -24,6 +24,7 @@ export class LocalDesktop {
   async run(req:LocalRequest){
     const host=this.host;
     if(req?.kind==='session'){
+      if(req.handoff!==undefined)throw Error('Handoff requires a remote session.');
       const ms=req.waitMs??0;
       if(!Number.isInteger(ms)||ms<0||ms>60000)throw Error('Invalid wait.');
       if(ms&&host.ownerControl){
@@ -41,7 +42,8 @@ export class LocalDesktop {
     }
     if(req?.kind!=='engine'||!req.request)throw Error('Use a local desktop command.');
     if(this.active>=16)throw Error('Local queue full. Nothing was sent.');
-    if(!host.isActive||host.ownerControl)throw Error('Access paused or ended. Nothing was sent.');
+    if(!host.isActive)throw Error('Local access ended. Nothing was sent. Check the local session.');
+    if(host.ownerControl)throw Error('The owner has control. Nothing was sent. Wait for handback with local wait, then take fresh snapshots.');
     const agent=worker(req.request.agent);
     const token=this.generation;
     const send=async (step:EngineRequest)=>{
@@ -56,7 +58,7 @@ export class LocalDesktop {
     const capture=async(raw:Record<string,unknown>)=>{
       if(this.capturing)throw Error('Another capture is active. Nothing was sent.');
       const step=parseEngineRequest({...raw,format:'mp4'});
-      if(step.op!=='visual'||!['photo','point','clip'].includes(step.action))throw Error('Invalid local capture.');
+      if(step.op!=='visual'||!['photo','point','gesture','clip'].includes(step.action))throw Error('Invalid local capture.');
       this.capturing=true;
       try{
         return await receiveCapture(step,await send(step),this.media,send,req.request.savePhoto===true);

@@ -114,7 +114,11 @@ impl History {
                 format!("{name} · {op}")
             }
         };
-        let outcome = if result.is_ok() { "done" } else { "failed" };
+        let outcome = if result.as_ref().is_ok_and(|v| v["ok"] != false) {
+            "done"
+        } else {
+            "failed"
+        };
         if r["op"] != "batch" {
             return self.entry(&attributed(string(&r["op"])), outcome, marker, Some(ms));
         }
@@ -168,8 +172,8 @@ impl History {
                 point["offsetMs"] = json!(end.saturating_sub(total - pos))
             }
             let label = match string(&s["op"]) {
-                op @ ("click" | "rightClick" | "scroll" | "setValue" | "press" | "window"
-                | "windows" | "snapshot") => op,
+                op @ ("control" | "click" | "rightClick" | "scroll" | "setValue" | "press"
+                | "window" | "windows" | "snapshot") => op,
                 _ => "invalid",
             };
             self.entry(&attributed(&format!("{n}. {label}")), state, point, elapsed)?;

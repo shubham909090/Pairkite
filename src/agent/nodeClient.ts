@@ -66,6 +66,10 @@ export async function call(request: LocalRequest | DeviceRequest) {
   }
 }
 export async function run(...args: string[]) {
+  if(args[0]==='space'){
+    if(!args[1]||args[2]!=='peer')throw Error('Use space NAME peer COMMAND.');
+    return standaloneRun('peer',args.slice(3),args[1]);
+  }
   if (args[0] === 'peer' || args[0] === 'here') return standaloneRun(args[0], args.slice(1));
   const req = parseCliArgs(args);
   if (req.kind === 'guide') return guideMarkdown();
@@ -81,7 +85,7 @@ export async function run(...args: string[]) {
 }
 async function main(args: string[]) {
   const command = args[0];
-  if (['join', 'watch', 'here', 'peer', 'archive'].includes(command)) return standalone(args, version);
+  if (['space','vm','join', 'watch', 'here', 'peer', 'archive'].includes(command)) return standalone(args, version);
   if (command === 'skill') {
     if (args[1] !== 'install' || args.length > 3) throw Error('Use zoop skill install [codex|claude|agents]');
     return console.log(installSkill(args[2]));

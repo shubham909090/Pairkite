@@ -26,6 +26,14 @@ fn batch(args: &[&str]) -> Result<V> {
                     json!({"op":"window","action":op,"windowId":take()?})
                 }
                 "press" => json!({"op":"press","windowId":take()?,"key":take()?}),
+                "control" => {
+                    let action = take()?;
+                    let mut step = json!({"op":"control","action":action,"ref":take()?});
+                    if action == "select" {
+                        step["option"] = json!(take()?);
+                    }
+                    step
+                }
                 "click" | "right-click" => {
                     json!({"op":if op=="click"{"click"}else{"rightClick"},"ref":take()?})
                 }
@@ -115,6 +123,37 @@ fn parse(args: &[String]) -> Result<V> {
 }
 fn parse_command(args: &[String]) -> Result<V> {
     let (cmd, rest) = args.split_first().context("Missing command")?;
+    if cmd == "desk" || cmd == "tab" {
+        let id = rest.first().context("Missing window")?;
+        let window = |s: &str| {
+            s.strip_prefix("w-").is_some_and(|n| {
+                (1..=20).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())
+            })
+        };
+        ensure!(window(id));
+        if cmd == "tab" {
+            ensure!(
+                (3..=4).contains(&rest.len())
+                    && matches!(rest[1].as_str(), "ctrl" | "cmd")
+                    && rest[2].len() == 1
+                    && matches!(rest[2].as_bytes()[0], b'1'..=b'9')
+            );
+            let key = format!("{}+{}", rest[1], rest[2]);
+            return if let Some(text) = rest.get(3) {
+                batch(&["press", id, &key, "wait-for", id, text])
+            } else {
+                batch(&["press", id, &key, "snapshot", id])
+            };
+        }
+        ensure!(rest.len() <= 11);
+        let mut steps = vec![];
+        for (i, other) in rest.iter().enumerate().skip(1) {
+            ensure!(window(other) && !rest[..i].contains(other));
+            steps.extend(["minimize", other.as_str()]);
+        }
+        steps.extend(["focus", id, "windows"]);
+        return batch(&steps);
+    }
     if cmd == "team" {
         let mut args = rest.iter();
         let team = args.next().map_or("status", String::as_str);
@@ -206,13 +245,48 @@ fn parse_command(args: &[String]) -> Result<V> {
                 ensure!(a.len() == 1);
                 return Ok(json!({"kind":"device","action":action}));
             }
-            ensure!(!matches!(action, "local" | "history"));
+            ensure!(!matches!(action, "local" | "history" | "handoff" | "admin"));
             return Ok(json!({"kind":"device","action":"run","command":parse(rest)?}));
         }
         "history" => {
             return Ok(
                 json!({"kind":"history","offset":a.first().unwrap_or(&"0").parse::<u64>()?}),
             );
+        }
+        "admin" if get(0)? == "command" => {
+            let command = get(1)?;
+            let reason = a[2..].join(" ");
+            ensure!(
+                validation::valid_admin_command(command)
+                    && !reason.trim().is_empty()
+                    && reason.encode_utf16().count() <= 180
+                    && !regex::Regex::new(r"[\p{C}\p{Zl}\p{Zp}]")?.is_match(&reason),
+                "Use admin command \"EXACT COMMAND\" REASON"
+            );
+            return Ok(
+                json!({"kind":"session","handoff":true,"repair":"command","command":command,"reason":reason}),
+            );
+        }
+        "admin" => {
+            let repair = get(0)?;
+            let reason = a[1..].join(" ");
+            ensure!(
+                matches!(
+                    repair,
+                    "flush-dns"
+                        | "start-printing"
+                        | "stop-printing"
+                        | "restart-printing"
+                        | "check-disk"
+                ) && !reason.trim().is_empty()
+                    && reason.encode_utf16().count() <= 180
+                    && !regex::Regex::new(r"[\p{C}\p{Zl}\p{Zp}]")?.is_match(&reason)
+            );
+            return Ok(json!({"kind":"session","handoff":true,"repair":repair,"reason":reason}));
+        }
+        "handoff" => {
+            ensure!(rest.is_empty(), "Use handoff with no arguments");
+            return Ok(json!({"kind":"session","handoff":true}));
         }
         "session" => return Ok(json!({"kind":"session"})),
         "wait" => return Ok(json!({"kind":"session","waitMs":25000})),
@@ -226,6 +300,18 @@ fn parse_command(args: &[String]) -> Result<V> {
                 ensure!(r.get("app").or(r.get("title")).is_some())
             }
             cmd
+        }
+        "control" => {
+            r["action"] = json!(get(0)?);
+            r["ref"] = json!(get(1)?);
+            if a.len() == 3 {
+                r["option"] = json!(get(2)?);
+            }
+            ensure!(
+                a.len() <= 3 && validation::valid_control(&r),
+                "Use control ACTION REF [OPTION]"
+            );
+            "control"
         }
         "click" | "right-click" | "set-value" | "scroll" => {
             r["ref"] = json!(get(0)?);
@@ -276,6 +362,24 @@ fn parse_command(args: &[String]) -> Result<V> {
             r["key"] = json!(get(1)?);
             cmd
         }
+        "flow" => {
+            ensure!(a.len() == 1, "Use flow with one JSON array");
+            r["steps"] = serde_json::from_str(get(0)?)?;
+            for s in r["steps"].as_array_mut().context("Missing steps")? {
+                if s["op"] == "press" {
+                    let key = string(&s["key"]).to_ascii_lowercase();
+                    s["key"] = json!(if key == "enter" {
+                        "return".to_owned()
+                    } else if let Some(prefix) = key.strip_suffix("+enter") {
+                        format!("{prefix}+return")
+                    } else {
+                        key
+                    });
+                }
+            }
+            validation::flow_steps(&r)?;
+            cmd
+        }
         "batch" => return batch(&a),
         "shell" => {
             r["action"] = json!(get(0)?);
@@ -289,6 +393,60 @@ fn parse_command(args: &[String]) -> Result<V> {
         "record" => {
             ensure!(matches!(get(0)?, "start" | "stop" | "status"));
             r["action"] = json!(format!("record-{}", a[0]));
+            "visual"
+        }
+        "web" => {
+            let action = get(1)?;
+            ensure!(matches!(get(0)?, "1" | "2" | "3" | "4"));
+            ensure!(
+                a.len()
+                    == match action {
+                        "open" | "close" | "read" => 2,
+                        "click" => 3,
+                        "fill" => 4,
+                        _ => 0,
+                    }
+            );
+            r["slot"] = json!(get(0)?.parse::<u8>()?);
+            r["action"] = json!(action);
+            if a.len() >= 3 {
+                ensure!(regex::Regex::new("^b[a-f0-9]{24}$")?.is_match(get(2)?));
+                r["element"] = json!(get(2)?);
+            }
+            if a.len() == 4 {
+                ensure!(
+                    get(3)?.encode_utf16().count() <= 2048
+                        && !regex::Regex::new(r"[\p{C}]")?.is_match(get(3)?)
+                );
+                r["text"] = json!(get(3)?);
+            }
+            "web"
+        }
+        "gesture" => {
+            let gesture = get(0)?;
+            ensure!(
+                matches!(gesture, "hover" | "double" | "right" | "drag" | "drop")
+                    && a.len()
+                        == if gesture == "drop" {
+                            7
+                        } else if gesture == "drag" {
+                            6
+                        } else {
+                            4
+                        }
+            );
+            r["action"] = json!("gesture");
+            r["gesture"] = json!(gesture);
+            if gesture == "drop" {
+                ensure!(regex::Regex::new(r"^w-[1-9][0-9]{0,19}$")?.is_match(get(6)?));
+                r["targetWindowId"] = json!(get(6)?);
+            }
+            r["frame"] = json!(get(1)?);
+            for (key, s) in ["x", "y", "toX", "toY"].iter().zip(&a[2..]) {
+                let n = s.parse::<u32>()?;
+                ensure!(n < 4096);
+                r[*key] = json!(n);
+            }
             "visual"
         }
         "photo" | "clip" | "point" => {
@@ -425,6 +583,15 @@ async fn rpc(p: &V, m: V) -> V {
             {
                 return err(-32602, "Quit requires the exact listed app name");
             }
+            if params["name"] == "remote_session"
+                && args.get("handoff").is_some()
+                && (args["handoff"] != true
+                    || args
+                        .as_object()
+                        .is_none_or(|o| o.keys().any(|k| k != "handoff" && k != "agent")))
+            {
+                return err(-32602, "Use handoff:true alone.");
+            }
             let team = params["name"] == "remote_session" && args.get("team").is_some();
             let mut req = if team {
                 json!({"kind":"engine","request":{"op":"team"}})
@@ -441,7 +608,7 @@ async fn rpc(p: &V, m: V) -> V {
                 .unwrap()
                 .keys()
             {
-                if params["name"] == "remote_session" && !team && k != "waitMs" {
+                if params["name"] == "remote_session" && !team && k != "waitMs" && k != "handoff" {
                     continue;
                 }
                 if let Some(v) = params["arguments"].get(k) {
@@ -583,5 +750,32 @@ fn scoped_visual_option() -> Result<()> {
         json!({"op":"snapshot","windowId":"w-1","query":"Ready","visualFallback":true,"savePhoto":true})
     );
     assert!(parse(&["click", "@abc:e1", "--visual-fallback"].map(String::from)).is_err());
+    Ok(())
+}
+
+#[test]
+fn guarded_desktop_shortcuts() -> Result<()> {
+    let desk = parse(&["desk", "w-1", "w-2", "w-3"].map(String::from))?;
+    assert_eq!(
+        desk["request"]["steps"],
+        json!([
+            {"op":"window","action":"minimize","windowId":"w-2"},
+            {"op":"window","action":"minimize","windowId":"w-3"},
+            {"op":"window","action":"focus","windowId":"w-1"},
+            {"op":"windows"}
+        ])
+    );
+    assert!(parse(&["desk", "w-1", "w-1"].map(String::from)).is_err());
+    assert!(parse(&["desk", "w-1", "browser"].map(String::from)).is_err());
+    let tab = parse(&["tab", "w-1", "cmd", "2", "Report"].map(String::from))?;
+    assert_eq!(tab["request"]["waitFor"], "Report");
+    assert_eq!(tab["request"]["steps"][0]["key"], "cmd+2");
+    let frame = "a".repeat(32);
+    let drag = parse(&["gesture", "drag", &frame, "3", "6", "10", "3"].map(String::from))?;
+    assert_eq!(
+        drag["request"],
+        json!({"op":"visual","action":"gesture","gesture":"drag","frame":frame,"x":3,"y":6,"toX":10,"toY":3})
+    );
+    assert!(parse(&["gesture", "drag", &frame, "3", "6"].map(String::from)).is_err());
     Ok(())
 }

@@ -152,6 +152,7 @@ export class AgentWorkspace {
   private listing?:Promise<unknown>;
   private frame?: {id:string;agent:string;target:string};
   private readers = new Map<string,string>();
+  private browsers=new Map<number,string>();
   private shells = new Map<string,{id:string;until:number}>();
   private generation = 0;
   private snapshotWindows = new Map<string, string>();
@@ -166,6 +167,7 @@ export class AgentWorkspace {
   reset(keepShells=false): void {
     this.generation++;
     this.team.reset();
+    this.browsers.clear();
     this.listing=undefined;
     this.frame=undefined;
     this.readers.clear();
@@ -185,7 +187,7 @@ export class AgentWorkspace {
       const state=await this.team.command(agent,raw);
       if(this.generation!==generation)throw Error('Session changed. Recheck the team.');
       if(raw.team==='release' && this.frame?.agent===agent)this.frame=undefined;
-      return {...state,terminals:[...this.shells].filter(([,s])=>s.until>performance.now()).map(([name])=>name||'unlabelled')};
+      return {...state,browsers:[...this.browsers].map(([slot,agent])=>({slot,agent:agent||'unlabelled'})),terminals:[...this.shells].filter(([,s])=>s.until>performance.now()).map(([name])=>name||'unlabelled')};
     }
     const scope=this.team.scope(agent);
     try {
@@ -199,17 +201,17 @@ export class AgentWorkspace {
     const scope=this.team.scope(agent);
     const generation=this.generation;
     try {
-      if(request.action==='point'){
+      if((request.action==='point'||request.action==='gesture')){
         if(!this.frame || request.frame!==this.frame.id || this.frame.agent!==agent)
           throw Error('Take a fresh photo as this agent. Nothing was sent.');
-        scope.use([this.frame.target]);
+        scope.use([this.frame.target,...(request.gesture==='drop' && typeof request.targetWindowId==='string'?[request.targetWindowId]:[])]);
         this.frame=undefined;
         this.listing=undefined;
       } else if(request.action==='photo'){
         scope.use([typeof request.windowId==='string'?request.windowId:'screen']);
       }
       const result=await capture(request);
-      if(request.action==='point'&&generation===this.generation)this.listing=undefined;
+      if((request.action==='point'||request.action==='gesture')&&generation===this.generation)this.listing=undefined;
       if(generation!==this.generation)throw Error('Session changed. Inspect before continuing.');
       if(request.action==='photo'&&isObj(result)&&typeof result.frame==='string'){
         this.frame={id:result.frame,agent,target:typeof result.windowId==='string'?result.windowId:'screen'};
@@ -222,9 +224,18 @@ export class AgentWorkspace {
     // Check all targets synchronously before sending even the first batch step.
     const generation = this.generation;
     const guard=(parsed:EngineRequest)=>{
+      if(parsed.op==='flow'){
+        // A future dialog has no id yet. Reserve the screen for dynamic scopes.
+        use(parsed.steps.map(s=>s.windowId??'screen'));
+        return;
+      }
       const keys:string[]=[];
       for(const op of parsed.op==='batch'?parsed.steps:[parsed]){
         if(op.op==='launch'||op.op==='surface')this.team.checkFocus(agent);
+        if(op.op==='launch'){
+          const slot=/^Chrome guest ([1-4])$/i.exec(op.app)?.[1];
+          if(slot)keys.push('guest-'+slot);
+        }
         if('windowId' in op && op.windowId)keys.push(op.windowId);
         if(op.op==='window'&&op.action==='quit')keys.push('screen');
         if('ref' in op){
@@ -260,6 +271,21 @@ export class AgentWorkspace {
           }
         }
         guard(parsed);
+        if(parsed.op==='web'){
+          const owner=this.browsers.get(parsed.slot);
+          if(owner!==undefined && owner!==agent)throw refusal('FOREIGN_BROWSER','Use your own test browser.',{owner,delivered:false});
+          if(owner===undefined && parsed.action!=='open' && parsed.action!=='close')throw Error('Open the browser first.');
+          // Reserve before sending, so concurrent workers cannot claim the same slot.
+          const opening=owner===undefined && parsed.action==='open';
+          if(opening)this.browsers.set(parsed.slot,agent);
+          const reply=await send(parsed).catch(error=>{
+            if(opening && generation===this.generation && this.browsers.get(parsed.slot)===agent)this.browsers.delete(parsed.slot);
+            throw error;
+          });
+          if(generation!==this.generation)throw new SessionChanged();
+          if(parsed.action==='close')this.browsers.delete(parsed.slot);
+          return reply;
+        }
         if(parsed.op==='shell') {
           delete parsed.lane;
           if(agent)parsed.lane=agent;
@@ -301,6 +327,13 @@ export class AgentWorkspace {
           })};
         }
         if(parsed.op==='snapshot')result=protectRead(result);
+        if(parsed.op==='flow' && isObj(result)){
+          if(isObj(result.snapshot)){
+            result.snapshot=protectRead(result.snapshot);
+            if(!result.snapshotBeforeAction)this.learn(result.snapshot,agent);
+          }
+          if(result.ok===false)throw new WorkspaceError(result);
+        }
         if(parsed.op==='batch' && isObj(result) && Array.isArray(result.results))
           result={...result,results:result.results.map(protectRead)};
       } catch (error) {
@@ -456,7 +489,7 @@ export class AgentWorkspace {
     const visual=optFlag(raw,'visualFallback');
     if(visual && raw.windowIds!==undefined)throw Error('Visual fallback needs one foreground window.');
     const filter = readFilter(raw);
-    const search = {...(filter.query?{query:filter.query}:{}), ...(optFlag(raw,'deep')?{deep:true}:{})};
+    const search = {...(filter.role?{role:filter.role}:{}),...(filter.interactive?{interactive:true}:{}),...(filter.query?{query:filter.query}:{}), ...(optFlag(raw,'deep')?{deep:true}:{})};
     const byName = raw.app !== undefined || raw.title !== undefined;
     const forms = [raw.windowId !== undefined, raw.windowIds !== undefined, byName].filter(Boolean).length;
     if (forms !== 1) throw new Error('Give exactly one of windowId, windowIds, or app/title.');
@@ -470,10 +503,10 @@ export class AgentWorkspace {
       const budget = Math.floor(WORKSPACE_LIMITS.responseChars / unique.length);
       const snapshots: unknown[] = [];
       let stopped: string | undefined;
-      // The host supports three parallel reads. Preserve caller order and
-      // never start another batch after a transport failure.
-      for (let offset=0; offset<unique.length; offset+=3) {
-        snapshots.push(...await Promise.all(unique.slice(offset,offset+3).map(async windowId => {
+      // Refill each of three slots as soon as its own read finishes. Do not
+      // hold fast apps behind a slow browser. Preserve the caller's order.
+      let cursor=0;
+      const readOne=async (windowId:string)=>{
         if (stopped !== undefined) {
           return { windowId, ok: false, error: { code: 'NOT_READ', message: 'Not read: an earlier window failed at the connection or session level.' } };
         }
@@ -488,8 +521,14 @@ export class AgentWorkspace {
           if (!code || code === 'ENGINE_CLOSED') stopped = message;
           return { windowId, ok: false, error: { code: code ?? 'REQUEST_FAILED', message } };
         }
-        })));
-      }
+      };
+      const readNext=async ()=>{
+        while(cursor<unique.length){
+          const index=cursor++;
+          snapshots[index]=await readOne(unique[index]);
+        }
+      };
+      await Promise.all(Array.from({length:Math.min(unique.length,3)},readNext));
       const out: Obj = { ok: true, snapshots, next: 'Each snapshot replaces older refs for its window. Act on refs from these results.' };
       if (stopped !== undefined) out.next = 'Reading stopped after a connection or session error. Call remote_session before reading or acting again.';
       return out;

@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <uiautomation.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <errno.h>
 #include <limits.h>
 
@@ -77,7 +78,9 @@ static bool visibleField(DWORD pid) {
 }
 int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && !wcscmp(argv[1], L"--presence")) return presence();
-    if ((argc != 5 && argc != 6) || (argc == 6 && wcscmp(argv[5], L"1"))) return 1;
+    auto mode=[&](const wchar_t* s){return argc>5 && !wcscmp(argv[5],s);};
+    if (argc!=5 && !(argc==6 && (mode(L"1") || mode(L"right") || mode(L"double") || mode(L"hover")))
+        && !(argc==10 && mode(L"drop")) && !(argc==8 && mode(L"drag"))) return 1;
     long long args[4];
     for (int i=0; i<4; ++i) {
         wchar_t* end;
@@ -91,7 +94,7 @@ int wmain(int argc, wchar_t** argv) {
     POINT p{LONG(args[2]), LONG(args[3])}, client=p, actual{};
     wchar_t text[256];
     int length=0;
-    if (argc==6) {
+    if (mode(L"1")) {
         char input[1025];
         int bytes=int(fread(input,1,sizeof(input),stdin));
         if (bytes<=0 || bytes>1024 || ferror(stdin)) return 1;
@@ -105,10 +108,40 @@ int wmain(int argc, wchar_t** argv) {
         || !ScreenToClient(window,&client) || !PtInRect(&bounds,client)) return 5;
     auto unchanged=[&]{ return GetCursorPos(&actual) && actual.x==p.x && actual.y==p.y && matches(window,pid,p); };
     if (!SetCursorPos(p.x,p.y) || !unchanged()) return 6;
-    INPUT clicks[2]{};
-    clicks[0].mi.dwFlags=MOUSEEVENTF_LEFTDOWN;
-    clicks[1].mi.dwFlags=MOUSEEVENTF_LEFTUP;
-    if (SendInput(2,clicks,sizeof(INPUT))!=2) return 7;
+    if(mode(L"hover")) return 0;
+    if(mode(L"drop") || mode(L"drag")) Sleep(65);
+    INPUT clicks[18]{};
+    UINT count=mode(L"drag")||mode(L"drop")?18:mode(L"double")?4:2;
+    clicks[0].mi.dwFlags=mode(L"right")?MOUSEEVENTF_RIGHTDOWN:MOUSEEVENTF_LEFTDOWN;
+    clicks[count-1].mi.dwFlags=mode(L"right")?MOUSEEVENTF_RIGHTUP:MOUSEEVENTF_LEFTUP;
+    if(count==4){ clicks[1]=clicks[3]; clicks[2]=clicks[0]; }
+    if(count==18){
+        wchar_t *a,*b;
+        errno=0;
+        long x=wcstol(argv[6],&a,10),y=wcstol(argv[7],&b,10);
+        if(errno||*a||*b||a==argv[6]||b==argv[7]||(x==p.x&&y==p.y))return 1;
+        if(mode(L"drop")){
+            HWND dest=reinterpret_cast<HWND>(wcstoull(argv[8],&a,10));
+            DWORD destpid=wcstoul(argv[9],&b,10),owner=0;
+            wchar_t cls[256]; POINT end{x,y}; RECT area{};
+            if(errno||*a||*b||!dest||dest==window||!destpid||
+               GetAncestor(WindowFromPoint(end),GA_ROOT)!=dest||!GetWindowThreadProcessId(dest,&owner)||owner!=destpid||
+               !GetClassNameW(dest,cls,256)||!wcscmp(cls,L"#32770")||!GetClientRect(dest,&area)||
+               !ScreenToClient(dest,&end)||!PtInRect(&area,end))return 5;
+        }
+        int left=GetSystemMetrics(SM_XVIRTUALSCREEN),top=GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int width=GetSystemMetrics(SM_CXVIRTUALSCREEN),height=GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if(width<=0||height<=0)return 5;
+        for(int i=1;i<=16;i++){
+            POINT next{LONG(p.x+(int64_t(x)-p.x)*i/16),LONG(p.y+(int64_t(y)-p.y)*i/16)},local=next;
+            if(mode(L"drag")&&(!matches(window,pid,next)||!ScreenToClient(window,&local)||!PtInRect(&bounds,local)))return 5;
+            auto& m=clicks[i].mi;
+            m.dwFlags=MOUSEEVENTF_MOVE|MOUSEEVENTF_MOVE_NOCOALESCE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK;
+            m.dx=LONG(((int64_t(next.x)-left)*65536+32768)/width);
+            m.dy=LONG(((int64_t(next.y)-top)*65536+32768)/height);
+        }
+    }
+    if(!unchanged()||SendInput(count,clicks,sizeof(INPUT))!=count) return 7;
     if (!length) return 0;
     Sleep(100);
     if (!visibleField(pid) || !unchanged()) return 8;

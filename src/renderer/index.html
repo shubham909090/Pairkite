@@ -228,6 +228,11 @@
           <button class="reveal" id="invite-reveal" aria-pressed="false" aria-controls="invite-code">Show</button>
         </div>
         <button class="primary big" id="invite-copy">Copy invite</button>
+        <div id="mac-prepare" hidden class="prepare">
+          <button class="link" id="prepare-ax" hidden>Allow app control</button>
+          <button class="link" id="prepare-screen" hidden>Allow screen sharing</button>
+          <small>Optional Mac permissions · You still approve access.</small>
+        </div>
         <p class="status-line"><span class="wait-dot" aria-hidden="true"></span><span id="host-wait-text" role="status">Getting ready…</span></p>
         <p class="quiet-line" id="invite-expiry"></p>
         <button class="link quiet" id="host-cancel">Stop sharing</button>
@@ -316,6 +321,30 @@
           <button class="danger big" id="active-end">End session</button>
         </div>
         <p class="small" id="yield-note" hidden>Click or type outside Zoop to pause your helper.</p>
+        <button class="link" id="files-hold" hidden>Pause to share a file</button>
+        <div id="host-files" class="files" hidden>
+          <span role="status"></span>
+          <button class="link">Send a file</button>
+          <button class="secondary small-btn" hidden>Save</button>
+          <button class="link" hidden>Cancel</button>
+        </div>
+        <p id="test-running" role="status" hidden>Test browsers enabled · Take control to close</p>
+        <details class="owner-tools" id="owner-tools" hidden>
+          <summary>Owner tools</summary>
+          <section id="repair-panel" hidden>
+            <strong id="repair-title"></strong>
+            <p>Helper’s reason · <bdi id="repair-reason"></bdi></p>
+            <code id="repair-action"></code>
+            <p id="repair-risk">Runs once as administrator. The result goes into the helper’s history.</p>
+            <div><button class="secondary" id="repair-deny">Decline</button>
+            <button class="primary" id="repair-approve">Approve once…</button></div>
+          </section>
+          <span role="status" id="repair-note"></span>
+          <label for="test-site">Test browsers · temporary Chrome profiles</label>
+          <div><input type="url" id="test-site" placeholder="https://your-test-site.com" autocomplete="off" spellcheck="false"><button class="secondary" id="test-enable">Enable</button></div>
+          <p>Allow up to four background browsers when you give back control. Take control to close them.</p>
+          <span role="status" id="test-note"></span>
+        </details>
         <p class="turn-note" role="status" id="owner-note" hidden>You have control. Give back resumes the permissions left on.</p>
         <fieldset class="grants card">
           <legend class="sr-only">Allowed</legend>
@@ -391,6 +420,12 @@
         </div>
         <h1 class="ask"><span id="helping-verb">Helping</span> <span class="peer-name" id="helping-name"></span></h1>
         <p class="conn-line" id="helper-conn" role="status" hidden></p>
+        <div id="helper-files" class="files" hidden>
+          <span role="status"></span>
+          <button class="link">Send a file</button>
+          <button class="secondary small-btn" hidden>Save</button>
+          <button class="link" hidden>Cancel</button>
+        </div>
         <p class="turn-note" role="status" id="helper-note" hidden>The owner has control. Wait for them to give it back.</p>
         <div class="pills" id="helper-grants" aria-label="Allowed"></div>
         <button class="primary big handoff-btn" id="helper-agent-copy" disabled>Copy for agent</button>
@@ -407,6 +442,7 @@
         <div class="watch-actions">
           <button class="secondary small-btn" id="watch-live" hidden disabled>Watch live</button>
           <button class="link" id="video-control">Record session</button>
+          <button class="link" id="helper-handoff" hidden>Give control</button>
         </div>
         <p class="quiet-line" id="watch-error" role="status" hidden></p>
         <dialog id="watch-viewer" aria-label="Live screen">

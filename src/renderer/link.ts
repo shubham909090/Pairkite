@@ -1,6 +1,8 @@
 import type {dial} from './dial';
 // A framed, JSON message link over a PeerJS data channel.
 import type { DataConnection } from 'peerjs';
+import {PhotoWire} from '../shared/photoWire';
+import { SnapshotWire } from '../shared/snapshotWire';
 import { FrameReader, type PeerMessage, frameMessage, sdpFingerprint, transcriptFor } from '../shared/protocol';
 
 /**
@@ -22,6 +24,8 @@ export const RECOVERY_WAIT_MS = 45_000;
 export type LinkState = 'live' | 'reconnecting';
 
 export class Link {
+  private wire=new SnapshotWire();
+  private photos=new PhotoWire(m=>this.write(m),()=>this.close());
   private reader = new FrameReader();
   private nextId = 1;
   private closed = false;
@@ -43,7 +47,7 @@ export class Link {
       if (this.stalled) this.resume();
       if (this.closed) return;
       try {
-        const message = this.reader.push(data);
+        const message = this.wire.receive(this.photos.receive(this.reader.push(data)));
         if (!message || typeof message !== 'object') return;
         const t = (message as { t?: unknown }).t;
         if (t === 'ping') this.send({ t: 'pong' });
@@ -83,6 +87,8 @@ export class Link {
 
   /** Marks the path as interrupted (no-op before the channel opened or once closed). */
   suspect(): void {
+    this.wire.clear();
+    this.photos.clear();
     if (this.closed || !this.heartbeat || this.stalled) return;
     this.stalled = true;
     this.heard = false;
@@ -118,6 +124,8 @@ export class Link {
   }
 
   private stopHeartbeat(): void {
+    this.wire.clear();
+    this.photos.clear();
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
     clearTimeout(this.recovery);
@@ -171,6 +179,10 @@ export class Link {
 
   send(message: PeerMessage): void {
     if (this.closed) return;
+    this.photos.send(this.wire.send(message));
+  }
+
+  private write(message:PeerMessage){
     for (const frame of frameMessage(message, this.nextId++)) this.conn.send(frame);
   }
 

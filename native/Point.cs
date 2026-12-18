@@ -1,6 +1,5 @@
-// Only one click in the client area of the visible, foreground, host-shared
-// window. No activation, fallback target, or elevation. Coordinates are pixels
-// of the bounded photo, not desktop coordinates.
+// One verified foreground gesture. The host maps photo coordinates to native
+// display pixels. No activation, fallback target, or elevation.
 using System;
 using System.Runtime.InteropServices;
 class PointAction {
@@ -8,6 +7,7 @@ class PointAction {
   [StructLayout(LayoutKind.Sequential)] struct Point {public int x,y;}
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w,System.Text.StringBuilder name,int capacity);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w,uint flag);
@@ -22,6 +22,12 @@ class PointAction {
     public int x,y; public uint data,flags,time; public IntPtr extra;
   }
   [DllImport("user32.dll")] static extern uint SendInput(uint n, Input[] inputs,int size);
+  static bool VisibleField(int pid) {
+    try {
+      var field=System.Windows.Automation.AutomationElement.FocusedElement;
+      return field!=null && field.Current.ProcessId==pid && !field.Current.IsPassword;
+    } catch { return false; }
+  }
   static bool Matches(IntPtr w,int pid,Point p) {
     int owner;
     return GetForegroundWindow()==w && GetWindowThreadProcessId(w,out owner)!=0 && owner==pid &&
@@ -66,6 +72,7 @@ class PointAction {
       base.WndProc(ref msg);
     }
   }
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int metric);
   static int Main(string[] args) {
     if(args.Length==1 && args[0]=="--presence") {
       var observer=new Presence();
@@ -78,9 +85,11 @@ class PointAction {
       GC.KeepAlive(observer);
       return 0;
     }
-    if(args.Length!=4 && args.Length!=5) return 1;
+    string mode=args.Length>4?args[4]:"click";
+    if(args.Length!=(mode=="drop"?9:mode=="drag"?7:mode=="click"?4:5) ||
+       Array.IndexOf(new[]{"drop","drag","hover","double","right","click","1"},mode)<0)return 1;
     string text="";
-    if(args.Length==5){
+    if(mode=="1"){
       using(var reader=new System.IO.StreamReader(Console.OpenStandardInput(),System.Text.Encoding.UTF8)) text=reader.ReadToEnd();
       if(text.Length<1||text.Length>256)return 1;
     }
@@ -89,16 +98,48 @@ class PointAction {
     int pid=int.Parse(args[1]);
     var p=new Point{x=int.Parse(args[2]),y=int.Parse(args[3])};
     Rect client;
+    var cls=new System.Text.StringBuilder(256);
+    if(GetClassName(w,cls,cls.Capacity)==0||cls.ToString()=="#32770")return 5;
     if(!GetClientRect(w,out client))return 3;
     Point c=p, actual;
     if(!Matches(w,pid,p)||!ScreenToClient(w,ref c)||c.x<0||c.y<0||c.x>=client.r||c.y>=client.b)return 5;
     if(!SetCursorPos(p.x,p.y)||!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y||!Matches(w,pid,p))return 6;
-    var events=new Input[2]; events[0].mouse.flags=2; events[1].mouse.flags=4;
+    if(mode=="hover")return 0;
+    if(mode=="drag"||mode=="drop")System.Threading.Thread.Sleep(65);
+    var events=new Input[mode=="drag"||mode=="drop"?18:mode=="double"?4:2];
+    events[0].mouse.flags=mode=="right"?8u:2u;
+    events[events.Length-1].mouse.flags=mode=="right"?16u:4u;
+    if(mode=="double"){events[1].mouse.flags=4;events[2].mouse.flags=2;}
+    if(mode=="drag"||mode=="drop"){
+      int x=int.Parse(args[5]), y=int.Parse(args[6]);
+      if(mode=="drop"){
+        var dest=new IntPtr(long.Parse(args[7]));
+        var end=new Point{x=x,y=y};
+        int owner;
+        Rect area;
+        if(dest==w || GetAncestor(WindowFromPoint(end),2)!=dest ||
+           GetWindowThreadProcessId(dest,out owner)==0 || owner!=int.Parse(args[8]) ||
+           GetClassName(dest,cls,cls.Capacity)==0||cls.ToString()=="#32770"||
+           !GetClientRect(dest,out area)||!ScreenToClient(dest,ref end)||end.x<0||end.y<0||end.x>=area.r||end.y>=area.b)return 5;
+      }
+      int left=GetSystemMetrics(76), top=GetSystemMetrics(77), width=GetSystemMetrics(78), height=GetSystemMetrics(79);
+      if(width<=0||height<=0||(x==p.x&&y==p.y))return 5;
+      for(int i=1;i<=16;i++){
+        Point next=new Point{x=(int)(p.x+((long)x-p.x)*i/16),y=(int)(p.y+((long)y-p.y)*i/16)};
+        Point local=next;
+        if(mode=="drag"&&(!Matches(w,pid,next)||!ScreenToClient(w,ref local)||local.x<0||local.y<0||local.x>=client.r||local.y>=client.b))return 5;
+        events[i].mouse.flags=0xE001;
+        events[i].mouse.x=(int)((((long)next.x-left)*65536+32768)/width);
+        events[i].mouse.y=(int)((((long)next.y-top)*65536+32768)/height);
+      }
+    }
     int size=Marshal.SizeOf(typeof(Input));
-    if(SendInput(2,events,size)!=2)return 7;
+    if(!Matches(w,pid,p)||!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y)return 6;
+    // Keep press/release together so cancellation cannot strand a held button.
+    if(SendInput((uint)events.Length,events,size)!=events.Length)return 7;
     if(text.Length==0)return 0;
     System.Threading.Thread.Sleep(100);
-    if(!Matches(w,pid,p)||!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y)return 8;
+    if(!VisibleField(pid)||!Matches(w,pid,p)||!GetCursorPos(out actual)||actual.x!=p.x||actual.y!=p.y)return 8;
     // KEYEVENTF_UNICODE delivers literal text only. INPUT's union begins
     // at mouse.x, with wVk=0 and wScan in the high half of that DWORD.
     var keys=new Input[2*text.Length];

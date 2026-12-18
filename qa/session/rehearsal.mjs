@@ -891,7 +891,7 @@ async function rehearse() {
     const [init, list, sess, status] = await mcp(helper, mcpCalls);
     assert.equal(init.serverInfo.name, 'zoop');
     assert.deepEqual(list.tools.map((t) => t.name).sort(), [
-      'local_history', 'remote_batch', 'remote_click', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_window', 'remote_windows',
+      'local_history', 'remote_admin', 'remote_batch', 'remote_click', 'remote_control', 'remote_launch', 'remote_press', 'remote_right_click', 'remote_scroll', 'remote_session', 'remote_set_value', 'remote_shell', 'remote_snapshot', 'remote_status', 'remote_surface', 'remote_terminal', 'remote_visual', 'remote_web', 'remote_window', 'remote_windows',
     ]);
     assert.equal(toolJson(sess).connected, false);
     assert.equal(status.isError, true);
