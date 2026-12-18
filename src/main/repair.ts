@@ -53,9 +53,10 @@ export function windowsPlan(command:string,dir:string,limitS=COMMAND_TIMEOUT_S){
   const inner=[
     "$ErrorActionPreference='Stop'",
     '$o='+psQuote(dir),
-    '$c='+psQuote('[Console]::OutputEncoding=[Text.Encoding]::UTF8\n'+command),
+    // Plain-text errors, no progress records, UTF-8 output.
+    '$c='+psQuote("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'\n"+command),
     '$e=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c))',
-    '$p=Start-Process -FilePath '+psQuote(POWERSHELL)+" -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$e "+
+    '$p=Start-Process -FilePath '+psQuote(POWERSHELL)+" -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-OutputFormat','Text','-EncodedCommand',$e "+
       "-RedirectStandardOutput (Join-Path $o 'out.txt') -RedirectStandardError (Join-Path $o 'err.txt') -NoNewWindow -PassThru",
     '$null=$p.Handle',
     'if($p.WaitForExit('+limitS*1000+')){ $p.WaitForExit(); $x=[string]$p.ExitCode } else { & taskkill.exe /T /F /PID $p.Id *> $null; $x=\'timeout\' }',

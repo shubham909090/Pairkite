@@ -13,14 +13,17 @@ let r=await run("Write-Output 'hello'; Write-Error 'oops'; exit 7");
 assert.equal(r.exitCode,7);
 assert.match(r.output,/hello/);
 assert.match(r.output,/oops/);
+assert.doesNotMatch(r.output,/CLIXML|_x000D_/);
 r=await run("$o='C:\\Windows'; Write-Output \"o=$o\"");
 assert.equal(r.exitCode,0);
 assert.match(r.output,/o=C:\\Windows/);
 r=await run("cmd.exe /c exit 0; throw 'failed on purpose'");
 assert.equal(r.exitCode,1);
 assert.match(r.output,/failed on purpose/);
-r=await run("Write-Output '界 ’quoted’ text'");
+// PowerShell treats ’ as a quote mark, so the owner-approved text is parsed exactly as PowerShell would.
+r=await run('Write-Output "界 ’quoted’ text"');
 assert.match(r.output,/界 ’quoted’ text/);
+assert.doesNotMatch(r.output,/CLIXML/);
 r=await run("whoami /groups | Select-String 'S-1-16-12288'");
 assert.match(r.output,/S-1-16-12288/,'expected a high-integrity (administrator) token');
 const started=Date.now();
