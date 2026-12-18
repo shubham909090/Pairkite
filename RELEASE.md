@@ -1,5 +1,18 @@
 # Zoop verification
 
+## Zoop 0.6.5 Electron preview
+
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.5) · [Review guide](docs/review.md)
+
+Adds on-device flows (`remote_flow`), incremental screen reads, adaptive screenshot pacing and owner-approved exact admin commands. Admin commands need 0.6.5 or Zoop Lab 0.7.0-dev.3 on the shared computer. Older hosts refuse them.
+
+[Windows verification](https://github.com/shubham909090/Zoop/actions/runs/50353790707) · [Release source](https://github.com/shubham909090/Zoop/tree/v0.6.5) · [Rust Lab dev.3](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.3) · [Benchmarks](docs/performance.md)
+
+- Windows x64 passed install, MCP (21 tools), uninstall, multi-app control, packet loss and disconnect checks. Admin commands ran through real UAC elevation at high integrity: exit codes 7, 0, 1 and 124 (300 s limit, tested at 3 s with the process tree stopped), Unicode and quoted output, and plain-text errors.
+- On Apple silicon, 379 app tests passed. The macOS command wrapper was tested without the password prompt: exit codes, quoting, process-group timeout and long UTF-8 output. The elevated macOS prompt itself was not exercised.
+- In local benchmarks, six tasks went from 19 tool calls to 6. Repeated screen reads fell from 19 KB to 1.63 KB. The slowest 5% of screenshots fell from 1.29 s to 0.50 s, while the median rose from 54 to 113 ms when pacing was active. These measurements exclude model time and internet latency.
+- All six uploaded file digests matched. The public manifest verified both update packages with the pinned key. The public Node package installed and reported 0.6.5. A physical Mac and Windows pair remains unverified.
+
 ## Zoop 0.6.4 Electron preview
 
 [Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.4) · [Review guide](docs/review.md)
