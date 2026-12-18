@@ -165,3 +165,10 @@ test('the Windows admin plan keeps the command out of plain text and under the c
   const worst=windowsPlan('\u2019'.repeat(4000),'C:\\Users\\someone\\AppData\\Local\\Temp\\zoop-admin-abcdef');
   assert(worst.args.join(' ').length<32000);
 });
+
+test('PowerShell CLIXML error records become plain text',async()=>{
+  const {plainErrors}=await import('../main/repair');
+  const raw='#< CLIXML\r\n<Objs Version="1.1.0.1"><S S="Error">oops &lt;a&gt; &amp;lt;_x000D__x000A_</S><S S="Error">line 2 _x005F_x000D_</S></Objs>';
+  assert.equal(plainErrors(raw),'oops <a> &lt;\r\nline 2 _x000D_');
+  assert.equal(plainErrors('plain text'),'plain text');
+});

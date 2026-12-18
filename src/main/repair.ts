@@ -74,6 +74,18 @@ export function macPlan(command:string,limitS=COMMAND_TIMEOUT_S){
   return {file:'/usr/bin/osascript',args:[...MAC_SCRIPT.flatMap(line=>['-e',line]),MAC_WRAPPER.replace("' "+COMMAND_TIMEOUT_S+' /bin/sh',"' "+limitS+' /bin/sh'),command]};
 }
 export type CommandOutcome={result:'done';exitCode:number;output:string}|{result:'unconfirmed';note:string};
+/**
+ * Windows PowerShell 5.1 writes the error stream of a redirected -EncodedCommand as CLIXML
+ * whatever -OutputFormat says. Keep only the text of each stream record.
+ */
+export function plainErrors(text:string){
+  const at=text.indexOf('#< CLIXML');
+  if(at<0)return text;
+  const records=[...text.slice(at).matchAll(/<S S="[A-Za-z]+">([\s\S]*?)<\/S>/g)].map(m=>m[1]
+    .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&')
+    .replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex:string)=>String.fromCharCode(parseInt(hex,16))));
+  return text.slice(0,at)+records.join('');
+}
 function readTail(file:string){
   try{const text=readFileSync(file,'utf8');return text.length>65536?text.slice(-65536):text}catch{return ''}
 }
@@ -106,7 +118,7 @@ export async function runCommand(command:string,platform:NodeJS.Platform=process
       return {result:'unconfirmed',note:code===2?'The owner cancelled the system prompt. Nothing ran.':
         code===3?'No result after '+(limitS+60)+' s. It may still be running.':'Not confirmed.'};
     }
-    const out=readTail(join(dir,'out.txt')),err=readTail(join(dir,'err.txt'));
+    const out=readTail(join(dir,'out.txt')),err=plainErrors(readTail(join(dir,'err.txt'))).replace(/\s+$/,'');
     const output=out+(out&&err?'\n':'')+err;
     if(exit==='timeout')return {result:'done',exitCode:124,output:output+'\n[Zoop stopped it after '+limitS+' s]'};
     return /^-?\d{1,10}$/.test(exit)?{result:'done',exitCode:Number(exit),output}:{result:'unconfirmed',note:'No result returned.'};
