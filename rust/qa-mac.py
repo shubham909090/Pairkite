@@ -83,10 +83,11 @@ def measure(exe,client,rust):
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"remote_windows","arguments":{}}},
             {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"local_history","arguments":{}}}
         ]
-        for bridge in [root/"native/zoop",root/"node_modules/.bin/zoop",root/"current/node_modules/.bin/zoop"]:
+        # 0.6.3 shipped 17 tools; 0.6.5 and Lab 0.7.0-dev.3 add the flow and admin tools.
+        for bridge,tools in [(root/"native/zoop",21),(root/"node_modules/.bin/zoop",17),(root/"current/node_modules/.bin/zoop",21)]:
             text = subprocess.check_output([bridge,"mcp"],env=sdk_env,input="".join(json.dumps(m)+"\n" for m in lines),text=True,timeout=10)
             results = {v["id"]:v["result"] for v in map(json.loads,text.splitlines())}
-            assert len(results[1]["tools"])==17 and results[2]["isError"] and results[3]["isError"]
+            assert len(results[1]["tools"])==tools and results[2]["isError"] and results[3]["isError"]
         run(exe,"--cli","local","windows",ok=False)
         run(exe,"--cli","history",ok=False)
         if rust:
