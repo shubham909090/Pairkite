@@ -22,6 +22,9 @@ const api = {
   },
   config: () => invoke('app:config'),
   copy: (text: string) => invoke('app:copy', text),
+  /** Local agents start without asking while on. Pass a value to change it; returns the current value. */
+  localTrust: (on?: boolean) => invoke('app:localTrust', on) as Promise<boolean>,
+  onLocalTrust: (cb: (on: boolean) => void) => on('app:localTrust', cb),
   accessibility: {
     /** Silent reading; never prompts. */
     status: () => invoke('app:accessibility') as Promise<boolean>,

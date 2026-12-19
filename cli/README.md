@@ -7,7 +7,7 @@ Control an approved Mac or Windows PC from your coding agent, terminal or Node p
 | Another computer, CLI helper | `zoop join` | `zoop peer session` | `zoop peer mcp` |
 | This computer, CLI only | `zoop here start` | `zoop here session` | `zoop here mcp` |
 | Another computer, desktop helper | Join in the app | `zoop session` | `zoop mcp` |
-| This computer, desktop controls | `zoop local start` | `zoop local session` | Use the local CLI |
+| This computer, desktop controls | `zoop local start` (starts the app in the background; choose **Always allow** once) | `zoop local session` | Use the local CLI |
 
 Keep the same prefix throughout a task. A missing peer never redirects a command to your computer. Run one controller per desktop to avoid competing for focus.
 

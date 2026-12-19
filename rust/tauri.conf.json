@@ -9,6 +9,7 @@
         "label": "main",
         "backgroundThrottling": "disabled",
         "title": "Zoop",
+        "visible": false,
         "width": 540,
         "height": 760,
         "minWidth": 460,

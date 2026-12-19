@@ -717,6 +717,7 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
           $('active-name').textContent = helperName;
           writeGrants('a', granted.grants);
           showOwner(false);
+          $('local-trust-off').hidden = true;
           const savedNote = $('active-saved-note');
           savedNote.hidden = !(remember || granted.saveFailed);
           savedNote.classList.toggle('warn', Boolean(granted.saveFailed));
@@ -1320,6 +1321,20 @@ function syncSavedScroll(): void {
 
 const HELPER_REMEMBER_KEY = 'helperRemember';
 
+function initLocalTrust(): void {
+  const box = $<HTMLInputElement>('local-trust');
+  void api.localTrust().then((on) => (box.checked = on === true), () => (box.disabled = true));
+  api.onLocalTrust((on) => (box.checked = on === true));
+  // Show the saved value, never the click, so a failed save cannot look like a revocation.
+  const reread = () => void api.localTrust().then((on) => (box.checked = on === true), () => undefined);
+  box.addEventListener('change', () => {
+    void api.localTrust(box.checked).then((on) => (box.checked = on === true), reread);
+  });
+  $('local-trust-off').addEventListener('click', () => {
+    void api.localTrust(false).then(reread, reread);
+  });
+}
+
 function initHelperRemember(): void {
   const box = $<HTMLInputElement>('helper-remember');
   try {
@@ -1565,6 +1580,7 @@ async function init(): Promise<void> {
   $('saved-list').addEventListener('scroll', () => syncSavedScroll(), { passive: true });
   window.addEventListener('resize', () => syncSavedScroll());
   initHelperRemember();
+  initLocalTrust();
   for(const p of ['g','a']){
     $(p+'-ax').onclick=event=>void openAccessibilitySettings(event);
     const button=$<HTMLButtonElement>(p+'-choose');
@@ -1703,6 +1719,12 @@ async function init(): Promise<void> {
     note.hidden=false;
     note.classList.remove('warn');
     note.textContent='This computer only · 30 minutes · Pause with Take control';
+    $('local-trust-off').hidden=true;
+    void api.localTrust().then(on=>{
+      if(on!==true||view!=='host-active')return;
+      note.textContent='This computer only · Always allowed until you turn it off · Pause with Take control';
+      $('local-trust-off').hidden=false;
+    },()=>undefined);
     resetActivity('host-activity','Nothing yet.');
     renderConnection('host','live',false);
     show('host-active');

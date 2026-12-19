@@ -48,10 +48,15 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
+# ZOOP_SIGN_IDENTITY (a codesigning identity) keeps the same code identity across builds, so
+# macOS keeps the Accessibility and Screen Recording grants. Ad hoc signing changes it every build.
+sign="${ZOOP_SIGN_IDENTITY:--}"
 for f in "$bin"/*; do
  lipo -verify_arch arm64 "$f"
  [[ "$binary" = Pairkite ]] && continue
- codesign --force --sign - --options runtime --timestamp=none "$f"
+ helper=()
+ [[ "$(basename "$f")" != "$binary" ]] && helper=(--identifier "$id.$(basename "$f")")
+ codesign --force --sign "$sign" ${helper[@]+"${helper[@]}"} --options runtime --timestamp=none "$f"
 done
 if [[ "$binary" = Pairkite ]]; then
   # Hand off only to the owner-controlled signing stage.
@@ -61,7 +66,7 @@ if [[ "$binary" = Pairkite ]]; then
   mv "$app" "$stage/darwin-arm64/"
   exit
 fi
-codesign --force --sign - --options runtime --timestamp=none "$app"
+codesign --force --sign "$sign" --options runtime --timestamp=none "$app"
 codesign --verify --deep --strict "$app"
 "$bin/zoop" --version
 archive="$out/Zoop-Lab-arm64.zip"

@@ -58,8 +58,8 @@ const ready = tauri.event.listen('zoop', async ({ payload: { channel, data } }: 
       ? await ask('Run this command once?', data.command, ['Cancel', 'Run once'])
       : await ask(
           'Allow local desktop testing?',
-          'Programs running as you can read windows for 30 minutes. Control also permits clicks and typing, including in Terminal. Use the bar to pause or end access.',
-          ['Cancel', 'View only', 'Allow control'],
+          'Agents running as you can read your windows, and with control also click and type, including in Terminal. Once and View only last 30 minutes. Always allow stays on until you turn it off in Settings. The bar at the top shows when an agent is working and lets you take over or stop it.',
+          ['Cancel', 'View only', 'Allow control once', 'Always allow control'],
         );
     await call('answer', data.id, response);
   } else if (channel === 'reset') {

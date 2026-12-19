@@ -56,6 +56,10 @@
         <input type="checkbox" class="switch" id="helper-remember" checked />
       </label>
       <label class="grant inline">
+        <span class="grant-text"><strong>Let agents on this computer work without asking</strong><small>Local agents can view, click and type. The top bar shows when one is working.</small></span>
+        <input type="checkbox" class="switch" id="local-trust" />
+      </label>
+      <label class="grant inline">
         <span class="grant-text"><strong>Session sounds</strong></span>
         <input type="checkbox" class="switch" id="sounds" checked />
       </label>
@@ -405,6 +409,7 @@
         </fieldset>
         <p id="run-now" class="quiet-line" role="status" hidden></p>
         <p class="quiet-line" id="active-saved-note" hidden></p>
+        <button id="local-trust-off" class="secondary small-btn" type="button" hidden>Turn off Always allow</button>
         <details class="log card" open>
           <summary>Activity</summary>
           <ol class="activity" id="host-activity"><li class="empty">Nothing yet.</li></ol>

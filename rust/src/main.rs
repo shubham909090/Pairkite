@@ -47,6 +47,25 @@ fn string(v: &V) -> &str {
 }
 #[cfg(test)]
 thread_local! {static TEST_HOME:tempfile::TempDir=tempfile::tempdir().unwrap();}
+fn preferences() -> V {
+    profile()
+        .and_then(|p| ipc::private(&p.join("preferences.json")))
+        .ok()
+        .and_then(|v| serde_json::from_slice::<V>(&v).ok())
+        .unwrap_or_default()
+}
+/// The owner chose "Always allow" for agents on this computer. Checked on every local start.
+fn local_trusted() -> bool {
+    preferences()["localTrust"] == true
+}
+fn set_local_trust(on: bool) -> Result<()> {
+    let mut prefs = preferences();
+    if !prefs.is_object() {
+        prefs = json!({"sounds":true,"remember":true});
+    }
+    prefs["localTrust"] = json!(on);
+    ipc::save(&profile()?.join("preferences.json"), &prefs)
+}
 fn profile() -> Result<PathBuf> {
     #[cfg(test)]
     if cfg!(test) {
@@ -345,7 +364,34 @@ async fn agent(app: App, raw: &V) -> Result<V> {
     let state = app.state::<State>();
     let local = raw["kind"] == "device";
     let req = if local { &raw["command"] } else { raw };
+    if local
+        && raw["action"] == "run"
+        && raw["command"]["kind"] != "session"
+        && local_trusted()
+        && state.lock().unwrap().s.role == Role::Idle
+    {
+        // Trusted on this computer: start quietly instead of failing with "local access is off".
+        Box::pin(agent(
+            app.clone(),
+            &json!({"kind":"device","action":"start"}),
+        ))
+        .await?;
+    }
     if local && raw["action"] == "start" {
+        // A background launch loads both views shortly after the endpoint opens.
+        // A Stop in the meantime bumps the epoch, so this start is dropped.
+        let epoch = state.lock().unwrap().epoch;
+        for _ in 0..100 {
+            let loaded = {
+                let c = state.lock().unwrap();
+                c.banner_ready && c.ready
+            };
+            if loaded {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let trusted = local_trusted();
         let pending = {
             let mut c = state.lock().unwrap();
             if c.s.role == Role::Local {
@@ -354,30 +400,59 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             ensure!(
                 c.s.role == Role::Idle
                     && c.banner_ready
+                    && c.ready
+                    && c.epoch == epoch
                     && !c.picking_folder
                     && c.update["phase"] != "installing",
                 "Finish the active session or wait for startup"
             );
-            let pending = c.ask(&app, "review", json!({}))?;
-            c.s.role = Role::Asking;
-            pending
+            if trusted {
+                None
+            } else {
+                let pending = c.ask(&app, "review", json!({}))?;
+                c.s.role = Role::Asking;
+                Some(pending)
+            }
         };
-        let pending_id = pending.0;
-        let decision = wait(&app, pending, 90).await;
+        let answer = match pending {
+            None => 2,
+            Some(pending) => {
+                let pending_id = pending.0;
+                let decision = wait(&app, pending, 90).await;
+                let mut c = state.lock().unwrap();
+                ensure!(
+                    c.s.role == Role::Asking && c.seq == pending_id,
+                    "Approval cancelled"
+                );
+                c.s.role = Role::Idle;
+                let answer = decision?.as_u64().unwrap_or(0);
+                ensure!((1..=3).contains(&answer), "Local access declined");
+                if answer == 3 {
+                    set_local_trust(true)?;
+                    emit(&app, "app:localTrust", json!(true));
+                }
+                answer
+            }
+        };
         let mut c = state.lock().unwrap();
+        ensure!(c.s.role == Role::Idle, "Finish the active session first");
+        // Settings may have turned trust off while this start waited.
         ensure!(
-            c.s.role == Role::Asking && c.seq == pending_id,
-            "Approval cancelled"
+            !trusted || (c.epoch == epoch && local_trusted()),
+            "Local access was turned off or stopped. Nothing was started."
         );
-        c.s.role = Role::Idle;
-        let answer = decision?;
-        ensure!(answer == 1 || answer == 2, "Local access declined");
         c.reset(&app);
         c.s = Session {
             role: Role::Local,
             name: "Local agent".into(),
-            grants: grants(&json!({"view":true,"interact":answer==2})),
-            expires: now() + 1800000,
+            grants: grants(&json!({"view":true,"interact":answer>=2})),
+            // An "Always allow" grant lasts until Stop, Quit or revoking it in Settings.
+            expires: if trusted || answer == 3 {
+                0
+            } else {
+                now() + 1800000
+            },
+            collapsed: trusted,
             ..Default::default()
         };
         system::presence(&app, true);
@@ -396,6 +471,9 @@ async fn agent(app: App, raw: &V) -> Result<V> {
         if matches!(c.s.role, Role::Local | Role::Asking) {
             c.end(&app);
             emit(&app, "host:forceEnd", V::Null)
+        } else if c.s.role == Role::Idle {
+            // Cancels a start that is still waiting for the window to load.
+            c.epoch += 1;
         }
         return Ok(c.s.status(true));
     }
@@ -974,17 +1052,24 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             ensure!(a[0]["sounds"].is_boolean() && a[0]["remember"].is_boolean());
             ipc::save(
                 &profile()?.join("preferences.json"),
-                &json!({"sounds":a[0]["sounds"],"remember":a[0]["remember"]}),
+                &json!({"sounds":a[0]["sounds"],"remember":a[0]["remember"],"localTrust":local_trusted()}),
             )?;
         }
+        "app:localTrust" => {
+            if a[0].is_boolean() {
+                set_local_trust(a[0] == true)?;
+                if a[0] == false && c.s.role == Role::Local && c.s.expires == 0 {
+                    c.end(app);
+                    emit(app, "host:forceEnd", V::Null)
+                }
+            }
+            return Ok(json!(local_trusted()));
+        }
         "app:config" => {
-            let prefs = ipc::private(&profile()?.join("preferences.json"))
-                .ok()
-                .and_then(|v| serde_json::from_slice::<V>(&v).ok())
-                .unwrap_or_default();
+            let prefs = preferences();
             c.ready = true;
             return Ok(
-                json!({"prefs":{"sounds":prefs["sounds"]!=false,"remember":prefs["remember"]!=false},"platform":if cfg!(windows){"win32"}else{"darwin"},"version":VERSION,"network":c.network.as_ref().ok().cloned().unwrap_or(json!({})),"networkError":c.network.as_ref().err(),"agentCommand":command()?}),
+                json!({"prefs":{"sounds":prefs["sounds"]!=false,"remember":prefs["remember"]!=false,"localTrust":prefs["localTrust"]==true},"platform":if cfg!(windows){"win32"}else{"darwin"},"version":VERSION,"network":c.network.as_ref().ok().cloned().unwrap_or(json!({})),"networkError":c.network.as_ref().err(),"agentCommand":command()?}),
             );
         }
         "app:accessibility" => return Ok(json!(accessible())),
@@ -1509,7 +1594,9 @@ fn start() -> Result<()> {
         )),
         "Remote debugging refused"
     );
-    if !args.is_empty() && !(args.len() == 1 && args[0] == "open") {
+    // `--background` starts the app for a local agent without showing its window.
+    let background = args.len() == 1 && args[0] == "--background";
+    if !args.is_empty() && !(args.len() == 1 && args[0] == "open") && !background {
         #[cfg(windows)]
         {
             #[link(name = "kernel32")]
@@ -1607,6 +1694,9 @@ fn start() -> Result<()> {
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(move |app| {
             system::install();
+            if !background && let Some(w) = app.get_webview_window("main") {
+                w.show()?;
+            }
             let a = app.handle().clone();
             let pulse_app = a.clone();
             tauri::async_runtime::spawn(async move {
@@ -1685,14 +1775,25 @@ fn start() -> Result<()> {
             Ok(())
         })
         .on_window_event(|w, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                let app = w.app_handle();
-
-                app.exit(0)
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // On a Mac, closing the window keeps Zoop running for local agents. Quit ends it.
+                if cfg!(target_os = "macos") && w.label() == "main" {
+                    api.prevent_close();
+                    let _ = w.hide();
+                    return;
+                }
+                w.app_handle().exit(0)
             }
         })
         .build(tauri::generate_context!())?
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event
+                && let Some(w) = app.get_webview_window("main")
+            {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 let a = app.clone();
                 let state = a.state::<State>();

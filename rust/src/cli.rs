@@ -725,12 +725,47 @@ pub async fn run(args: &[String]) -> Result<()> {
             }
         },
         _ => {
-            let mut v = ipc::call(parse(args)?).await?;
+            let req = parse(args)?;
+            #[cfg(target_os = "macos")]
+            if req["kind"] == "device"
+                && req["action"] != "stop"
+                && std::env::var_os("PAIRKITE_PROFILE").is_none()
+                && zoop_client::discover().is_err()
+            {
+                start_hidden()?;
+            }
+            let mut v = ipc::call(req).await?;
             if let Some(o) = v.as_object_mut() {
                 o.remove("jpeg");
             }
             println!("{v:#}")
         }
+    }
+    Ok(())
+}
+/// Starts the desktop app without a window for local work, then waits for its endpoint.
+#[cfg(target_os = "macos")]
+fn start_hidden() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let app = exe
+        .ancestors()
+        .nth(3)
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("/Applications/Zoop Lab.app"));
+    ensure!(app.exists(), "Install Zoop first.");
+    std::process::Command::new("/usr/bin/open")
+        .args(["-g", "-a"])
+        .arg(&app)
+        .args(["--args", "--background"])
+        .status()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while zoop_client::discover().is_err() {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "Zoop did not start. Run zoop open."
+        );
+        std::thread::sleep(std::time::Duration::from_millis(300));
     }
     Ok(())
 }
