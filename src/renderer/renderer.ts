@@ -1722,7 +1722,7 @@ async function init(): Promise<void> {
     $('local-trust-off').hidden=true;
     void api.localTrust().then(on=>{
       if(on!==true||view!=='host-active')return;
-      note.textContent='This computer only · Always allowed until you turn it off · Pause with Take control';
+      note.textContent='This computer only · Always allowed · Runs in the background with no bar';
       $('local-trust-off').hidden=false;
     },()=>undefined);
     resetActivity('host-activity','Nothing yet.');

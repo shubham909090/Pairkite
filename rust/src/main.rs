@@ -47,6 +47,24 @@ fn string(v: &V) -> &str {
 }
 #[cfg(test)]
 thread_local! {static TEST_HOME:tempfile::TempDir=tempfile::tempdir().unwrap();}
+/// Shows the main window. On a Mac it also returns the Dock icon.
+fn show_main(app: &App) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    let w = app.get_webview_window("main").context("Missing UI")?;
+    w.show()?;
+    w.unminimize()?;
+    w.set_focus()?;
+    Ok(())
+}
+/// Hides the main window and, on a Mac, the Dock icon. Zoop keeps running for local agents.
+fn hide_main(app: &App) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
 fn preferences() -> V {
     profile()
         .and_then(|p| ipc::private(&p.join("preferences.json")))
@@ -149,6 +167,8 @@ struct Session {
     invite: Option<auth::Invite>,
     dial: Option<relay::Dial>,
     collapsed: bool,
+    /// An "Always allow" local session: no bar, no pause on owner input, no window.
+    quiet: bool,
     running: std::collections::BTreeMap<u64, &'static str>,
 }
 impl Session {
@@ -285,7 +305,7 @@ impl Core {
     }
     fn banner(&self, app: &App) -> Result<()> {
         let s = &self.s;
-        if !matches!(s.role, Role::Host | Role::Local) {
+        if !matches!(s.role, Role::Host | Role::Local) || s.quiet {
             return Ok(());
         }
         ensure!(self.banner_ready, "Session bar unavailable");
@@ -329,9 +349,7 @@ impl Core {
                 !self.pending.values().any(|(k, _)| *k == "review"),
                 "Another review is active"
             );
-            let w = app.get_webview_window("main").context("Missing UI")?;
-            w.show()?;
-            w.set_focus()?;
+            show_main(app)?;
         }
         self.seq += 1;
         let id = self.seq;
@@ -392,6 +410,7 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let trusted = local_trusted();
+        let mut hidden = false;
         let pending = {
             let mut c = state.lock().unwrap();
             if c.s.role == Role::Local {
@@ -409,6 +428,9 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             if trusted {
                 None
             } else {
+                hidden = app
+                    .get_webview_window("main")
+                    .is_some_and(|w| !w.is_visible().unwrap_or(true));
                 let pending = c.ask(&app, "review", json!({}))?;
                 c.s.role = Role::Asking;
                 Some(pending)
@@ -430,6 +452,9 @@ async fn agent(app: App, raw: &V) -> Result<V> {
                 if answer == 3 {
                     set_local_trust(true)?;
                     emit(&app, "app:localTrust", json!(true));
+                    if hidden {
+                        hide_main(&app);
+                    }
                 }
                 answer
             }
@@ -452,10 +477,12 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             } else {
                 now() + 1800000
             },
-            collapsed: trusted,
+            quiet: trusted || answer == 3,
             ..Default::default()
         };
-        system::presence(&app, true);
+        if !c.s.quiet {
+            system::presence(&app, true);
+        }
         if let Err(e) = c.banner(&app) {
             c.end(&app);
             return Err(e);
@@ -464,7 +491,22 @@ async fn agent(app: App, raw: &V) -> Result<V> {
             emit(&app, "history:warning", V::Null)
         }
         emit(&app, "host:device", c.s.grants.clone());
-        return Ok(c.s.status(true));
+        let mut status = c.s.status(true);
+        // First setup, or macOS dropped the grant: ask now instead of failing the first command.
+        if !accessible() {
+            #[cfg(target_os = "macos")]
+            unsafe {
+                unsafe extern "C" {
+                    fn zoop_request_access();
+                }
+                zoop_request_access();
+            }
+            status["accessibility"] = json!(false);
+            status["next"] = json!(
+                "macOS is asking the owner to allow Zoop in Accessibility. Wait until they confirm, then continue."
+            );
+        }
+        return Ok(status);
     }
     if local && raw["action"] == "stop" {
         let mut c = state.lock().unwrap();
@@ -1233,10 +1275,7 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
         "banner:drag" => window.start_dragging()?,
         "banner:ready" if window.label() == "banner" => c.banner_ready = true,
         "banner:focus" => {
-            let main = app.get_webview_window("main").context("Main unavailable")?;
-            main.show()?;
-            main.unminimize()?;
-            main.set_focus()?;
+            show_main(app)?;
             if a[0] == true {
                 emit(app, "host:showSharing", V::Null)
             }
@@ -1471,7 +1510,7 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
                 if helper {
                     c.s.screen = if owner { json!("off") } else { a[2].clone() }
                 }
-                if matches!(role, Role::Host | Role::Local) {
+                if matches!(role, Role::Host | Role::Local) && !c.s.quiet {
                     system::presence(app, !owner)
                 }
                 if !helper {
@@ -1694,8 +1733,10 @@ fn start() -> Result<()> {
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(move |app| {
             system::install();
-            if !background && let Some(w) = app.get_webview_window("main") {
-                w.show()?;
+            if background {
+                hide_main(app.handle());
+            } else {
+                show_main(app.handle())?;
             }
             let a = app.handle().clone();
             let pulse_app = a.clone();
@@ -1779,7 +1820,7 @@ fn start() -> Result<()> {
                 // On a Mac, closing the window keeps Zoop running for local agents. Quit ends it.
                 if cfg!(target_os = "macos") && w.label() == "main" {
                     api.prevent_close();
-                    let _ = w.hide();
+                    hide_main(w.app_handle());
                     return;
                 }
                 w.app_handle().exit(0)
@@ -1788,11 +1829,8 @@ fn start() -> Result<()> {
         .build(tauri::generate_context!())?
         .run(|app, event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event
-                && let Some(w) = app.get_webview_window("main")
-            {
-                let _ = w.show();
-                let _ = w.set_focus();
+            if let tauri::RunEvent::Reopen { .. } = event {
+                let _ = show_main(app);
             }
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 let a = app.clone();

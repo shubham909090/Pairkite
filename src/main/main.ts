@@ -331,17 +331,23 @@ function runDesktopApp(): void {
       asking=true;
       try{
         let response=2;
+        const hidden=!win.isVisible();
         if(!trusted){
           win.show();
           response=(await dialog.showMessageBox(win,{
             title:'Zoop',message:'Allow local desktop testing?',
-            detail:'Agents running as you can read your windows, and with control also click and type, including in Terminal. Once and View only last 30 minutes. Always allow stays on until you turn it off in Settings. The top bar shows when an agent is working and lets you take over or stop it.',
+            detail:'Agents running as you can read your windows, and with control also click and type, including in Terminal. Once and View only last 30 minutes with a bar to take over or stop. Always allow runs agents in the background with no prompts or bar until you turn it off in Settings.',
             buttons:['Cancel','View only','Allow control once','Always allow control'],defaultId:0,cancelId:0,noLink:true
           })).response;
         }
         if(![1,2,3].includes(response)||generation!==lifetime||win.isDestroyed()||sessionInProgress()||updates.installing)
           throw Error('Local access was not started.');
-        if(response===3)setLocalTrust(true);
+        if(response===3){
+          setLocalTrust(true);
+          if(hidden)hideMain();
+        }
+        // Always allow: no bar, no pause on owner input, no window.
+        const quiet=trusted||response===3;
         try{
           const grants=hostSession.start('Local agent',{view:true,interact:response>=2,terminal:false});
           // Windows can have no Downloads known folder (e.g. a fresh test account).
@@ -355,10 +361,14 @@ function runDesktopApp(): void {
             if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed,agent));
           },()=>visual.screenState);
           if(!trusted&&response!==3)deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
-          showBanner();
+          if(!quiet)showBanner();
           send('host:device',grants);
           updates.busyChanged();
-          return await device.run({kind:'session'});
+          const status=await device.run({kind:'session'});
+          // First setup, or macOS dropped the grant: ask now instead of failing the first command.
+          if(accessibility.status())return status;
+          void accessibility.open();
+          return {...(status as object),accessibility:false,next:'macOS is asking the owner to allow Zoop in Accessibility. Wait until they confirm, then continue.'};
         }catch(error){
           endHostSession(true);
           throw error;
@@ -1068,6 +1078,11 @@ function runDesktopApp(): void {
   });
 
   let quitting = false;
+  /** Hides the window and, on a Mac, the Dock icon. Zoop keeps running for local agents. */
+  function hideMain(): void {
+    mainWindow?.hide();
+    app.dock?.hide();
+  }
   // ---- windows
   function createMainWindow(): void {
     mainWindow = new BrowserWindow({
@@ -1085,12 +1100,14 @@ function runDesktopApp(): void {
       webPreferences: secureWebPreferences(),
     });
     mainWindow.loadFile(mainPage);
-    if (!background) mainWindow.once('ready-to-show', () => mainWindow?.show());
+    if (background) app.dock?.hide();
+    else mainWindow.once('ready-to-show', () => mainWindow?.show());
+    mainWindow.on('show', () => void app.dock?.show());
     // On a Mac, closing the window keeps Zoop running for local agents. Quit ends it.
     mainWindow.on('close', (event) => {
       if (process.platform === 'darwin' && !quitting) {
         event.preventDefault();
-        mainWindow?.hide();
+        hideMain();
       }
     });
     mainWindow.on('closed', () => {
