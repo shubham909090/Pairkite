@@ -902,9 +902,9 @@ async function rehearse() {
     // Only this disposable instance, only the local-testing dialog, never shell approval.
     await helper.app.evaluate(({dialog})=>{
       const original=dialog.showMessageBox;
-      const answers=[0,1];
+      const answers=[1,0]; // Not now, then Allow
       dialog.showMessageBox=async(...args)=>{
-        if(args.at(-1)?.message!=='Allow local desktop testing?')return original(...args);
+        if(args.at(-1)?.message!=='Let your agents use this computer?')return original(...args);
         const response=answers.shift();
         if(!answers.length)dialog.showMessageBox=original;
         return {response,checkboxChecked:false};
@@ -914,21 +914,17 @@ async function rehearse() {
     await cliFails(helper,/Local access is off/,'local','status');
     const here=await cli(helper,'local','start');
     assert.equal(here.target,'local');
-    assert.deepEqual(here.grants,{view:true,interact:false,terminal:false});
-    await helper.page.locator('#active-end').waitFor();
+    assert.deepEqual(here.grants,{view:true,interact:true,terminal:false});
     assert.ok((await cli(helper,'local','status')).platform);
     await cliFails(helper,/not connected/i,'status');
     await cliFails(helper,/not allowed/,'local','terminal',DENIED);
-    await helper.page.click('#active-control');
-    assert.equal((await cli(helper,'local','session')).stage,'owner-control');
-    await cliFails(helper,/control/i,'local','status');
-    await helper.page.click('#active-control');
-    assert.equal((await cli(helper,'local','session')).stage,'ready');
+    // Allow is remembered: the next start asks nothing (the stub is gone, so a prompt would hang).
+    await cli(helper,'local','stop');
+    assert.deepEqual((await cli(helper,'local','start')).grants,{view:true,interact:true,terminal:false});
     if(process.platform==='win32'&&process.env.WH_QA_PAIRED_UI==='1'&&process.env.RUNNER_ENVIRONMENT==='github-hosted'&&process.env.GITHUB_ACTIONS==='true'){
       const fixtures=[];
       try{
         for(let i=0;i<3;i++)fixtures.push(await launchCompanion(root,randomBytes(8).toString('hex'),childEnv,children,withTimeout));
-        await helper.page.check('#a-interact');
         const {windows}=await cli(helper,'local','windows');
         const ids=fixtures.map(f=>windows.find(w=>w.pid===f.pid&&w.title===f.title)?.windowId);
         assert.ok(ids.every(Boolean));
@@ -946,10 +942,11 @@ async function rehearse() {
         pass('Local desktop: three native windows read in '+Math.round(read)+' ms, concurrent clients clicked once each and verified in '+Math.round(performance.now()-start-read)+' ms');
       }finally{for(const f of fixtures)f.close()}
     }
-    await cli(helper,'local','stop');
-    await helper.page.click('#notice-home');
+    // Turning Always allow off ends the session and asks again next time.
+    assert.equal(await helper.page.evaluate(()=>window.harbor.localTrust(false)),false);
     await cliFails(helper,/Local access is off/,'local','status');
-    pass('local CLI denial, view-only native status, remote isolation, pause, resume and end');
+    if(await helper.page.isVisible('#notice-home'))await helper.page.click('#notice-home');
+    pass('local: Not now denies, Allow is remembered, remote isolation, revoke ends it');
   }
 
   // Host invites; helper joins with the code; both sides show the same verification code.

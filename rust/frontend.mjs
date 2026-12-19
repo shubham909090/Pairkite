@@ -63,10 +63,14 @@ import { appendFileSync } from 'node:fs';
 appendFileSync(
   out + '/styles.css',
   `
-.native-review { color:CanvasText; background:Canvas; border:1px solid GrayText; border-radius:16px; max-width:88vw; padding:24px }
-.native-review pre {white-space:pre-wrap; overflow-wrap:anywhere; max-height:50vh; overflow:auto; margin:18px 0}
-.native-review button {margin-right:10px; padding:10px; border:1px solid GrayText; border-radius:8px}
-.native-review::backdrop {background:rgba(0,0,0,.48)}
+.native-review { color:CanvasText; background:Canvas; border:none; border-radius:14px; width:min(380px,88vw); padding:22px 22px 18px; font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; box-shadow:0 18px 50px rgba(0,0,0,.35) }
+.native-review h2 { font-size:15px; font-weight:600; margin:0 0 8px }
+.native-review p { margin:0 0 18px; opacity:.75 }
+.native-review pre {white-space:pre-wrap; overflow-wrap:anywhere; max-height:50vh; overflow:auto; margin:0 0 18px; padding:10px; border-radius:8px; background:rgba(127,127,127,.12); font:12px/1.4 ui-monospace,Menlo,monospace}
+.native-actions { display:flex; justify-content:flex-end; gap:8px }
+.native-review button { font:inherit; padding:6px 16px; border:none; border-radius:7px; background:rgba(127,127,127,.18); color:inherit; cursor:pointer }
+.native-review button.primary { background:#0a84ff; color:#fff }
+.native-review::backdrop {background:rgba(0,0,0,.35)}
 `,
 );
 await build({entryPoints:['rust/webWorker.ts'],outfile:'rust/bin/web.mjs',platform:'node',bundle:true,

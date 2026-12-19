@@ -48,6 +48,19 @@ fn string(v: &V) -> &str {
 #[cfg(test)]
 thread_local! {static TEST_HOME:tempfile::TempDir=tempfile::tempdir().unwrap();}
 /// Shows the main window. On a Mac it also returns the Dock icon.
+/// Shows macOS's own prompt the first time, otherwise opens the Screen Recording pane.
+#[cfg(target_os = "macos")]
+fn request_screen() -> Result<()> {
+    unsafe extern "C" {
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+    if !unsafe { CGRequestScreenCaptureAccess() } {
+        std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .spawn()?;
+    }
+    Ok(())
+}
 fn show_main(app: &App) -> Result<()> {
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -492,7 +505,10 @@ async fn agent(app: App, raw: &V) -> Result<V> {
         }
         emit(&app, "host:device", c.s.grants.clone());
         let mut status = c.s.status(true);
-        // First setup, or macOS dropped the grant: ask now instead of failing the first command.
+        drop(c);
+        // First setup, or macOS dropped a grant after an update: ask for everything
+        // local control needs at once, instead of failing commands one by one.
+        let mut missing = vec![];
         if !accessible() {
             #[cfg(target_os = "macos")]
             unsafe {
@@ -502,9 +518,19 @@ async fn agent(app: App, raw: &V) -> Result<V> {
                 zoop_request_access();
             }
             status["accessibility"] = json!(false);
-            status["next"] = json!(
-                "macOS is asking the owner to allow Zoop in Accessibility. Wait until they confirm, then continue."
-            );
+            missing.push("Accessibility");
+        }
+        #[cfg(target_os = "macos")]
+        if !capture::screen_access() {
+            request_screen()?;
+            status["screenRecording"] = json!(false);
+            missing.push("Screen Recording");
+        }
+        if !missing.is_empty() {
+            status["next"] = json!(format!(
+                "macOS is asking the owner to allow Zoop in {}. This is needed once. Wait until they confirm, then continue.",
+                missing.join(" and ")
+            ));
         }
         return Ok(status);
     }
@@ -1005,16 +1031,8 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             return Ok(json!(if granted { "granted" } else { "unknown" }));
         }
         if !granted {
-            unsafe extern "C" {
-                fn CGRequestScreenCaptureAccess() -> bool;
-            }
-            if unsafe { CGRequestScreenCaptureAccess() } {
-                return Ok(V::Null);
-            }
+            request_screen()?;
         }
-        std::process::Command::new("/usr/bin/open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-            .spawn()?;
         return Ok(V::Null);
     }
     let state = app.state::<State>();

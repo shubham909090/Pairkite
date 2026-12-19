@@ -12,23 +12,27 @@ const emit = (ch: string, data: unknown) => {
 const media = new Media(emit, () => {});
 const ws = new AgentWorkspace();
 let epoch = -1;
-function ask(question: string, detail: string, choices: string[]) {
+/** The last choice is the primary action. Commands are shown verbatim; prose is not. */
+function ask(question: string, detail: string, choices: string[], code = false) {
   const dialog = document.createElement('dialog');
   const title = document.createElement('h2'),
-    body = document.createElement('pre');
+    body = document.createElement(code ? 'pre' : 'p'),
+    actions = document.createElement('div');
   title.textContent = question;
   body.textContent = detail;
+  actions.className = 'native-actions';
   dialog.className = 'native-review';
-  dialog.append(title, body);
+  dialog.append(title, body, actions);
   return new Promise<number>((resolve) => {
     const timer = setTimeout(() => dialog.close(), 90000);
     choices.forEach((text, index) => {
       const button = document.createElement('button');
       button.textContent = text;
+      if (index === choices.length - 1) button.className = 'primary';
       button.onclick = (e) => {
         if (e.isTrusted) dialog.close(String(index));
       };
-      dialog.append(button);
+      actions.append(button);
     });
     dialog.onclose = () => {
       clearTimeout(timer);
@@ -54,13 +58,16 @@ const ready = tauri.event.listen('zoop', async ({ payload: { channel, data } }: 
       await call('answer', data.id, null, String(e));
     }
   } else if (channel === 'review') {
+    // Local access: one question, asked once. "Allow" is remembered (answer 3).
     const response = data.command
-      ? await ask('Run this command once?', data.command, ['Cancel', 'Run once'])
-      : await ask(
-          'Allow local desktop testing?',
-          'Agents running as you can read your windows, and with control also click and type, including in Terminal. Once and View only last 30 minutes with a bar to take over or stop. Always allow runs agents in the background with no prompts or bar until you turn it off in Settings.',
-          ['Cancel', 'View only', 'Allow control once', 'Always allow control'],
-        );
+      ? await ask('Run this command once?', data.command, ['Cancel', 'Run once'], true)
+      : (await ask(
+          'Let your agents use this computer?',
+          'Agents you run can see and use your apps in the background. Zoop won\u2019t ask again. Turn it off anytime in Zoop Settings.',
+          ['Not now', 'Allow'],
+        )) === 1
+        ? 3
+        : 0;
     await call('answer', data.id, response);
   } else if (channel === 'reset') {
     ws.reset();

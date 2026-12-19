@@ -314,8 +314,14 @@ impl Engine {
             if cfg!(target_os = "macos")
                 && (code == "PERM_DENIED" || message.contains("AXFrontmost"))
             {
+                // Name the permission macOS actually refused; it is not always Accessibility.
+                let which = if message.to_lowercase().contains("screen") {
+                    "Screen Recording"
+                } else {
+                    "Accessibility"
+                };
                 bail!(
-                    "macOS denied Accessibility for this action ({code}). Session grants are separate. Check Zoop in Privacy & Security → Accessibility, dismiss protected prompts locally, then inspect the exact window again. A transient denial can occur even with permission. Do not replay or use --force."
+                    "macOS denied {which} for this action ({code}: {message}). Session grants are separate. Ask the owner to turn on Zoop in Privacy & Security → {which}; after an app update the switch can look on but need turning off and on. Then inspect the exact window again. Do not replay or use --force."
                 )
             }
             if message.contains("--force") {
