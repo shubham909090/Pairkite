@@ -1,4 +1,4 @@
-# Zoop clients for 0.7.0-dev.3
+# Zoop clients for 0.7.0-dev.4
 
 Use disposable profiles for these unsigned Lab builds. Keep the original Electron configuration. Give Lab its own profile. The native console client and SDK use the local desktop’s authenticated endpoint. Installing a client grants no access.
 
@@ -20,7 +20,7 @@ zoop --user-data-dir="/absolute/disposable/profile" session
 
 Give the desktop the same first argument when launching a test profile. All new clients accept an absolute PAIRKITE_PROFILE environment variable. The first native profile flag takes precedence. Otherwise discovery requires a single endpoint among Zoop, Zoop Lab, Pairkite and WindowHarbor under Application Support or roaming AppData. With multiple profiles, explicitly select one. Never share a live Electron data directory with Rust. A stopped or stale endpoint needs a desktop restart. Inspect state after any uncertain delivery. Inputs are never retried by discovery.
 
-The released Node client needs Node 22 or newer and an explicit PAIRKITE_PROFILE for Lab. To install just the Node desktop bridge and SDK offline, use an empty project and run `npm install --offline --omit=optional --ignore-scripts --no-audit --no-fund /absolute/path/pairkite-cli-0.7.0-dev.3.tgz`. Run the aliases under node_modules/.bin. Use `await require('@pairkite/cli').run('session')` in an async function. Native clients require no Node runtime. To use the Rust SDK, extract zoop-client-rust.tar.gz, add a path dependency on zoop-client and call `zoop_client::call(&zoop_client::discover()?, serde_json::json!({"kind":"session"})).await?` from a Tokio runtime with I/O and time enabled. Building the SDK offline needs the locked crates cached or vendored.
+The released Node client needs Node 22 or newer and an explicit PAIRKITE_PROFILE for Lab. To install just the Node desktop bridge and SDK offline, use an empty project and run `npm install --offline --omit=optional --ignore-scripts --no-audit --no-fund /absolute/path/pairkite-cli-0.7.0-dev.4.tgz`. Run the aliases under node_modules/.bin. Use `await require('@pairkite/cli').run('session')` in an async function. Native clients require no Node runtime. To use the Rust SDK, extract zoop-client-rust.tar.gz, add a path dependency on zoop-client and call `zoop_client::call(&zoop_client::discover()?, serde_json::json!({"kind":"session"})).await?` from a Tokio runtime with I/O and time enabled. Building the SDK offline needs the locked crates cached or vendored.
 
 ## Agent use
 
@@ -28,7 +28,7 @@ Configure a stdio server with the absolute native console path and arguments `["
 
 Normal data commands return JSON on stdout. Help, version and guide return text. Failure exits 1 with diagnostics on stderr. Doctor also emits a status object. MCP uses line-delimited JSON-RPC and indicates tool failures in the result. Remote work needs an approved connection. Local work starts with `zoop local start` and explicit desktop approval. End with `zoop local stop`. Prefer one bounded batch for focus, shortcuts and verification. Re-inspect after handback or a changed ref. Leave private entry and OS decisions to the owner.
 
-For Electron 0.6.5 and Lab dev.3, run the [client comparison](../qa/session/README.md#compare-packaged-clients) against both packaged desktop clients and both Node tarballs. It compares 58 CLI requests and 21 MCP tool definitions in the updated source builds. Use the desktop viewer for a desktop session and `zoop watch` for a Node `zoop join` session. History and saved devices are separate.
+For Electron 0.6.6 and Lab dev.3, run the [client comparison](../qa/session/README.md#compare-packaged-clients) against both packaged desktop clients and both Node tarballs. It compares 58 CLI requests and 21 MCP tool definitions in the updated source builds. Use the desktop viewer for a desktop session and `zoop watch` for a Node `zoop join` session. History and saved devices are separate.
 
 The older compatibility checks cover the 0.6.3 request vocabulary. Features depend on the connected host. Use batchVerify and screen capabilities from the live session. Older peers may return WebM. Check the returned path and format. The 0.6.2 tests cover proofs, framing, recovery and host cancellation. No complete live cross-platform session has been certified.
 

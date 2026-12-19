@@ -4,11 +4,11 @@ Your AI agent runs on your computer and connects peer-to-peer to another Mac or 
 
 Debug a failed build on a teammate’s laptop, reproduce a bug on a customer’s PC or help a friend fix an app. They don’t need their own AI subscription.
 
-**Review branch · 0.7.0-dev.3.** [Build and verify the native app](rust/README.md) · [Native clients](rust/CLIENTS.md) · [Validation matrix](rust/MATRIX.md) · [Electron main](https://github.com/shubham909090/Zoop). The downloads below are the Electron preview. [Get the Rust test build and clients](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.3).
+**Review branch · 0.7.0-dev.4.** [Build and verify the native app](rust/README.md) · [Native clients](rust/CLIENTS.md) · [Validation matrix](rust/MATRIX.md) · [Electron main](https://github.com/shubham909090/Zoop). The downloads below are the Electron preview. [Get the Rust test build and clients](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.4).
 
 [Download the desktop preview](#downloads) · [Start from a terminal](#for-developers) · [Agent guide](skills/pairkite/SKILL.md) · [How it works](docs/guide.md)
 
-> **Electron 0.6.5** and [Zoop Lab 0.7.0-dev.3](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.3) use the same invite and session protocol. Use a fresh invite when switching apps. Saved devices and history stay with their original profile.
+> **Electron 0.6.6** and [Zoop Lab 0.7.0-dev.4](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.4) use the same invite and session protocol. Use a fresh invite when switching apps. Saved devices and history stay with their original profile.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/zoop-home.png">
@@ -40,9 +40,9 @@ Zoop tries a direct connection first. On restrictive networks it can use an [enc
 
 ## Downloads
 
-**[Zoop Lab 0.7.0-dev.3 · Rust app, native console and SDK](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.3)**
+**[Zoop Lab 0.7.0-dev.4 · Rust app, native console and SDK](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.4)**
 
-**Zoop 0.6.5 Electron preview** · [Windows x64 installer](https://github.com/shubham909090/Zoop/releases/download/v0.6.5/Pairkite-Setup-0.6.5-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Zoop/releases/download/v0.6.5/Pairkite-0.6.5-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.5)
+**Zoop 0.6.6 Electron preview** · [Windows x64 installer](https://github.com/shubham909090/Zoop/releases/download/v0.6.6/Pairkite-Setup-0.6.6-x64.exe) · [Apple silicon DMG](https://github.com/shubham909090/Zoop/releases/download/v0.6.6/Pairkite-0.6.6-arm64.dmg) · [Release notes and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.6)
 
 Use a current client on both computers for live viewing and audio. To update Electron, end any active session, open **Settings → Check for updates** and choose **Restart to update**. In versions before 0.6.2, look beside the version on the home screen. [How updates work](docs/preview-updates.md). For a fresh install or an older version, quit Pairkite or WindowHarbor first. On Mac, drag Pairkite into Applications. A Mac under test or receiving help needs [Accessibility for window controls](docs/guide.md#mac-accessibility).
 
@@ -53,7 +53,7 @@ This preview lacks trusted publisher signatures and Mac notarization. Use a spar
 **With the desktop app**, join there and use its built-in CLI. **Without a desktop app on the helper side**, install the [Node CLI](cli/README.md) with Node 22+ on macOS or Windows. The owner still uses a desktop app to approve access.
 
 ```sh
-npm install --global --ignore-scripts https://github.com/shubham909090/Zoop/releases/download/v0.6.5/pairkite-cli-0.6.5.tgz
+npm install --global --ignore-scripts https://github.com/shubham909090/Zoop/releases/download/v0.6.6/pairkite-cli-0.6.6.tgz
 zoop help
 ```
 
