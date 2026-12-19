@@ -304,6 +304,14 @@ function runDesktopApp(): void {
   let lifetime=0;
   // The owner chose "Always allow" for agents on this computer.
   const trustFile=()=>path.join(app.getPath('userData'),'local-trust.json');
+  // Registers the app with macOS (no thumbnails or stream), then opens Settings if still needed.
+  async function requestScreen(){
+    if(systemPreferences.getMediaAccessStatus('screen')==='not-determined'){
+      await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0}}).catch(()=>{});
+    }
+    if(systemPreferences.getMediaAccessStatus('screen')!=='granted')
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+  }
   function localTrusted(){
     try{return JSON.parse(readFileSync(trustFile(),'utf8')).on===true}catch{return false}
   }
@@ -334,11 +342,12 @@ function runDesktopApp(): void {
         const hidden=!win.isVisible();
         if(!trusted){
           win.show();
+          // One question, asked once. "Allow" is remembered (response 3).
           response=(await dialog.showMessageBox(win,{
-            title:'Zoop',message:'Allow local desktop testing?',
-            detail:'Agents running as you can read your windows, and with control also click and type, including in Terminal. Once and View only last 30 minutes with a bar to take over or stop. Always allow runs agents in the background with no prompts or bar until you turn it off in Settings.',
-            buttons:['Cancel','View only','Allow control once','Always allow control'],defaultId:0,cancelId:0,noLink:true
-          })).response;
+            title:'Zoop',message:'Let your agents use this computer?',
+            detail:'Agents you run can see and use your apps in the background. Zoop won\u2019t ask again. Turn it off anytime in Zoop Settings.',
+            buttons:['Allow','Not now'],defaultId:0,cancelId:1,noLink:true
+          })).response===0?3:0;
         }
         if(![1,2,3].includes(response)||generation!==lifetime||win.isDestroyed()||sessionInProgress()||updates.installing)
           throw Error('Local access was not started.');
@@ -365,10 +374,13 @@ function runDesktopApp(): void {
           send('host:device',grants);
           updates.busyChanged();
           const status=await device.run({kind:'session'});
-          // First setup, or macOS dropped the grant: ask now instead of failing the first command.
-          if(accessibility.status())return status;
-          void accessibility.open();
-          return {...(status as object),accessibility:false,next:'macOS is asking the owner to allow Zoop in Accessibility. Wait until they confirm, then continue.'};
+          // First setup, or macOS dropped a grant after an update: ask for everything
+          // local control needs at once, instead of failing commands one by one.
+          const missing:string[]=[],extra:Record<string,boolean>={};
+          if(!accessibility.status()){void accessibility.open();missing.push('Accessibility');extra.accessibility=false}
+          if(process.platform==='darwin'&&systemPreferences.getMediaAccessStatus('screen')!=='granted'){void requestScreen();missing.push('Screen Recording');extra.screenRecording=false}
+          if(!missing.length)return status;
+          return {...(status as object),...extra,next:`macOS is asking the owner to allow Zoop in ${missing.join(' and ')}. This is needed once. Wait until they confirm, then continue.`};
         }catch(error){
           endHostSession(true);
           throw error;
@@ -709,14 +721,7 @@ function runDesktopApp(): void {
   handle('app:accessibility:open', () => accessibility.open());
   handle('app:screenPermission',()=>process.platform==='darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted');
   handle('app:screenSettings',async()=>{
-    if(process.platform!=='darwin')return;
-    // An explicit user click registers the app with macOS before opening Settings.
-    // No thumbnails or stream are requested.
-    if(systemPreferences.getMediaAccessStatus('screen')==='not-determined'){
-      await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0}}).catch(()=>{});
-    }
-    if(systemPreferences.getMediaAccessStatus('screen')!=='granted')
-      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+    if(process.platform==='darwin')await requestScreen();
   });
   handle('app:relaunch', () => accessibility.relaunch());
   // Agent setup: read-only status, or an explicit, natively confirmed registration via the agent's official CLI.
