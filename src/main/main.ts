@@ -22,7 +22,7 @@ import { launchInstalled } from './launch';
 import { BrowserWindow, desktopCapturer, dialog, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
-import { lstatSync, mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { type CliCommand, type DeviceRequest, parseCliArgs } from '../agent/cli';
 import { GUIDE_URI, guideMarkdown } from '../agent/guide';
@@ -60,6 +60,8 @@ import { setupHandler } from './setupIpc';
 import { createAppUpdates } from './updateElectron';
 
 const argv = process.argv.slice(1);
+// Started by the CLI for a local agent: keep the window hidden. The top bar still shows activity.
+const background = argv.includes('--background');
 const agentMode = argv.includes('--mcp') ? 'mcp' : argv.includes('--cli') ? 'cli' : undefined;
 
 // First, before ready: the installed app never starts with a remote debugging endpoint.
@@ -300,7 +302,18 @@ function runDesktopApp(): void {
   let deviceTimer:NodeJS.Timeout|undefined;
   let asking=false;
   let lifetime=0;
-  async function localDesktop(raw:DeviceRequest) {
+  // The owner chose "Always allow" for agents on this computer.
+  const trustFile=()=>path.join(app.getPath('userData'),'local-trust.json');
+  function localTrusted(){
+    try{return JSON.parse(readFileSync(trustFile(),'utf8')).on===true}catch{return false}
+  }
+  function setLocalTrust(on:boolean){
+    writeFileSync(trustFile(),JSON.stringify({on}),{mode:0o600});
+    send('app:localTrust',on);
+  }
+  async function localDesktop(raw:DeviceRequest):Promise<unknown> {
+    if(raw.action==='run'&&!device&&raw.command?.kind!=='session'&&localTrusted())
+      await localDesktop({kind:'device',action:'start'});
     if(raw.action==='stop'){
       if(device)endHostSession(true);
       else lifetime++;
@@ -308,21 +321,29 @@ function runDesktopApp(): void {
     }
     if(raw.action==='start'){
       if(device)return device.run({kind:'session'});
-      const win=mainWindow;
-      if(!win||win.webContents.isLoadingMainFrame()||asking||sessionInProgress()||updates.installing)throw Error('Finish the active session or update first.');
+      // A background launch finishes loading the window shortly after the endpoint opens.
+      // A Stop in the meantime changes the lifetime, so this start is dropped.
       const generation=lifetime;
+      for(let i=0;i<100&&mainWindow?.webContents.isLoadingMainFrame();i++)await new Promise(r=>setTimeout(r,50));
+      const win=mainWindow;
+      if(!win||win.webContents.isLoadingMainFrame()||asking||device||generation!==lifetime||sessionInProgress()||updates.installing)throw Error('Finish the active session or update first.');
+      const trusted=localTrusted();
       asking=true;
       try{
-        win.show();
-        const answer=await dialog.showMessageBox(win,{
-          title:'Zoop',message:'Allow local desktop testing?',
-          detail:'Programs running as you can read your windows for 30 minutes. Control also allows clicks and typing, including in Terminal. Use the live bar to pause or end access.',
-          buttons:['Cancel','View only','Allow control'],defaultId:0,cancelId:0,noLink:true
-        });
-        if(![1,2].includes(answer.response)||generation!==lifetime||win.isDestroyed()||sessionInProgress()||updates.installing)
+        let response=2;
+        if(!trusted){
+          win.show();
+          response=(await dialog.showMessageBox(win,{
+            title:'Zoop',message:'Allow local desktop testing?',
+            detail:'Agents running as you can read your windows, and with control also click and type, including in Terminal. Once and View only last 30 minutes. Always allow stays on until you turn it off in Settings. The top bar shows when an agent is working and lets you take over or stop it.',
+            buttons:['Cancel','View only','Allow control once','Always allow control'],defaultId:0,cancelId:0,noLink:true
+          })).response;
+        }
+        if(![1,2,3].includes(response)||generation!==lifetime||win.isDestroyed()||sessionInProgress()||updates.installing)
           throw Error('Local access was not started.');
+        if(response===3)setLocalTrust(true);
         try{
-          const grants=hostSession.start('Local agent',{view:true,interact:answer.response===2,terminal:false});
+          const grants=hostSession.start('Local agent',{view:true,interact:response>=2,terminal:false});
           // Windows can have no Downloads known folder (e.g. a fresh test account).
           // Resolve it only when the user explicitly requests a file.
           recording.clear();
@@ -333,7 +354,7 @@ function runDesktopApp(): void {
           },(step,ok,result,elapsed,agent)=>{
             if(history?.current)archive(h=>h.record(h.current,step,ok,result,elapsed,agent));
           },()=>visual.screenState);
-          deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
+          if(!trusted&&response!==3)deviceTimer=setTimeout(()=>endHostSession(true),30*60*1000);
           showBanner();
           send('host:device',grants);
           updates.busyChanged();
@@ -412,6 +433,7 @@ function runDesktopApp(): void {
     clearProject();
     lifetime++;
     clearTimeout(deviceTimer);
+    deviceTimer=undefined;
     if(device)recording.clear();
     device?.reset();
     device=undefined;
@@ -666,6 +688,13 @@ function runDesktopApp(): void {
     agentCommand: agentCommand(),
   }));
   handle('app:copy', (text: unknown) => clipboard.writeText(String(text)));
+  handle('app:localTrust', (on: unknown) => {
+    if (typeof on === 'boolean') {
+      setLocalTrust(on);
+      if (!on && device && !deviceTimer) endHostSession(true);
+    }
+    return localTrusted();
+  });
   handle('app:accessibility', () => accessibility.status());
   handle('app:accessibility:open', () => accessibility.open());
   handle('app:screenPermission',()=>process.platform==='darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted');
@@ -1048,6 +1077,7 @@ function runDesktopApp(): void {
     helperStage = helper.connected || parsed === 'reconnecting' ? undefined : parsed;
   });
 
+  let quitting = false;
   // ---- windows
   function createMainWindow(): void {
     mainWindow = new BrowserWindow({
@@ -1065,7 +1095,14 @@ function runDesktopApp(): void {
       webPreferences: secureWebPreferences(),
     });
     mainWindow.loadFile(mainPage);
-    mainWindow.once('ready-to-show', () => mainWindow?.show());
+    if (!background) mainWindow.once('ready-to-show', () => mainWindow?.show());
+    // On a Mac, closing the window keeps Zoop running for local agents. Quit ends it.
+    mainWindow.on('close', (event) => {
+      if (process.platform === 'darwin' && !quitting) {
+        event.preventDefault();
+        mainWindow?.hide();
+      }
+    });
     mainWindow.on('closed', () => {
       mainWindow = undefined;
       app.quit();
@@ -1247,7 +1284,11 @@ function runDesktopApp(): void {
   });
 
   app.on('window-all-closed', () => { if (!argv.includes('--prepare-zoop-migration')) app.quit(); });
+  app.on('activate', () => {
+    mainWindow?.show();
+  });
   app.on('before-quit', () => {
+    quitting = true;
     endHostSession(false);
     endHelperSession();
     updates.stop();

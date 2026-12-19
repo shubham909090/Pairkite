@@ -53,10 +53,40 @@ function profile() {
     }) ?? userData
   );
 }
+/** Starts the installed app. In the background it opens no window; a local agent only sees the top bar. */
+async function launch(background: boolean) {
+  if (installed.length > 1) throw Error('Multiple desktop installations found. Open the intended app manually.');
+  if (!app) throw Error('Install Zoop first. ' + download);
+  if (process.env.PAIRKITE_PROFILE) throw Error('Open the selected profile manually.');
+  const args = win
+    ? background ? ['--background'] : []
+    : background ? ['-g', '-a', app, '--args', '--background'] : [app];
+  const child = spawn(win ? app : '/usr/bin/open', args, { stdio: 'ignore', detached: true });
+  await new Promise<void>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
 export async function call(request: LocalRequest | DeviceRequest) {
   try {
     return await callAgentIpc(readEndpoint(profile()), request);
   } catch (error) {
+    // Local work starts the app quietly when it is closed. Nothing was sent before this point.
+    if (request.kind === 'device' && request.action !== 'stop' && error instanceof IpcUnavailableError && app && !process.env.PAIRKITE_PROFILE) {
+      // Windows has no tray or Dock to reopen a hidden window yet, so it starts visibly there.
+      await launch(!win);
+      for (const until = Date.now() + 20000; Date.now() < until; ) {
+        await new Promise((r) => setTimeout(r, 300));
+        try {
+          return await callAgentIpc(readEndpoint(profile()), request);
+        } catch (retry) {
+          if (!(retry instanceof IpcUnavailableError)) throw retry;
+        }
+      }
+    }
     if (request.kind === 'device' && error instanceof IpcUnavailableError)
       throw Error(
         'Open Zoop 0.6 or later on this computer first. ' +
@@ -119,20 +149,7 @@ async function main(args: string[]) {
     }
     return;
   }
-  if (command === 'open') {
-    if (installed.length > 1) throw Error('Multiple desktop installations found. Open the intended app manually.');
-    if (!app) throw Error('Install Zoop first. ' + download);
-    if (process.env.PAIRKITE_PROFILE) throw Error('Open the selected profile manually.');
-    const child = spawn(win ? app : '/usr/bin/open', win ? [] : [app], { stdio: 'ignore', detached: true });
-    await new Promise<void>((resolve, reject) => {
-      child.once('error', reject);
-      child.once('spawn', () => {
-        child.unref();
-        resolve();
-      });
-    });
-    return;
-  }
+  if (command === 'open') return launch(false);
   const result = await run(...args);
   console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
 }
