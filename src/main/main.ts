@@ -19,7 +19,7 @@ import { launchInstalled } from './launch';
 //   Pairkite                      the window (get help / give help)
 //   Pairkite --mcp | --cli        agent entry points that talk to the running window over private local IPC
 
-import { BrowserWindow, dialog, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
+import { BrowserWindow, desktopCapturer, dialog, app, clipboard, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
 import { lstatSync, mkdirSync } from 'node:fs';
@@ -669,8 +669,15 @@ function runDesktopApp(): void {
   handle('app:accessibility', () => accessibility.status());
   handle('app:accessibility:open', () => accessibility.open());
   handle('app:screenPermission',()=>process.platform==='darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted');
-  handle('app:screenSettings',()=>{
-    if(process.platform==='darwin')return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+  handle('app:screenSettings',async()=>{
+    if(process.platform!=='darwin')return;
+    // An explicit user click registers the app with macOS before opening Settings.
+    // No thumbnails or stream are requested.
+    if(systemPreferences.getMediaAccessStatus('screen')==='not-determined'){
+      await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0}}).catch(()=>{});
+    }
+    if(systemPreferences.getMediaAccessStatus('screen')!=='granted')
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
   });
   handle('app:relaunch', () => accessibility.relaunch());
   // Agent setup: read-only status, or an explicit, natively confirmed registration via the agent's official CLI.

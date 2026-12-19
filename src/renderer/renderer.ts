@@ -120,7 +120,18 @@ function show(name: string): void {
   // Every view starts at its top; focus below must not scroll it away again.
   document.querySelector('main')!.scrollTop = 0;
   syncAccessWatch();
-  if(name==='host-invite')void checkScreenPermission();
+  clearTimeout(screenPoll);
+  screenRead++;
+  if(name==='host-active'){
+    $('pick-status').hidden=true;
+    syncSharingControls();
+  }
+  if(name==='host-active'||name==='host-approve'){
+    const prefix=name==='host-active'?'a':'g';
+    $(prefix+'-screen-permission').hidden=config.platform!=='darwin';
+    $(prefix+'-screen-settings').querySelector('small')!.textContent='Allow screen access in macOS first.';
+  }
+  if(name==='host-invite'||name==='host-active'||name==='host-approve')void checkScreenPermission();
   if (name === 'home') {
     updateInviteHint();
     void refreshSaved();
@@ -272,6 +283,7 @@ function renderConnection(role: 'host' | 'helper', state: LinkState, log = true)
   const section = document.querySelector<HTMLElement>(`[data-view="${role}-active"]`)!;
   if (section.dataset.conn === state && log) return;
   section.dataset.conn = state;
+  if(role==='host')syncSharingControls();
   if(role==='helper')$('helper-handoff').hidden=state!=='live'||!handoffAvailable||!$('helper-note').hidden;
   if(state!=='live'){
     files?.enable(false);
@@ -364,22 +376,31 @@ function renderMacRows(){
   }
 }
 let screenRead=0;
+let screenPoll:number|undefined;
 async function checkScreenPermission(){
+  clearTimeout(screenPoll);
   const token=++screenRead;
-  if(config?.platform==='darwin' && view==='host-invite'){
-    const access=await api.accessibility.screen().catch(()=>'unknown');
-    if(token===screenRead && view==='host-invite'){
-      $('prepare-screen').hidden=access==='granted';
-      refreshPreparation();
+  if(config?.platform!=='darwin' || !['host-invite','host-active','host-approve'].includes(view))return;
+  const granted=await api.accessibility.screen().catch(()=>'unknown')==='granted';
+  if(token!==screenRead)return;
+  if(view==='host-invite'){
+    $('prepare-screen').hidden=granted;
+    refreshPreparation();
+  }else{
+    const prefix=view==='host-active'?'a':'g';
+    const row=$(prefix+'-screen-permission');
+    const focusSwitch=row.contains(document.activeElement);
+    if(!granted && prefix==='g'){
+      $<HTMLInputElement>('g-share').checked=false;
+      $<HTMLInputElement>('g-video').checked=false;
+      approvalAudio(false);
     }
-    return;
+    row.hidden=granted;
+    if(granted && focusSwitch)$<HTMLInputElement>(prefix+'-share').focus({preventScroll:true});
   }
-  const hint=$('g-screen-permission');
-  hint.hidden=true;
-  if(config?.platform!=='darwin' || view!=='host-approve' || !$<HTMLInputElement>('g-share').checked)return;
-  const result=await api.accessibility.screen().catch(()=>'unknown');
-  if(token===screenRead && view==='host-approve' && $<HTMLInputElement>('g-share').checked)
-    hint.hidden=result==='granted';
+  // Only observe permission. A grant never starts sharing or recording.
+  if(!granted && document.visibilityState==='visible')
+    screenPoll=window.setTimeout(checkScreenPermission,1500);
 }
 
 function syncTerminalRows(prefix: string): void {
@@ -406,7 +427,6 @@ function linkGrantBoxes(prefix: string, onChange?: () => void): void {
   viewBox.addEventListener('change', () => {
     if (!viewBox.checked) {
       if(prefix==='g'){
-        $('g-screen-permission').hidden=true;
         $<HTMLInputElement>('g-mic').checked=$<HTMLInputElement>('g-audio').checked=false;
         $('g-mic-row').hidden=$('g-audio-row').hidden=true;
       }
@@ -619,7 +639,6 @@ async function startHosting(deviceId?: string, savedName?: string): Promise<void
         allow.disabled = false;
         deny.disabled = false;
         show('host-approve');
-        void checkScreenPermission();
         allow.onclick = async () => {
           if (allow.disabled || link !== current) return;
           // One approval at a time: a second click would fail in main and tear down the first.
@@ -1089,12 +1108,22 @@ function showOwner(local:boolean){
   if(local)$('yield-note').hidden=true;
   renderMacRows();
   $('active-control').textContent=local?'Give back':'Take control';
+  $('active-control').closest('section')!.classList.toggle('holding',local);
+  syncSharingControls();
+}
+
+function syncSharingControls(){
+  const local=!$('owner-note').hidden;
+  const offline=$('active-control').closest('section')!.dataset.conn==='reconnecting';
+  $('sharing-paused').hidden=!local&&!offline;
+  $('sharing-handback').hidden=offline;
+  $('sharing-paused-note').textContent=offline?'Sharing is paused while reconnecting.'
+    :local?'You have control. Give it back before enabling sharing or recording.':'';
   // During a private turn the owner may still withdraw existing permission.
   for(const id of ['a-share','a-video','a-audio','a-mic']){
     const input=$<HTMLInputElement>(id);
-    input.disabled=local&&!input.checked;
+    input.disabled=(local||offline)&&!input.checked;
   }
-  $('active-control').closest('section')!.classList.toggle('holding',local);
 }
 
 function showHelperHold(local:boolean){
@@ -1559,12 +1588,29 @@ async function init(): Promise<void> {
   $('prepare-ax').onclick=e=>void openAccessibilitySettings(e);
   $('ax-button').onclick = (event) => void openAccessibilitySettings(event);
   $('ax-relaunch').onclick = (event) => void relaunchForAccessibility(event);
-  for(const id of ['g-screen-settings','a-screen-settings','prepare-screen'])$(id).onclick=event=>{
-    if(event.isTrusted && config.platform==='darwin')void api.accessibility.screenSettings();
-  };
+  for(const id of ['g-screen-settings','a-screen-settings','prepare-screen']){
+    const button=$<HTMLButtonElement>(id);
+    button.onclick=async event=>{
+      if(!event.isTrusted || config.platform!=='darwin'||button.disabled)return;
+      const detail=button.querySelector('small');
+      button.disabled=true;
+      const app='nativeFrame' in api.visual?'Zoop Lab':'Zoop';
+      if(detail)detail.textContent='Opening macOS screen recording settings…';
+      try{
+        await api.accessibility.screenSettings();
+        if(detail)detail.textContent='Enable '+app+' in Screen & System Audio Recording. Reopen the app if macOS asks.';
+      }catch{
+        if(detail)detail.textContent='Open System Settings → Privacy & Security → Screen & System Audio Recording.';
+      }finally{
+        button.disabled=false;
+        void checkScreenPermission();
+      }
+    };
+  }
   window.addEventListener('focus', () => {void accessWatch.check();void checkScreenPermission();});
   document.addEventListener('visibilitychange', () => {
     syncAccessWatch();
+    void checkScreenPermission();
     void accessWatch.check();
   });
 
@@ -1631,6 +1677,11 @@ async function init(): Promise<void> {
     }catch(e){$('test-note').textContent=String(e).includes('Node.js')?'Install Node.js 22 or newer for test browsers.':'Enable Use your apps and enter an HTTPS site or localhost.'}
   };
   $('active-control').onclick = () => api.host.control($('owner-note').hidden);
+  $('sharing-handback').onclick=event=>{
+    if(event.isTrusted && !$('owner-note').hidden)void api.host.control(false).catch(()=>{
+      $('sharing-paused-note').textContent='Could not give back control. Finish any open request and try again.';
+    });
+  };
   api.host.onPresence(available => {
     const note=$('yield-note');
     note.hidden=!$('owner-note').hidden;
@@ -1656,7 +1707,16 @@ async function init(): Promise<void> {
   api.host.onShowSharing(()=>{
     if(view!=='host-active')return;
     const share=$<HTMLInputElement>('a-share');
-    if(share.disabled){$('active-control').focus();return;}
+    if(!$('a-screen-permission').hidden && !share.checked){
+      $('a-screen-settings').focus({preventScroll:true});
+      $('a-screen-settings').scrollIntoView({block:'center'});
+      return;
+    }
+    if(share.disabled){
+      $('sharing-paused').scrollIntoView({block:'center'});
+      $('sharing-handback').focus({preventScroll:true});
+      return;
+    }
     const target=share.checked?$('a-video'):share;
     target.focus({preventScroll:true});
     target.closest('label')!.scrollIntoView({block:'center'});

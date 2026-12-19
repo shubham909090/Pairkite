@@ -118,7 +118,7 @@ async function main(){
 {
   const dir=mkdtempSync(join(tmpdir(),'zoop-codec-'));
   try{
-    const ids=['a-share','a-audio','a-audio-row','a-mic','a-mic-row','a-video','a-view','a-screen-settings','video-label','video-control','video-result','owner-note','pick-status'];
+    const ids=['a-share','a-audio','a-audio-row','a-mic','a-mic-row','a-video','a-view','a-screen-settings','video-label','video-control','video-result','owner-note','a-screen-permission','pick-status'];
     writeFileSync(join(dir,'fixture.html'),ids.map(id=>'<input hidden type="checkbox" id="'+id+'">').join('')+'<script src="visual.js"></script>');
     buildSync({stdin:{contents:"export {initVisual} from './src/renderer/visual'; export {watchJPEG} from './src/shared/watch';",resolveDir:process.cwd()},bundle:true,globalName:'Zoop',outfile:join(dir,'visual.js')});
     const script=join(dir,'probe.cjs');
