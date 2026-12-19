@@ -602,7 +602,21 @@ body[data-trial] .view.top[data-view="agent-setup"] { justify-content: center; }
    box once there are more than about three, so home stays one centered block. */
 .saved { width: var(--col); max-width: 100%; margin: -8px 0 18px; text-align: left; }
 #run-now { width:var(--col); max-height:56px; overflow:auto; overflow-wrap:anywhere; color:var(--text); }
-#pick-status { color: var(--warn); max-width: var(--col); }
+/* A real Settings action replaces both unavailable switches. Keep revocation
+   reachable even if the OS status changes while a share is live. */
+.screen-unlock { border-block: 1px solid var(--line); }
+.screen-unlock .grant { width: 100%; text-align: left; flex-wrap: wrap; gap: 6px 12px; }
+.screen-unlock .grant-text { flex: 1 1 180px; }
+.screen-unlock .grant:hover { background: var(--well); }
+.screen-unlock small { font-weight: 400; }
+.screen-action { color: var(--cobalt); font-size: 13px; }
+.screen-unlock:not([hidden]) ~ .grant:has(:is(#a-share,#a-video,#g-share,#g-video)):not(:has(:checked)) { display: none; }
+#pick-status { color: var(--muted); margin: 0; padding: 6px 16px 10px; font-size: 12px; }
+#pick-status.warn { color: var(--warn); }
+.grant:has(.switch:disabled), .switch:disabled { cursor: not-allowed; }
+.switch:disabled { opacity: .45; }
+#sharing-paused { flex-wrap: wrap; gap: 6px 12px; }
+#sharing-paused span { flex: 1 1 190px; }
 .saved .eyebrow { text-align: center; }
 #saved-unlock { display: block; margin: 0 auto; padding: 8px 14px; }
 .saved-list {

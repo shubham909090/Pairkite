@@ -876,6 +876,27 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
     if matches!(ch, "host:request" | "step") {
         return step(app, ch, a).await;
     }
+    // Only the explicit Settings button may ask macOS for access. Never hold
+    // the session mutex across an OS dialog or resume a share on its return.
+    #[cfg(target_os = "macos")]
+    if ch == "app:screenPermission" || ch == "app:screenSettings" {
+        let granted = capture::screen_access();
+        if ch == "app:screenPermission" {
+            return Ok(json!(if granted { "granted" } else { "unknown" }));
+        }
+        if !granted {
+            unsafe extern "C" {
+                fn CGRequestScreenCaptureAccess() -> bool;
+            }
+            if unsafe { CGRequestScreenCaptureAccess() } {
+                return Ok(V::Null);
+            }
+        }
+        std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .spawn()?;
+        return Ok(V::Null);
+    }
     let state = app.state::<State>();
     let mut c = state.lock().unwrap();
     let text = string(&a[0]);
@@ -965,26 +986,6 @@ async fn dispatch(window: tauri::WebviewWindow, ch: &str, a: &V) -> Result<V> {
             return Ok(
                 json!({"prefs":{"sounds":prefs["sounds"]!=false,"remember":prefs["remember"]!=false},"platform":if cfg!(windows){"win32"}else{"darwin"},"version":VERSION,"network":c.network.as_ref().ok().cloned().unwrap_or(json!({})),"networkError":c.network.as_ref().err(),"agentCommand":command()?}),
             );
-        }
-        #[cfg(target_os = "macos")]
-        "app:screenPermission" => {
-            #[link(name = "CoreGraphics", kind = "framework")]
-            unsafe extern "C" {
-                fn CGPreflightScreenCaptureAccess() -> bool;
-            }
-            return Ok(json!(if unsafe { CGPreflightScreenCaptureAccess() } {
-                "granted"
-            } else {
-                "unknown"
-            }));
-        }
-        #[cfg(target_os = "macos")]
-        "app:screenSettings" => {
-            std::process::Command::new("/usr/bin/open")
-                .arg(
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-                )
-                .spawn()?;
         }
         "app:accessibility" => return Ok(json!(accessible())),
         "app:accessibility:open" => {

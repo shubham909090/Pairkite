@@ -148,13 +148,13 @@ export function initVisual(api:HarborApi) {
   let last:HTMLCanvasElement|undefined;
   let recorder: MediaRecorder|undefined;
   let cancelClip:(()=>void)|undefined;
-  function message(text=''){
+  function message(text='',warning=false){
+    el('pick-status').classList.toggle('warn',warning);
     el('pick-status').hidden=!text;
     el('pick-status').textContent=text;
   }
   function reset(){
     epoch++;latest=undefined;
-    el('a-screen-settings').hidden=true;
     if(!el('owner-note').hidden)toggle.disabled=allow.disabled=true;
     held=false;
     resuming=undefined;
@@ -178,7 +178,10 @@ export function initVisual(api:HarborApi) {
     message();
   }
   const stop=()=>{reset(); void api.visual.stop();};
-  api.visual.onEnded(reset);
+  api.visual.onEnded(()=>{
+    // A native stop acknowledgement may arrive after we displayed the failure.
+    if(layout || starting || toggle.checked)reset();
+  });
   // Retain only the sources the owner already picked. Disable each track and
   // suspend both drawing and encoding. Discard screenshots and short clips.
   api.visual.onHold(pause=>{
@@ -245,7 +248,6 @@ export function initVisual(api:HarborApi) {
     sound.checked=audio;
     mic.checked=microphone;
     toggle.checked=true;
-    el('a-screen-settings').hidden=true;
     message('Starting screen sharing…');
     try {
       const next=await api.visual.arm();
@@ -270,18 +272,28 @@ export function initVisual(api:HarborApi) {
       if(current!==epoch)return;
       starting=false;
       if(allow.checked)await api.visual.allowVideo(true,hasAudio());
-      if(current===epoch)message('Sharing all screens');
+      if(current===epoch){
+        el('a-screen-permission').hidden=true;
+        message('Sharing all screens');
+      }
     }catch{
       if(current!==epoch)return;
       const withSound=hasAudio();
       reset();
-      await api.visual.stop();
-      if(epoch===current+1||epoch===current+2){
-        const token=epoch;
-        const mac=(await api.config()).platform==='darwin';
-        if(token!==epoch)return;
-        el('a-screen-settings').hidden=!mac;
-        message(withSound?'Check screen and audio permissions, then share again.':mac?'Check Screen Recording access and try again.':'Screen sharing unavailable. Check your display and try again.');
+      const token=epoch;
+      await api.visual.stop().catch(()=>{});
+      if(token!==epoch || !el('owner-note').hidden)return;
+      const mac=(await api.config().catch(()=>undefined))?.platform==='darwin';
+      const missing=mac && await api.accessibility.screen().catch(()=>'unknown')!=='granted';
+      if(token!==epoch || !el('owner-note').hidden)return;
+      el('a-screen-permission').hidden=!missing;
+      if(missing){
+        message();
+        el('a-screen-permission').scrollIntoView({block:'nearest'});
+      }else{
+        message(withSound?'Check audio permissions or try sharing without sound.'
+          :!view.checked?'Turn on See your windows first.'
+          :'Could not start sharing. Check your displays and try again.',true);
       }
     }
   }

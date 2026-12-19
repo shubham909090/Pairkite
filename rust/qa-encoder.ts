@@ -49,7 +49,7 @@ async function viewerTest(){
 }
 async function test(){
   await viewerTest();
-  for(const id of ['a-share','a-audio','a-audio-row','a-mic','a-mic-row','a-video','a-view','video-label','video-control','video-result','pick-status','owner-note','a-screen-settings']){
+  for(const id of ['a-share','a-audio','a-audio-row','a-mic','a-mic-row','a-video','a-view','video-label','video-control','video-result','pick-status','owner-note','a-screen-permission']){
     const el=document.createElement('input');
     el.id=id;
     el.hidden=true;
@@ -67,13 +67,20 @@ async function test(){
   },()=>{});
   const audio=!!(window as any).testSound;
   let reads=0;
-  const begin=initVisual({visual:{
+  let permitted=false;
+  const begin=initVisual({
+    config:async()=>({platform:'darwin'}),
+    accessibility:{screen:async()=>permitted?'granted':'unknown'},
+    visual:{
     onVideo:(fn:typeof video)=>video=fn,
     onTake:(fn:typeof take)=>take=fn,
     onHold:(fn:typeof hold)=>hold=fn,
     onEnded:(fn:typeof end)=>end=fn,
     onStatus:()=>{},onRunning:()=>{},started:async()=>{},
-    arm:async()=>({width:960,height:540,tiles:[{},{}]}),
+    arm:async()=>{
+      if(!permitted)throw Error('Screen Recording permission is required');
+      return {width:960,height:540,tiles:[{},{}]};
+    },
     micPermission:async()=>{if(!audio)throw Error('Unexpected microphone request');},
     sources:async(computer:boolean,mic:boolean)=>{
       if(computer||!mic)throw Error('Unexpected sources');
@@ -109,7 +116,17 @@ async function test(){
   const handoff=(state:boolean)=>{bridge.hold(state);hold(state);};
   const start=()=>bridge.run({action:'beginVideo',format:'mp4',avcSamples:true});
   if(await begin.watch(960)||pulls)throw Error('Watch before sharing');
+  const permission=document.getElementById('a-screen-permission')!;
+  for(const record of [false,true]){
+    await begin(record);
+    end!(); // late acknowledgement from visual:stop
+    if(!!draws || permission.hidden ||
+       ['a-share','a-video'].some(id=>(document.getElementById(id) as HTMLInputElement).checked))
+      throw Error('Missing permission must leave both switches off with visible guidance');
+  }
+  permitted=true;
   await begin(true,false,audio);
+  if(!permission.hidden || !draws)throw Error('Screen permission retry failed');
   if(audio){
     if((await begin.watchSound(false)).pcm || reads)throw Error('Muted audio leak');
     if(!(await begin.watchSound(true)).pcm)throw Error('No authorized audio');

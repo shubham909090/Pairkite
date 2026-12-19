@@ -154,7 +154,17 @@ fn displays() -> Result<(Vec<Monitor>, V)> {
         json!({"tiles":tiles,"width":scaled(x),"height":scaled(height as u64)}),
     ))
 }
+#[cfg(target_os = "macos")]
+pub fn screen_access() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
 pub fn arm() -> Result<V> {
+    #[cfg(target_os = "macos")]
+    ensure!(screen_access(), "Screen Recording permission is required");
     Ok(displays()?.1)
 }
 // Sample the center of each destination pixel directly into the final RGB

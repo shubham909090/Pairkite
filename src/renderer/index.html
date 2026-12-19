@@ -263,14 +263,16 @@
             <span class="grant-text"><strong>Use your apps</strong><small>Can click, type or delete, including in Terminal</small></span>
             <input type="checkbox" class="switch" id="g-interact" />
           </label>
+          <div class="screen-unlock" id="g-screen-permission" hidden>
+            <button type="button" class="grant" id="g-screen-settings">
+              <span class="grant-text"><strong>Screen sharing and recording</strong><small role="status">Allow screen access in macOS first.</small></span>
+              <span class="screen-action">Open Settings</span>
+            </button>
+          </div>
           <label class="grant risk">
             <span class="grant-text"><strong>Share screens</strong><small>All displays · Live view, photos and short clips</small></span>
             <input type="checkbox" class="switch" id="g-share" />
           </label>
-          <div class="mac-access" id="g-screen-permission" hidden>
-            <span>macOS needs Screen Recording to show your screen.</span>
-            <button class="link" id="g-screen-settings" type="button">Open Settings</button>
-          </div>
           <label class="grant sub risk">
             <span class="grant-text"><strong>Allow recording</strong><small>During this share · Videos of all displays</small></span>
             <input type="checkbox" class="switch" id="g-video" />
@@ -360,14 +362,25 @@
             <span class="grant-text"><strong>Use your apps</strong><small>Can click, type or delete, including in Terminal</small></span>
             <input type="checkbox" class="switch" id="a-interact" />
           </label>
+          <div class="screen-unlock" id="a-screen-permission" hidden>
+            <button type="button" class="grant" id="a-screen-settings">
+              <span class="grant-text"><strong>Screen sharing and recording</strong><small role="status">Allow screen access in macOS first.</small></span>
+              <span class="screen-action">Open Settings</span>
+            </button>
+          </div>
           <label class="grant risk">
             <span class="grant-text"><strong>Share screens</strong><small id="share-destination">Live view · Photos and clips stay on their computer</small></span>
-            <input type="checkbox" class="switch" id="a-share" />
+            <input type="checkbox" class="switch" id="a-share" aria-describedby="sharing-paused-note pick-status" />
           </label>
           <label class="grant sub risk" id="video-permission">
             <span class="grant-text"><strong id="video-label">Allow recording</strong><small id="video-note">This share · Videos of all displays in their History</small></span>
-            <input type="checkbox" class="switch" id="a-video" />
+            <input type="checkbox" class="switch" id="a-video" aria-describedby="sharing-paused-note pick-status" />
           </label>
+          <div class="mac-access" id="sharing-paused" hidden>
+            <span role="status" id="sharing-paused-note"></span>
+            <button type="button" class="link" id="sharing-handback">Give back</button>
+          </div>
+          <p role="status" id="pick-status" hidden></p>
           <label class="grant sub" id="a-audio-row" hidden>
             <span class="grant-text"><strong>Computer sound</strong><small>All apps · Live and approved recordings</small></span>
             <input type="checkbox" class="switch" id="a-audio" />
@@ -391,8 +404,6 @@
           </div>
         </fieldset>
         <p id="run-now" class="quiet-line" role="status" hidden></p>
-        <p class="quiet-line" role="status" id="pick-status" hidden></p>
-        <button type="button" id="a-screen-settings" class="link" hidden>Screen Recording settings</button>
         <p class="quiet-line" id="active-saved-note" hidden></p>
         <details class="log card" open>
           <summary>Activity</summary>
