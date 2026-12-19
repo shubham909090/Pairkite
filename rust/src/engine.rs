@@ -9,12 +9,14 @@ use tempfile::TempDir;
 /// agent-desktop refuses a state root that other users can read (PERM_DENIED),
 /// and tempfile creates directories 0755 by default.
 fn private_home() -> std::io::Result<TempDir> {
-    let mut b = tempfile::Builder::new();
+    let b = tempfile::Builder::new();
     #[cfg(unix)]
-    {
+    let b = {
         use std::os::unix::fs::PermissionsExt;
+        let mut b = b;
         b.permissions(std::fs::Permissions::from_mode(0o700));
-    }
+        b
+    };
     b.tempdir()
 }
 use tokio::{
