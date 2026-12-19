@@ -6,6 +6,17 @@ use std::collections::{HashSet, VecDeque};
 use std::process::Stdio;
 use std::time::Instant;
 use tempfile::TempDir;
+/// agent-desktop refuses a state root that other users can read (PERM_DENIED),
+/// and tempfile creates directories 0755 by default.
+fn private_home() -> std::io::Result<TempDir> {
+    let mut b = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        b.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    b.tempdir()
+}
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -404,7 +415,7 @@ impl Engine {
     pub async fn live_windows(&self) -> Result<Vec<V>> {
         self.check()?;
         if self.list_home.get().is_none() {
-            let _ = self.list_home.set(tempfile::tempdir()?);
+            let _ = self.list_home.set(private_home()?);
         }
         self.list(self.list_home.get().unwrap().path()).await
     }
@@ -534,7 +545,7 @@ impl Engine {
                 wins.truncate(100);
                 return Ok(json!({"ok":true,"windows":wins}));
             }
-            let dir = tempfile::tempdir()?;
+            let dir = private_home()?;
             if op == "surface" {
                 let s = string(&r["surface"]);
                 ensure!(matches!(
@@ -644,7 +655,7 @@ impl Engine {
             )
         }
         if w.home.is_none() {
-            w.home = Some(tempfile::tempdir()?)
+            w.home = Some(private_home()?)
         }
         let home = w.home.as_ref().unwrap().path().to_owned();
         let panel = self.panels.lock().unwrap().get(&id).cloned();
@@ -688,7 +699,7 @@ impl Engine {
         if panel.is_some() && by_ref {
             // A panel can disappear or be replaced without a list-windows change.
             // Prove the owner again in a separate reference store, without reopening it.
-            let probe = tempfile::tempdir()?;
+            let probe = private_home()?;
             let observed = self
                 .desktop(
                     probe.path(),
@@ -1898,4 +1909,12 @@ fn uncertain_input_cannot_retry() {
     assert!(!crate::validation::valid_control(
         &json!({"action":"select","option":"--headed"})
     ));
+}
+#[cfg(unix)]
+#[test]
+fn helper_home_is_private() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = private_home()?;
+    assert_eq!(home.path().metadata()?.permissions().mode() & 0o777, 0o700);
+    Ok(())
 }
