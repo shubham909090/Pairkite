@@ -1,5 +1,15 @@
 # Zoop verification
 
+## Zoop 0.6.6 Electron preview
+
+[Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.6) · [Windows verification](https://github.com/shubham909090/Zoop/actions/runs/50521396131) · [Rust Lab dev.4](https://github.com/shubham909090/Zoop/releases/tag/zoop-lab-v0.7.0-dev.4)
+
+Local agents are approved once with **Always allow**. After that they start in the background with no window, bar, prompt or expiry, and owner input does not pause them. The first local start asks macOS for Accessibility. A Codex review of the trust changes found 12 issues; 9 were fixed. Dropped: a same-user process writing the profile (accepted policy) and two rare two-agent timing cases.
+
+- The Windows runner passed install, MCP, multi-app control, admin elevation, packet loss and disconnect checks. Electron passed 380 tests and the typecheck.
+- The Lab dev.4 Mac app is signed with a stable Apple Development identity. It passed client contracts against 0.6.3, transfer, artifact and Mac package checks. A cold `zoop local session` started it as a background-only app (no Dock icon, no window) in about 1.3 s.
+- All six uploaded digests matched, and the public manifest matched the signed file. The Always-allow click and the macOS Accessibility grant still need the owner's first run.
+
 ## Zoop 0.6.5 Electron preview
 
 [Downloads and checksums](https://github.com/shubham909090/Zoop/releases/tag/v0.6.5) · [Review guide](docs/review.md)
